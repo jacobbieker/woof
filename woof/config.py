@@ -1980,19 +1980,22 @@ class RunConfig:
     fire_diurnal_profile: str = _config_field(default="solar", kw_only=True)
     #: WRF ``&chem bio_emiss_opt``: 1 adds WRF-Chem's simple Guenther
     #: biogenic emissions (GUNTHER1, chem/module_bioemi_simple.F, process
-    #: emission.biogenic) to the RADM2 rows; 3 adds MEGAN v2.04 (MEGAN2,
-    #: chem/module_bioemi_megan2.F, process emission.megan) from the
-    #: user's bio_emiss input file (``bio_emiss_input``); 0 (the default,
-    #: WRF's) adds none.  BEIS 3.1.4 (2) is in the optional WRF-Chem package
-    #: and MEGAN-CLM (4) needs WRF's CLM coupling; both are refused here.
+    #: emission.biogenic) to the RADM2 rows; 2 adds BEIS 3.1.4 (BEIS314,
+    #: process emission.beis, from the optional WRF-Chem package with
+    #: WOOF_ENABLE_WRFCHEM_PNNL=1); 3 adds MEGAN v2.04 (MEGAN2,
+    #: chem/module_bioemi_megan2.F, process emission.megan); 2 and 3 read the
+    #: user's input file (``bio_emiss_input``); 0 (the default, WRF's) adds
+    #: none.  MEGAN-CLM (4) needs WRF's CLM coupling and is refused.
     bio_emiss_opt: int = _config_field(default=0, kw_only=True)
     #: WRF ``&chem bioemdt`` (minutes; 0 = every step): how often
     #: bio_emiss_opt = 1 recomputes its fluxes, ``stepbioe =
     #: max(nint(bioemdt*60/dt), 1)`` (chem/chemics_init.F:642-647).
     bioemdt: float = _config_field(default=0.0, kw_only=True)
     #: Not a WRF key (WRF reads it as auxinput6, ``wrfbiochemi_d<nn>``):
-    #: the path of the MEGAN input file bio_emiss.exe writes for this run's
-    #: grid, read when bio_emiss_opt = 3 (woof/core/chem_megan.py).  The
+    #: the path of the wrfbiochemi file for this run's grid: BEIS's
+    #: reference emissions with bio_emiss_opt = 2 (woof/core/chem_beis.py),
+    #: or the MEGAN input bio_emiss.exe writes with bio_emiss_opt = 3
+    #: (woof/core/chem_megan.py).  The
     #: data are the user's; WOOF neither ships nor fetches them.
     bio_emiss_input: str = _config_field(default="", kw_only=True)
     #: WRF ``&chem conv_tr_wetscav`` / ``conv_tr_aqchem`` (registry.chem
@@ -9627,24 +9630,24 @@ def validate_chem_config(cfg) -> None:
             or not math.isfinite(bioemdt):
         raise ConfigurationRefused(f"bioemdt must be a finite number of minutes "
                                    f"(WRF declares it a real), got {bioemdt!r}.")
-    if cfg.bio_emiss_opt not in (0, 1, 3):
+    if cfg.bio_emiss_opt not in (0, 1, 2, 3):
         raise ConfigurationRefused(
             f"bio_emiss_opt={cfg.bio_emiss_opt}: only 1 (WRF-Chem's simple "
-            "Guenther scheme) and 3 (MEGAN v2.04, from the user's "
-            "bio_emiss_input file) are transcribed here; BEIS 3.1.4 (2) "
-            "needs the optional WRF-Chem package (WOOF_ENABLE_WRFCHEM_PNNL=1) "
-            "and MEGAN-CLM (4) WRF's CLM coupling, so no biogenic emission "
-            "would be added under their name.")
+            "Guenther scheme), 2 (BEIS 3.1.4, from the optional WRF-Chem "
+            "package) and 3 (MEGAN v2.04) are transcribed; MEGAN-CLM (4) "
+            "needs WRF's CLM coupling, so no biogenic emission would be added "
+            "under its name.")
     bio_input = getattr(cfg, "bio_emiss_input", "")
     if not isinstance(bio_input, str):
         raise ConfigurationRefused(
             f"bio_emiss_input must be a path string, got {bio_input!r}.")
-    if bio_input and cfg.bio_emiss_opt != 3:
+    if bio_input and cfg.bio_emiss_opt not in (2, 3):
         raise ConfigurationRefused(
-            f"bio_emiss_input={bio_input!r} is read only by bio_emiss_opt = 3 "
-            f"(MEGAN), and bio_emiss_opt is {cfg.bio_emiss_opt}, so the file "
+            f"bio_emiss_input={bio_input!r} is read only by bio_emiss_opt = 2 "
+            f"(BEIS) or 3 (MEGAN), and bio_emiss_opt is {cfg.bio_emiss_opt}, so the file "
             "would change nothing.  Leave it empty.")
-    for option, key in ((1, "emission.biogenic"), (3, "emission.megan")):
+    for option, key in ((1, "emission.biogenic"), (2, "emission.beis"),
+                        (3, "emission.megan")):
         if cfg.bio_emiss_opt == option and not table.rows_for(key):
             raise ConfigurationRefused(
                 f"bio_emiss_opt={option} with no active row naming {key}: "

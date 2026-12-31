@@ -44,3 +44,11 @@ WRF's own `init_data_mosaic_asect` for chem_opt 7 (`oracle/mosaic_column`,
 
 Not bound to a forecast yet: the MOSAIC driver's mapping from the chem array, CBM-Z's gas phase and the
 `chem_opt` door follow (the roadmap's P11 rows).
+
+BEIS 3.1.4 (`bio_emiss_opt = 2`, WRF v4.8.1): `chem/module_bioemi_beis314.F`'s `bio_emissions_beis314` and
+`add_biogenics`' BEIS314 case run one thread per column (`woof_wrfchem_pnnl/beis.py`, `beis.cu`), bitwise against
+its oracle on 8 cases x 240 columns (`oracle/beis`, built on glibc 2.43; `tests/test_wrfchem_pnnl_beis_parity.py`).
+It is here, not in the default build, because that file's `getpar` is SMOKE code under MCNC's 2001 copyright
+("see file COPYRIGHT for conditions of use", a file WRF does not carry; SMOKE's current repository is MIT). It is
+bound to the WRF route's chem driver (process `emission.beis`, woof/core/chem_beis.py) and reads the user's
+`wrfbiochemi_d<nn>` reference emissions (`bio_emiss_input`).

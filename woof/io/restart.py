@@ -8290,7 +8290,8 @@ def _terrain_clock_default_flip(stored, live, *, to="local_face") -> bool:
 #: RADM2 sets with bio_emiss_opt = 1, emission.megan's with bio_emiss_opt = 3
 #: (the default 0 reads neither).
 LATE_CHEM_PROCESS_ARRAYS = {"chemdiag_bio_e_bio": ("bio_emiss_opt", (1,)),
-                            "chemdiag_megan_e_bio": ("bio_emiss_opt", (3,))}
+                            "chemdiag_megan_e_bio": ("bio_emiss_opt", (3,)),
+                            "chemdiag_beis_ebio": ("bio_emiss_opt", (2,))}
 
 
 LATE_DEFAULT_RUN_FIELDS = {"photdt": 0.0, "so2so4_qc_threshold": 0.0,

@@ -44,6 +44,12 @@ BIO_ROWS = ("iso", "oli", "xyl", "olt", "ket", "ald", "hcho", "ora2", "no",
 #: bio_emiss_opt = 3 (WRF's MEGAN v2.04): the rows the RADM2 conversion's IF
 #: chain adds to (chem/module_bioemi_megan2.F:1094-1142,
 #: woof.core.chem_megan.ROWS).  The process acts only with bio_emiss_opt = 3.
+BEIS = "emission.beis"
+#: bio_emiss_opt = 2 (WRF's BEIS 3.1.4): add_biogenics' BEIS314 rows for
+#: RADM2 (chem/module_emissions_anthropogenics.F:388-428,
+#: woof.core.chem_beis.ROWS).  The process acts only with bio_emiss_opt = 2.
+BEIS_ROWS = ("iso", "oli", "xyl", "hc3", "olt", "ket", "ald", "hcho", "eth",
+             "ora2", "co", "no", "ol2")
 MEGAN = "emission.megan"
 MEGAN_ROWS = ("iso", "oli", "hc3", "olt", "ket", "ald", "hcho", "eth", "ora2",
               "co", "no", "ol2", "hc5", "hc8", "ora1")
@@ -197,6 +203,8 @@ def gas_processes(name):
     out = [EMIS]
     if name in BIO_ROWS:
         out.append(BIO)
+    if name in BEIS_ROWS:
+        out.append(BEIS)
     if name in MEGAN_ROWS:
         out.append(MEGAN)
     if name == "o3":

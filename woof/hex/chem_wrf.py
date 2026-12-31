@@ -89,7 +89,7 @@ PORTED_PROCESSES = frozenset((
     "emission.biogenic",
     # bio_emiss_opt = 3 (MEGAN) rows: carried so the RADM2 sets load, inert at bio_emiss_opt != 3, and
     # bio_emiss_opt = 3 itself is refused (MEGAN_REFUSAL).
-    "emission.megan",
+    "emission.megan", "emission.beis",
     # chem_conv_tr = 1: WRF-Chem's grelldrvct, column-local, closed on the column physics' RAINCV_B (the WRF
     # PhysicsDriver's raincv_b).
     "convection.grell",
@@ -200,6 +200,10 @@ def knobs(block):
             raise ValueError(f"wrf_chem {key}={block[key]!r}: {reason}; only WRF's off value is accepted")
     if out.get("bio_emiss_opt") == 3:
         raise ValueError(f"wrf_chem bio_emiss_opt=3: {MEGAN_REFUSAL}")
+    if out.get("bio_emiss_opt") == 2:
+        raise ValueError("wrf_chem bio_emiss_opt=2: BEIS's reference emissions (the wrfbiochemi file's SEBIO_*, "
+                         "NOAG_* and SLAI) exist only on a WRF grid, and no tool writes them on an MPAS mesh; use "
+                         "bio_emiss_opt = 1 (Guenther) or the WRF route")
     return out
 
 

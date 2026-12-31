@@ -21,6 +21,7 @@
       "processes": [
         "emission.radm2",
         "emission.biogenic",
+        "emission.beis",
         "emission.megan",
         "drydep.wesely",
         "mixing.vertmx",
@@ -199,6 +200,7 @@
       "processes": [
         "emission.radm2",
         "emission.biogenic",
+        "emission.beis",
         "emission.megan",
         "drydep.wesely",
         "mixing.vertmx",
@@ -273,6 +275,7 @@
       "processes": [
         "emission.radm2",
         "emission.biogenic",
+        "emission.beis",
         "emission.megan",
         "drydep.wesely",
         "mixing.vertmx",
@@ -548,6 +551,7 @@
       "processes": [
         "emission.radm2",
         "emission.biogenic",
+        "emission.beis",
         "emission.megan",
         "drydep.wesely",
         "mixing.vertmx",
@@ -848,6 +852,7 @@
       "processes": [
         "emission.radm2",
         "emission.biogenic",
+        "emission.beis",
         "emission.megan",
         "drydep.wesely",
         "mixing.vertmx",
@@ -1067,6 +1072,7 @@
       "molar_mass_g_mol": 30.07,
       "processes": [
         "emission.radm2",
+        "emission.beis",
         "emission.megan",
         "drydep.wesely",
         "mixing.vertmx",
@@ -1140,6 +1146,7 @@
       "molar_mass_g_mol": 28.054,
       "processes": [
         "emission.radm2",
+        "emission.beis",
         "emission.megan",
         "drydep.wesely",
         "mixing.vertmx",
@@ -1214,6 +1221,7 @@
       "processes": [
         "emission.radm2",
         "emission.biogenic",
+        "emission.beis",
         "emission.megan",
         "drydep.wesely",
         "mixing.vertmx",
@@ -1288,6 +1296,7 @@
       "processes": [
         "emission.radm2",
         "emission.biogenic",
+        "emission.beis",
         "emission.megan",
         "drydep.wesely",
         "mixing.vertmx",
@@ -1434,6 +1443,7 @@
       "processes": [
         "emission.radm2",
         "emission.biogenic",
+        "emission.beis",
         "drydep.wesely",
         "mixing.vertmx",
         "chem.radm2",
@@ -1729,6 +1739,7 @@
       "processes": [
         "emission.radm2",
         "emission.biogenic",
+        "emission.beis",
         "emission.megan",
         "drydep.wesely",
         "mixing.vertmx",
@@ -2075,6 +2086,7 @@
       "processes": [
         "emission.radm2",
         "emission.biogenic",
+        "emission.beis",
         "emission.megan",
         "drydep.wesely",
         "mixing.vertmx",

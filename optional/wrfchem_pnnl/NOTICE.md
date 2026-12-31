@@ -57,3 +57,11 @@ kernel refuses by name.
 | `oracle/mosaic/` (harness, generated setup lists, build script; the WRF files are read from your tree, not copied), `oracle/fixtures/mosaic/` (numeric output only) | the same files, compiled whole and unchanged |
 | `woof_wrfchem_pnnl/mosaic_column.cu`, `mosaic.py` (`launch_column`), `tools/transcribe_mosaic_column.py` | the column step: `aerchemistry` (`chem/module_mosaic_therm.F`), `move_sections` and its helpers (`chem/module_mosaic_movesect.F`), `mosaic_newnuc_1clm` with the Wexler and ternary nucleation boxes (`chem/module_mosaic_newnuc.F`), `mosaic_coag_1clm` and `coagsolv` (`chem/module_mosaic_coag.F`), with the box above |
 | `oracle/mosaic_column/` (harness, stubs, Registry-to-module generator, build script; `init_data_mosaic_asect` and `init_data_mosaic_ptr` are extracted from your `chem/module_mosaic_driver.F` at build time, not copied), `oracle/fixtures/mosaic_column/` (numeric output only) | the same files, compiled unchanged |
+
+## BEIS 3.1.4 (not PNNL)
+
+`woof_wrfchem_pnnl/beis.cu` and `beis.py` transcribe WRF v4.8.1's `chem/module_bioemi_beis314.F` (NOAA, with
+SMOKE's BEIS3 routines). Its `getpar` carries "COPYRIGHT (C) 2001, MCNC--North Carolina Supercomputing Center, All
+Rights Reserved. See file COPYRIGHT for conditions of use." WRF does not carry that COPYRIGHT file. SMOKE's current
+repository (github.com/CEMPD/SMOKE) is MIT-licensed by the U.S. Federal Government, but whether that covers the 2001
+MCNC text is not stated, so this port is kept with the other restricted WRF-Chem files, behind the same opt-in.
