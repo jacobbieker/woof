@@ -18,6 +18,7 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": 47.03,
       "processes": [
+        "emission.cbmz",
         "mixing.vertmx",
         "chem.cbmz"
       ],
@@ -48,6 +49,7 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": 61.06,
       "processes": [
+        "emission.cbmz",
         "mixing.vertmx",
         "chem.cbmz"
       ],
@@ -78,12 +80,25 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": 32.04,
       "processes": [
+        "emission.cbmz",
         "mixing.vertmx",
-        "chem.cbmz"
+        "chem.cbmz",
+        "drydep.wesely"
       ],
       "emissions": [],
       "boundary": [],
-      "drydep": null,
+      "drydep": {
+        "scheme": "wesely",
+        "wesely": {
+          "hstar": 2970.0,
+          "dhr": 7190.0,
+          "f0": 0.0,
+          "dratio": 1.3621278,
+          "scpr23": 1.1120069,
+          "arm": "general",
+          "from": "hcho's numbers on hcho's arm: wesely_driver's CBM-Z branch copies ddvel(p_ch3oh) = ddvel(p_hcho) (chem/module_dep_simple.F:296-303)"
+        }
+      },
       "settling": null,
       "wetdep_ls_alpha": 0.0,
       "aging": null,
@@ -108,12 +123,25 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": 46.07,
       "processes": [
+        "emission.cbmz",
         "mixing.vertmx",
-        "chem.cbmz"
+        "chem.cbmz",
+        "drydep.wesely"
       ],
       "emissions": [],
       "boundary": [],
-      "drydep": null,
+      "drydep": {
+        "scheme": "wesely",
+        "wesely": {
+          "hstar": 2970.0,
+          "dhr": 7190.0,
+          "f0": 0.0,
+          "dratio": 1.3621278,
+          "scpr23": 1.1120069,
+          "arm": "general",
+          "from": "hcho's numbers on hcho's arm: wesely_driver's CBM-Z branch copies ddvel(p_c2h5oh) = ddvel(p_hcho) (chem/module_dep_simple.F:296-303)"
+        }
+      },
       "settling": null,
       "wetdep_ls_alpha": 0.0,
       "aging": null,
@@ -138,12 +166,25 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": 14.03,
       "processes": [
+        "emission.cbmz",
         "mixing.vertmx",
-        "chem.cbmz"
+        "chem.cbmz",
+        "drydep.wesely"
       ],
       "emissions": [],
       "boundary": [],
-      "drydep": null,
+      "drydep": {
+        "scheme": "wesely",
+        "wesely": {
+          "hstar": 0.00113,
+          "dhr": 0.0,
+          "f0": 0.0,
+          "dratio": 2.112452507019043,
+          "scpr23": 1.4898877143859863,
+          "arm": "general",
+          "from": "hstar chem/module_dep_simple.F:2215; dhr chem/module_dep_simple.F:2492; f0 chem/module_dep_simple.F:2704; dvj chem/module_dep_simple.F:2921; dratio and scpr23 chem/module_dep_simple.F:3482-3488 (the CBM-Z Wesely oracle, tests/data/oracles/chem/wesely_cbmz)"
+        }
+      },
       "settling": null,
       "wetdep_ls_alpha": 0.0,
       "aging": null,
@@ -168,6 +209,7 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": 141.14,
       "processes": [
+        "emission.cbmz",
         "mixing.vertmx",
         "chem.cbmz"
       ],
@@ -198,6 +240,7 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": 107.13,
       "processes": [
+        "emission.cbmz",
         "mixing.vertmx",
         "chem.cbmz"
       ],
@@ -228,12 +271,25 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": 98.1,
       "processes": [
+        "emission.cbmz",
         "mixing.vertmx",
-        "chem.cbmz"
+        "chem.cbmz",
+        "drydep.wesely"
       ],
       "emissions": [],
       "boundary": [],
-      "drydep": null,
+      "drydep": {
+        "scheme": "wesely",
+        "wesely": {
+          "hstar": 0.145,
+          "dhr": 0.0,
+          "f0": 0.0,
+          "dratio": 2.5697875,
+          "scpr23": 1.6978282,
+          "arm": "general",
+          "from": "xyl's numbers on xyl's arm: wesely_driver's CBM-Z branch copies ddvel(p_open) = ddvel(p_xyl) (chem/module_dep_simple.F:296-303)"
+        }
+      },
       "settling": null,
       "wetdep_ls_alpha": 0.0,
       "aging": null,
@@ -258,12 +314,25 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": 118.13,
       "processes": [
+        "emission.cbmz",
         "mixing.vertmx",
-        "chem.cbmz"
+        "chem.cbmz",
+        "drydep.wesely"
       ],
       "emissions": [],
       "boundary": [],
-      "drydep": null,
+      "drydep": {
+        "scheme": "wesely",
+        "wesely": {
+          "hstar": 1680000.0,
+          "dhr": 10240.0,
+          "f0": 0.1,
+          "dratio": 1.9627509,
+          "scpr23": 1.4186406,
+          "arm": "general",
+          "from": "op2's numbers on op2's arm: wesely_driver's CBM-Z branch copies ddvel(p_op3) = ddvel(p_op2) (chem/module_dep_simple.F:296-303)"
+        }
+      },
       "settling": null,
       "wetdep_ls_alpha": 0.0,
       "aging": null,
@@ -288,6 +357,7 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": 75.04,
       "processes": [
+        "emission.cbmz",
         "mixing.vertmx",
         "chem.cbmz"
       ],
@@ -318,6 +388,7 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": 61.06,
       "processes": [
+        "emission.cbmz",
         "mixing.vertmx",
         "chem.cbmz"
       ],
@@ -348,6 +419,7 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": 89.07,
       "processes": [
+        "emission.cbmz",
         "mixing.vertmx",
         "chem.cbmz"
       ],
@@ -378,6 +450,7 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": 47.03,
       "processes": [
+        "emission.cbmz",
         "mixing.vertmx",
         "chem.cbmz"
       ],
@@ -408,6 +481,7 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": 47.03,
       "processes": [
+        "emission.cbmz",
         "mixing.vertmx",
         "chem.cbmz"
       ],
@@ -438,6 +512,7 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": 14.03,
       "processes": [
+        "emission.cbmz",
         "mixing.vertmx",
         "chem.cbmz"
       ],
@@ -468,6 +543,7 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": 70.09,
       "processes": [
+        "emission.cbmz",
         "mixing.vertmx",
         "chem.cbmz"
       ],
@@ -498,6 +574,7 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": 117.12,
       "processes": [
+        "emission.cbmz",
         "mixing.vertmx",
         "chem.cbmz"
       ],
@@ -528,6 +605,7 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": 162.12,
       "processes": [
+        "emission.cbmz",
         "mixing.vertmx",
         "chem.cbmz"
       ],
@@ -558,6 +636,7 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": 117.12,
       "processes": [
+        "emission.cbmz",
         "mixing.vertmx",
         "chem.cbmz"
       ],
@@ -588,6 +667,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -618,6 +699,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -648,6 +731,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -678,6 +763,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -708,6 +795,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -738,6 +827,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -768,6 +859,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -798,6 +891,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -828,6 +923,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -858,6 +955,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -888,6 +987,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -918,6 +1019,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -948,6 +1051,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -978,6 +1083,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1008,6 +1115,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1038,6 +1147,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1068,6 +1179,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1098,6 +1211,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1128,6 +1243,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1158,6 +1275,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1188,6 +1307,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1218,6 +1339,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1248,6 +1371,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1278,6 +1403,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1308,6 +1435,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1338,6 +1467,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1368,6 +1499,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1398,6 +1531,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1428,6 +1563,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1458,6 +1595,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1488,6 +1627,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1518,6 +1659,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1548,6 +1691,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1578,6 +1723,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1608,6 +1755,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1638,6 +1787,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1668,6 +1819,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1698,6 +1851,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1728,6 +1883,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1758,6 +1915,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1788,6 +1947,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1818,6 +1979,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1848,6 +2011,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],
@@ -1878,6 +2043,8 @@
       "default_inflow": 1e-16,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
         "mixing.vertmx",
         "aerosol.mosaic"
       ],

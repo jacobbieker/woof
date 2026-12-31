@@ -3994,7 +3994,7 @@ coagulation) and its driver layer (set-up, chem-array mapping, dry
 deposition, aerosol emissions with sea salt), and CBM-Z's gas phase
 (RODAS3, anthropogenic gas emissions), bitwise against WRF v4.8.1 on CUDA
 and Metal, run in a forecast by `chem_opt = 7` (the `cbmz_mosaic_4bin`
-set, without dry deposition or emissions so far); `WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
+set, with Wesely and MOSAIC dry deposition and emiss_opt 4 emissions; sea salt and dust not yet); `WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
 your own WRF tree (`WOOF_WRF_SOURCE`). Not ported yet: WRF's own optics
 and the other `chem_opt` packages, which are refused by name. Plan and
 licence table:
