@@ -417,6 +417,24 @@ radiation call, once per depth step.
   remapping the initial state and the boundary tables once at preparation
   in FP64. Either recovers the 4.8 points of resolved TKE the shared
   49-level grid gives up, measured in §2 above.
+- **Opt-in: the parent's first layer shared by the log law at a nest's
+  edges (`nest_loglaw_fill = 1`, woof's own, default 0).** On a child with
+  its own `eta_levels`, the parent's lowest layer holds a mean of the
+  surface layer's log profile, and the vertical interpolation spreads it
+  over the child's finer layers with a shape that does not know the
+  ground: the child's first cell at its lateral boundaries gets too much
+  wind. With `nest_loglaw_fill = 1` (set on the child) the u and v that
+  the parent hands the child's lateral boundaries keep the flux the
+  interpolation put through the child layers inside the parent's first
+  layer, and share it by each layer's mean of `ln(1 + z/z0)`, with
+  `z0 = nest_loglaw_z0` (default 0.1 m). This is the method of ERF's
+  `erf.cf_loglaw_fill` (BSD-3-Clause, see NOTICE). Heights are those of the
+  child's levels on a sea-level base-state column. Against an exact log
+  profile on a ~50 m parent layer split 2 to 5 ways
+  (`tests/test_nest_loglaw.py`), the first-cell error falls from 4 to 39 %
+  to 0.5 to 1.3 % (z0 = 0.03 to 1 m). Off, nothing changes; a child on its
+  parent's levels, or with fewer than two layers inside the parent's
+  first, is refused by name. CUDA, Metal and host give the same words.
 - **`km_opt=2` on a nest cold-starts its own TKE, under any parent.** WRF
   gives `tke` no `i` (nest-interpolation) and no `f` (feedback) Registry
   flag, so a child cold-starts its own TKE and never feeds it back, and

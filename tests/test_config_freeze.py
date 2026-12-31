@@ -381,6 +381,13 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     assert names.index("wtddt")==names.index("opt_tdrn")+1
     names.remove("wtddt")
     from woof import correct_mode as _cm32
+    # The opt-in nest-edge log-law share (woof.core.nest_vertical), appended
+    # last, off.
+    from woof.config import NEST_LOGLAW_RUN_DEFAULTS
+    for name in reversed([*NEST_LOGLAW_RUN_DEFAULTS]):
+        assert names.pop() == name
+        field = RunConfig.__dataclass_fields__[name]
+        assert field.kw_only and field.default == NEST_LOGLAW_RUN_DEFAULTS[name]
     # The opt-in obstacle diffusion closure (woof.core.obstacle_diffusion),
     # appended last, off.
     assert names.pop() == "obstacle_diffusion_opt"
@@ -1354,6 +1361,9 @@ def _check_frozen_defaults(actual):
     assert actual.pop("lbc_outflow") == "model"
     # The AFWA turbulence diagnostics, output only, appended off.
     assert actual.pop("afwa_turb_opt") == 0
+    # The opt-in nest-edge log-law share, off.
+    for field, value in __import__("woof.config", fromlist=["x"]).NEST_LOGLAW_RUN_DEFAULTS.items():
+        assert actual.pop(field) == value, field
     # The opt-in obstacle diffusion closure, off.
     assert actual.pop("obstacle_diffusion_opt") == 0
     # KF's convective snow ratio for Noah (FQ27).

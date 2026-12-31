@@ -18,6 +18,12 @@ releases and is kept as upstream wrote it.
   building 1 K warmer than the air, the open air's theta gain over 5 s falls from 245 to 223 K kg (the diffusion
   share; the rest is the dynamics'). Off, or
   with no solid cell, runs step to the same words. CUDA and Metal (new unit `kernels/obstacle_diffusion.cu`).
+- Nesting: new opt-in `nest_loglaw_fill = 1` (woof's own, default 0, set on a child with its own `eta_levels`). The
+  u and v the parent hands the child's lateral boundaries keep the flux the vertical interpolation put through the
+  child's layers inside the parent's first layer, and share it by each layer's mean of `ln(1 + z/z0)`
+  (`nest_loglaw_z0`, default 0.1 m), the method of ERF's `erf.cf_loglaw_fill` (BSD-3-Clause, NOTICE). Against an
+  exact log profile the child's first-cell error at the boundary falls from 4-39 % to 0.5-1.3 % (refinement 2 to 5,
+  z0 0.03 to 1 m). CUDA, Metal and host give the same words. Defaults are unchanged.
 - `woof buildings --split-resolved N --subgrid-output NC` (opt-in): one building map for the grey zone. The
   product is split building by building (edge-joined blocks of building pixels). Blocks at least N grid spacings
   across go to `--output` (`obstacle_file`), and the rest go to `--subgrid-output` (`urban_param_file`). Each

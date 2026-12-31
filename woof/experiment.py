@@ -413,6 +413,7 @@ _DOMAIN_RUN_OVERRIDES = (
     "obstacle_relax_factor", "obstacle_drag_coefficient", "obstacle_wall_z0",
     "obstacle_heat_opt", "obstacle_wall_temperature",
     "obstacle_roof_temperature", "obstacle_diffusion_opt",
+    "obstacle_roof_temperature", "nest_loglaw_fill", "nest_loglaw_z0",
     "kf_edrates",
     "maxiens", "maxens", "maxens2", "maxens3", "ensdim", "cu_diag", "convtrans_avglen_m",
     # The SAS-family keys, on the Grell keys' terms (tree_runs_sas below):
@@ -6899,7 +6900,8 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
     # to radiation, the solar diagnostics, use_theta_m and
     # do_avgflx_em, and WRF-Solar EPS and MAD-WRF.  Moved, each
     # stays and binds.
-    from woof.config import (MULTI_PERTURB_ALL_RUN_DEFAULTS, OBSTACLE_DIFFUSION_RUN_DEFAULTS,
+    from woof.config import (MULTI_PERTURB_ALL_RUN_DEFAULTS, NEST_LOGLAW_RUN_DEFAULTS,
+                             OBSTACLE_DIFFUSION_RUN_DEFAULTS,
                              OBSTACLE_HEAT_RUN_DEFAULTS, OBSTACLE_RUN_DEFAULTS)
     for name, default in (("rrtmg_spectral_output", "none"),
                           ("radtran_wavelengths", ()),
@@ -6958,7 +6960,8 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
                           ("morrison_aero_vapour_limit", False),
                           *OBSTACLE_RUN_DEFAULTS.items(),
                           *OBSTACLE_HEAT_RUN_DEFAULTS.items(),
-                          *OBSTACLE_DIFFUSION_RUN_DEFAULTS.items()):
+                          *OBSTACLE_DIFFUSION_RUN_DEFAULTS.items(),
+                          *NEST_LOGLAW_RUN_DEFAULTS.items()):
         value = run_document.get(name, default)
         if isinstance(value, list):
             value = tuple(value)

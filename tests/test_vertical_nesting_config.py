@@ -367,12 +367,15 @@ def _ladder_state(nx, ny, eta, rng, *, cp):
 
 @requires_gpu
 @pytest.mark.gpu
-def test_the_force_corridor_runs_the_vertical_step_on_the_sint_donors():
+@pytest.mark.parametrize("loglaw", [0, 1])
+def test_the_force_corridor_runs_the_vertical_step_on_the_sint_donors(loglaw):
     """NestCoupler.force on an edge crossing two ladders, against the same
     operators assembled by hand from the CPU twin: the parent coupled on
     its donor columns, interpolated, t/QV/ph rebalanced on the parent's
     mub/mu/ht there, then bdy_interp1 on the cropped registration.  Every
-    table word must match."""
+    table word must match.  With nest_loglaw_fill = 1 the hand path shares
+    u and v by the log law (LogLawShare on the host) after the
+    interpolation."""
     import cupy as cp
     from types import SimpleNamespace
 
@@ -392,7 +395,9 @@ def test_the_force_corridor_runs_the_vertical_step_on_the_sint_donors():
                      dy=1000.0, ztop=20000.0, dt=3.0, run_seconds=90.0,
                      nested=True, specified=False, grid_id=2,
                      spec_bdy_width=5, spec_zone=1, relax_zone=4,
-                     moist=True, mp_physics=8, eta_levels=tuple(CHILD_ETA))
+                     moist=True, mp_physics=8, eta_levels=tuple(CHILD_ETA),
+                     nest_loglaw_fill=loglaw,
+                     nest_loglaw_z0=0.3 if loglaw else 0.1)
 
     def clock(grid_id, parent_id, step_ticks, dt, advanced=False):
         spec = DomainTicks(
@@ -433,6 +438,11 @@ def test_the_force_corridor_runs_the_vertical_step_on_the_sint_donors():
         couple_nest_field(parent.state, kind, out=full)
         window = cp.asnumpy(full[(slice(None),) + donor])
         hand[kind] = [plan.interp_cpu(window), cropped]
+        if loglaw and kind in ("u", "v"):
+            from woof.core.nest_vertical import LogLawShare
+            share = LogLawShare.build(plan, 0.3)
+            assert share.levels == 2
+            share.apply(hand[kind][0])
     cropped, donor = window_registration(
         coupler.registrations["m"],
         (slice(0, coupler.registrations["m"].nyc),
