@@ -82,17 +82,22 @@ def refusal(cfg):
 
 def runtime_values(names, cfg) -> np.ndarray:
     """Values for the opt-in's runtime names (the Registry's indices and counts, the namelist keys)."""
+    from woof.core.chem_cbmz_emiss import EMISSIONS
     index = {f"p_{name}": k + 2 for k, name in enumerate(package())}
     index.update({"p_qv": 2, "p_qc": 3})
+    # ECBMZ_MOSAIC's emis_ant (registry.chem:4071): emiss_opt = 4 when the run enables an inventory for
+    # emission.cbmz, else WRF's emiss_opt = 0 (the rows exist either way; nothing reads them then).
+    index.update({f"p_{name}": k + 2 for k, name in enumerate(EMISSIONS)})
+    emiss_opt = 4 if _emitting(cfg) else 0
     config = {
         "chem_opt": 7, "n2o5_hetchem": int(getattr(cfg, "n2o5_hetchem", 0) or 0),
         "mosaic_aerchem_optaa": 1, "aerchem_onoff": 1, "mozart_ph_diag": 0,
-        "emiss_opt": int(getattr(cfg, "emiss_opt", 0) or 0), "emiss_inpt_opt": 1,
+        "emiss_opt": emiss_opt, "emiss_inpt_opt": 1,
         "kemit": int(getattr(cfg, "kemit", 1) or 1), "num_soil_layers": 4,
         "biomass_burn_opt": int(getattr(cfg, "biomass_burn_opt", 0) or 0), "start_month": 1,
         "bio_emiss_opt": int(getattr(cfg, "bio_emiss_opt", 0) or 0), "chem_in_opt": 0, "gas_ic_opt": 1,
     }
-    counts = {"num_chem": len(package()) + 1, "num_moist": 3, "num_emis_ant": 1, "num_ebu": 1,
+    counts = {"num_chem": len(package()) + 1, "num_moist": 3, "num_emis_ant": len(EMISSIONS) + 1, "num_ebu": 1,
               "num_emis_dust": 1, "num_soil_layers": 4}
     out = []
     for name in names:
@@ -105,6 +110,16 @@ def runtime_values(names, cfg) -> np.ndarray:
         else:
             out.append(index.get(name, 1))
     return np.asarray(out, np.int32)
+
+
+def _emitting(cfg) -> bool:
+    try:
+        from woof.chem_table import load
+        from woof.core.chem_cbmz_emiss import inventory_source
+        table = load(cfg)
+        return table is not None and inventory_source(table) is not None
+    except (AttributeError, TypeError, ValueError):  # a hand-built cfg (tests) carries no chem selection
+        return False
 
 
 def stack(ctx, names, num):

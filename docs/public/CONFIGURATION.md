@@ -497,6 +497,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     obstacle_relax_factor  obstacle_drag_coefficient  obstacle_wall_z0
     obstacle_heat_opt  obstacle_wall_temperature  obstacle_roof_temperature
     obstacle_diffusion_opt
+    obstacle_indoor_temperature  obstacle_wall_material  obstacle_roof_material
     nest_loglaw_fill  nest_loglaw_z0
     urban_scale_opt  urban_scale_dx_m
     kf_edrates  maxiens  maxens  maxens2  maxens3  ensdim  cu_diag
@@ -1492,6 +1493,16 @@ coefficient) on facades, `flux_flat` (Louis) on roofs, added to the theta
 tendency of the air cell beside each surface. The option needs
 `obstacle_opt = 1` or `2`, and a temperature without it is refused. Off, or with
 no buildings, no heat code runs. See [BUILDINGS.md](BUILDINGS.md).
+
+`obstacle_heat_opt = 2` (correct mode only; exact mode refuses it by name)
+gives every resolved facade and roof a live temperature: a skin and a
+four-layer slab per surface, the Louis wall function on the air side and
+conduction to indoor air at `obstacle_indoor_temperature` K (150 to 400,
+required). The two surface temperatures above are the slabs' start.
+`obstacle_wall_material` and `obstacle_roof_material` name the facades' and
+roofs' material (`concrete`, the default, `brick`, `stone`, `asphalt` or
+`wood`). These three keys are refused without option 2. See
+[BUILDINGS.md](BUILDINGS.md).
 
 `obstacle_diffusion_opt` (default `0`, woof's own, per domain) closes the
 LES closure's sub-grid scalar fluxes (theta, moisture, TKE, chem) at every

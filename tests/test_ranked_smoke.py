@@ -37,6 +37,16 @@ def test_obstacle_opt_runs_on_ranks():
     validate_ranked_physics(cfg)
 
 
+def test_facet_heat_is_refused_split_by_name():
+    from woof.core import streaming
+    cfg = replace(_smoke_run(), chem_sets='', grid_id=4, obstacle_opt=1, obstacle_heat_opt=2)
+    with pytest.raises(DevicesRefused, match=r'grid_id = 4 sets obstacle_heat_opt = 2.*resident'):
+        validate_ranked_physics(cfg)
+    with pytest.raises(streaming.StreamingRefused, match=r'obstacle_heat_opt = 2.*resident'):
+        streaming.attach(None, SimpleNamespace(grid_id=4, obstacle_opt=1, obstacle_heat_opt=2),
+                         None, tile_state_factory=None)
+
+
 def test_obstacle_opt_is_not_refused_streamed():
     from woof.core import streaming
     cfg = SimpleNamespace(grid_id=4, obstacle_opt=1)

@@ -12,7 +12,15 @@ releases and is kept as upstream wrote it.
   slab or tile builds its obstacle faces and masks from the domain's buildings product and boundary ring cropped to
   its window, so a building across a seam is kept and one in the domain's boundary ring is dropped, as in the
   one-card run. Split runs write the one-card words (1x2, 2x2 and 2x1 slabs and streamed tiles, on one card).
-  Without obstacles nothing changes.
+  Without obstacles nothing changes. `obstacle_heat_opt = 2` (facets with live temperatures) stays refused by name
+  on split runs: no slab store or split checkpoint carries its facet state yet.
+- Resolved obstacles: new opt-in `obstacle_heat_opt = 2` (woof's own, WRF route, correct mode; exact mode and the
+  hex mesh refuse it by name) gives every resolved facade and roof a live temperature: a skin and a four-layer slab
+  per surface (`obstacle_wall_material`, `obstacle_roof_material`: concrete, brick, stone, asphalt, wood), the Louis
+  wall function on the air side, conduction to indoor air at `obstacle_indoor_temperature`, and checkpoint records
+  keyed by face. The slabs match the analytic slab and store exactly what their surfaces take; in the heated canyon
+  the air gains what the facets give up. Shortwave and longwave coupling follow. Off, nothing changes. CUDA and
+  Metal (new unit `kernels/obstacle_facets.cu`).
 - LES nests: `box_perturbation` (opt-in, per domain): random theta forcing in boxes inside every chosen face of a
   nest child, after DeLeon et al. (2018) and Ma & Senocak (2023), as ERF's box perturbation (BSD-3). `"source"`
   forces the theta tendency, `"direct"` theta itself; layers and offset per face, box size and depth from the parent

@@ -3938,6 +3938,22 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
     frames=MappingProxyType({"obstacle_diffusion": 0}),
 ),)
 
+# The opt-in facet energy balance (kernels/obstacle_facets.cu, which
+# composes obstacle_heat.cu), production loader (no contraction), default
+# and strict (GPUWM_WRF_EXACT=1) numerics, read 2026-12-31 on aero's RTX
+# 3070 Laptop with get_kernel + kernel_local_size_bytes:
+# obstacle_facet_heat 0 B, obstacle_facet_step 0 B.
+KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
+    replace(row, complete=False)
+    if "obstacle_facets" not in row.frames else row
+    for row in KERNEL_LOCAL_FRAME_RECORDINGS)
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="aero", device="NVIDIA GeForce RTX 3070 Laptop GPU",
+    compute_capability="86", nvrtc_build="13.4.92", platform_family="linux",
+    measured="2026-12-31", complete=False,
+    frames=MappingProxyType({"obstacle_facets": 0}),
+),)
+
 # The opt-in blowing-snow sublimation (kernels/blowing_snow.cu), production
 # loader, default and strict numerics, read 2026-12-17 on the RTX A6000 CUDA
 # host with kernel_local_size_bytes: blowing_snow_dery_yau 0 B.

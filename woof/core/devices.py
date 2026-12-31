@@ -537,6 +537,13 @@ def validate_ranked_physics(cfg):
     # faces from the domain's buildings product and boundary ring cropped to
     # its window (configure_window), and the faces reach one cell, well
     # inside the halo, so a slab's owned cells get the resident words.
+    if int(getattr(cfg, "obstacle_heat_opt", 0) or 0) == 2:
+        raise DevicesRefused(
+            f"[devices] grid_id = {grid} sets obstacle_heat_opt = 2: its facet "
+            "temperatures are prognostic state held per face on the domain "
+            "(woof.core.obstacle_facets), which no slab store, halo exchange "
+            "or split checkpoint carries yet. Run this grid resident (leave "
+            "it out of [devices] domains), or use obstacle_heat_opt = 0 or 1.")
     for key, reads in (
             ("cloud_shadow_3d", "the ray to the sun crosses up to a hundred "
              "kilometres of neighbouring columns at a low sun"),):

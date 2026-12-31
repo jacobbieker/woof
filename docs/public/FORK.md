@@ -3994,7 +3994,7 @@ coagulation) and its driver layer (set-up, chem-array mapping, dry
 deposition, aerosol emissions with sea salt), and CBM-Z's gas phase
 (RODAS3, anthropogenic gas emissions), bitwise against WRF v4.8.1 on CUDA
 and Metal, run in a forecast by `chem_opt = 7` (the `cbmz_mosaic_4bin`
-set, without dry deposition or emissions so far); `WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
+set, with Wesely and MOSAIC dry deposition and emiss_opt 4 emissions; sea salt and dust not yet); `WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
 your own WRF tree (`WOOF_WRF_SOURCE`). Not ported yet: WRF's own optics
 and the other `chem_opt` packages, which are refused by name. Plan and
 licence table:
@@ -5979,7 +5979,11 @@ exchange sensible heat at fixed temperatures through WRF BEP+BEM's
 canyon wall heated 10 K gives about 58 W/m2, a closed heat budget, and the
 published vortex response. With `obstacle_diffusion_opt = 1` (WRF route,
 LES closure) the sub-grid scalar fluxes through the solid cells' faces are
-zero, so theta, moisture, TKE and chem no longer diffuse through walls. The hex (MPAS) dycore takes the same option
+zero, so theta, moisture, TKE and chem no longer diffuse through walls. With
+`obstacle_heat_opt = 2` (WRF route, correct mode) the facades and roofs are
+facets with live temperatures: a four-layer slab per surface from a
+materials table, the Louis wall function, conduction to indoor air, and
+checkpoint records keyed by face. The hex (MPAS) dycore takes the same option
 on both hex routes, WOOF-physics and the default MPAS suite (`woof hex
 forecast --obstacle-opt 1`, product
 from `woof buildings --hex-mesh`, global or limited-area), with the heat
