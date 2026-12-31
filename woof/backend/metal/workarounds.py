@@ -88,9 +88,9 @@ _CAM_SCRATCH_FRAME = Rewrite(
     name="CamScratchFrame device state",
     twin="woof_space:device",
     scope="struct CamScratchFrame{",
-    marker="struct CamScratchFrame{CamState* state;unsigned long long saved;",
-    edits=(("struct CamScratchFrame{CamState* state;",
-            'struct CamScratchFrame{CamState* state __attribute__((annotate("woof_space:device")));'),),
+    marker="CamState* state;unsigned long long saved;__device__ CamScratchFrame(",
+    edits=(("{CamState* state;unsigned long long saved;",
+            '{CamState* state __attribute__((annotate("woof_space:device")));unsigned long long saved;'),),
 )
 
 REWRITES: tuple[Rewrite, ...] = (_NOAH_SSTEP, _RTE_ONE_MINUS_EXP, _CAM_SCRATCH_FRAME)
