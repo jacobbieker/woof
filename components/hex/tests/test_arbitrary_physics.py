@@ -172,11 +172,7 @@ def test_what_is_still_refused_is_something_woof_cannot_run():
         for key, rows in ps.load_table()["options"].items()
         for value, row in rows.items() if "refused" in row
     }
-    assert refused == {
-        ("config_convection_scheme", "cu_gf_monan"),
-        ("config_radt_lw_scheme", "cam_lw"),
-        ("config_radt_sw_scheme", "cam_sw"),
-    }
+    assert refused == {("config_convection_scheme", "cu_gf_monan")}
 
 
 def test_a_seam_owned_field_is_refused_by_name(engine_tree):
@@ -382,8 +378,9 @@ def test_statics_no_mesh_stages_are_a_named_missing_input():
         ps.resolve_physics("arwen_mpas_column", {"topo_wind": "1"})
 
 
-def test_the_anchored_seams_keep_their_rows():
+def test_the_anchored_seams_keep_their_rows(monkeypatch):
     _plan_engine()
+    monkeypatch.setenv("WOOF_HEX_RUC_SNOW", "ruclsm")
     assert ps.resolve_physics("arwen_thompson_column").backend_row == "thompson_aero_column"
     rrfs = ps.resolve_physics("rrfs_v2_dev")
     assert (rrfs.seam, rrfs.backend_row) == ("column_suite", "mynn_ruc_gsl_column")
@@ -481,10 +478,9 @@ def test_microphysics_off_forms_no_reflectivity_and_every_scheme_does():
     assert answers == {"mp_kessler": True, "off": False}
 
 
-def test_eta_and_mad_wrf_form_no_reflectivity_and_cam_mg_keeps_its_own():
-    """Eta (95) and MAD-WRF (96) stash no REFL_10CM (WRF writes none), so an
-    Eta hour stopped at its first radar step; CAM-MG (11) stashes WRF's zero
-    field itself and stays on."""
+def test_every_microphysics_scheme_hands_over_a_reflectivity():
+    """Eta (95), MAD-WRF (96), Fast-SBM (30) and CAM-MG (11) have no radar field in WRF; woof.core.moment_refl
+    fills it, so no scheme but microphysics off answers False."""
 
     from types import SimpleNamespace
 
@@ -494,7 +490,7 @@ def test_eta_and_mad_wrf_form_no_reflectivity_and_cam_mg_keeps_its_own():
         mp: PersistentSuiteCudaPhysicsBackendV841.computes_reflectivity(
             SimpleNamespace(_constructor=SimpleNamespace(physics={"mp_physics": mp})))
         for mp in (6, 11, 30, 95, 96)}
-    assert answers == {6: True, 11: True, 30: False, 95: False, 96: False}
+    assert answers == dict.fromkeys((6, 11, 30, 95, 96), True)
 
 
 # ---------------------------------------------------------------------------

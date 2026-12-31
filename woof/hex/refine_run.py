@@ -382,7 +382,7 @@ class _Segments:
         # --hours counts from a checkpoint run's first start, and from the segment's otherwise
         command = segment_command(self.member, epoch["member"], seg, (self.end if resuming else self.end - begin) / 3600.0,
                                   self.history_minutes, None, init_source=f"{self.source} analysis; amr {epoch['name']}",
-                                  extra=extra, source_id=self.source, lts=not self.adaptive)
+                                  extra=extra, lts=not self.adaptive)
         env = segment_env(epoch["member"], control, boundary, seal=carrier if adapting else None, device=self.device,
                           operator=epoch.get("operator") if adapting else None,
                           source_grid=epochs[index - 1]["grid"] if adapting else None)

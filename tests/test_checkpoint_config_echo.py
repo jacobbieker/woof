@@ -158,13 +158,14 @@ MOVED = {
     "mynn_sfclay_variant": (dict(mynn_sfclay_variant="gsl_wrf39"),
                             {"mynn_sfclay_variant"}),
     # Correct-mode FQ1 (on by default): echoed only where Grell-Freitas
-    # reads it, so moving it means running Grell-Freitas (here under YSU,
-    # whose generation and FQ2 correction are bound too).
+    # reads it, which is where gf_closed_column is off, so moving it means
+    # running Grell-Freitas without that one (here under YSU, whose generation
+    # and FQ2 correction are bound too, with WB4's dry-mass factor).
     "gf_deep_rain_evaporation_booking": (
         dict(cu_physics=3, bl_pbl_physics=1, sf_sfclay_physics=1,
-             cudt_minutes=0.0, moist=True),
-        {"gf_deep_rain_evaporation_booking", "cu_gf_version", "ysu_version",
-         "ysu_surface_heat_exner"}),
+             cudt_minutes=0.0, moist=True, cu_gf_version="wrf_461", gf_closed_column=False),
+        {"gf_deep_rain_evaporation_booking", "ysu_version",
+         "ysu_surface_heat_exner", "cumulus_dry_mass_coupling"}),
     "ysu_surface_heat_exner": (
         dict(bl_pbl_physics=1, sf_sfclay_physics=1, ysu_surface_heat_exner=True),
         {"ysu_surface_heat_exner", "ysu_version"}),
@@ -216,7 +217,8 @@ MOVED = {
     # a header without it ran it on there and the echo carries it off.
     "kf_capped_downdraft_rain_floor": (
         dict(cu_physics=1, moist=True, kf_capped_downdraft_rain_floor=False),
-        {"kf_capped_downdraft_rain_floor"}),
+        {"kf_capped_downdraft_rain_floor", "cumulus_dry_mass_coupling",
+         "cumulus_rain_ends_with_hold", "kf_closed_heat"}),
     # Correct-mode FQ12 (on by default): echoed where the mixing package
     # runs under diff_opt 1 or 2 on a periodic axis.
     "diff_metrics_seam_slope": (
@@ -275,15 +277,30 @@ MOVED = {
     "noahmp_dvic_capacity_base_floor": (
         dict(sf_surface_physics=4, opt_run=8, opt_infdv=1),
         _DVIC_ECHO),
+    "noahmp_dvic_i0_moisture_floor": (
+        dict(sf_surface_physics=4, opt_run=8, opt_infdv=1),
+        _DVIC_ECHO),
+    # Correct-mode FQ33 (on by default).
+    "gf_thin_layer_downdraft": (
+        dict(cu_physics=3, bl_pbl_physics=1, sf_sfclay_physics=1,
+             cudt_minutes=0.0, moist=True),
+        {"gf_closed_column", "cumulus_dry_mass_coupling", "cu_gf_version", "ysu_version",
+         "ysu_surface_heat_exner",
+         "gf_thin_layer_downdraft"}),
+    # Correct-mode FQ24 (on by default).
+    "temf_calm_exchange_floor": (
+        dict(bl_pbl_physics=10, sf_sfclay_physics=10),
+        {"temf_calm_exchange_floor"}),
+    # Correct-mode FQ25 (on by default).
+    "morrison_aero_vapour_limit": (
+        dict(mp_physics=40, moist=True),
+        {"morrison_aero_vapour_limit"}),
     # Correct-mode FQ32: the after-the-call eclipse transmission dimmed CAM,
     # FLG, RRTMG-K and GFDL Eta before the key, so a header without it ran
     # it on there and the echo carries it off.
     "eclipse_dims_every_shortwave": (
         dict(ra_lw_physics=3, ra_sw_physics=3, eclipse_dims_every_shortwave=False),
         {"eclipse_dims_every_shortwave", "cam_abs_freq_s"}),
-    "noahmp_dvic_i0_moisture_floor": (
-        dict(sf_surface_physics=4, opt_run=8, opt_infdv=1),
-        _DVIC_ECHO),
     # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
     "mu_relax_generation": (
         dict(specified=True),
@@ -399,11 +416,15 @@ DEFAULT_OFF = frozenset({
     # 2.9.10: WRF's ghg_input at the engine's fixed gases (0), absent as in
     # a header written before the key (checkpoint_identity).
     "ghg_input",
+    # 3.0.20: WRF's cloud overlap at the one every earlier run drew.
+    "cldovrlp", "idcor",
     "rain_mix6_off",
     # Theta relaxed on inflow cells only (experimental): off is absent.
     "relax_theta_inflow_only",
-    # The isobaric ground floor (experimental), off as in every earlier header.
+    # The isobaric ground floor at its default is absent, as in every earlier header.
     "vinterp_ground_floor",
+    # The outflow edge at its default ("model") is absent; "forcing" binds.
+    "lbc_outflow",
     # 3.0.2: the boundary hydrometeor envelope at 25 km, the constant every
     # earlier run served with, is absent as in a header written before the
     # key (checkpoint_identity).
@@ -626,6 +647,19 @@ DEFAULT_OFF = frozenset({
     # WRF 4.8.1's RUC generation (P12), absent unless sf_surface_physics = 3
     # reads it.
     "ruc_generation",
+    # 3.0.20: WB4's second key, read by the cumulus schemes it scales.
+    "cumulus_dry_mass_coupling",
+    "cumulus_rain_ends_with_hold",
+    # 3.0.20 GF1 (Grell-Freitas column): read by Grell-Freitas only, so absent here.
+    "gf_closed_column",
+    # 3.0.20 TK1: read by the original Tiedtke only, so absent here.
+    "tiedtke_closed_budget",
+    "kf_closed_heat",
+    # 3.0.20: read by the Arakawa-Schubert and shallow schemes only, so absent here.
+    "sas_closed_budget",
+    "nscv_closed_budget",
+    "shallow_dry_mass_coupling",
+    "uwshcu_surface_rain",
     # 2.9.7 tc/nest: the nest accumulation archive is echoed only on a nested
     # domain with the archive on (restart._drop_inert_nest_archive); this
     # fixture is not nested, so it is absent, as in a 2.9.6 header.
@@ -737,6 +771,12 @@ DEFAULT_OFF = frozenset({
     # WRF v4.8 TEMPO's switches (mp_physics = 88 door), absent while on.
     "tempo_aerosolaware", "tempo_hailaware",
     "noahmp_dvic_i0_moisture_floor",
+    # Grell-Freitas' thin-layer downdraft (FQ33), absent unless cu_physics == 3.
+    "gf_thin_layer_downdraft",
+    # TEMF's calm-air exchange floor (FQ24), absent unless sf_sfclay_physics == 10.
+    "temf_calm_exchange_floor",
+    # Aerosol-aware Morrison's vapour limit (FQ25), absent unless mp_physics == 40.
+    "morrison_aero_vapour_limit",
     # The eclipse dimming of the shortwave WRF leaves undimmed (FQ32),
     # absent while on (as before the key) or unread.
     "eclipse_dims_every_shortwave",
@@ -1015,7 +1055,9 @@ def test_chemistry_off_emitted_config_bytes_match_recovery_staging(
     # bind under the moist case's Thompson; off is every earlier header's ring.
     # ... and before the Thompson rain-snow collection closure (FQ5), which
     # binds there too; off is what every earlier header ran.
-    cfg = RunConfig(**{"terrain_clock": "measured",
+    # ... and before 3.0.20 opened the model top by default.
+    cfg = RunConfig(**{"top_lid": True,
+                       "terrain_clock": "measured",
                        "solar_generation": "wrf_461",
                        "hydrometeor_handover_numbers": False,
                        "thompson_rain_snow_closure": False,
@@ -1094,18 +1136,18 @@ def _with_handover(cfg, kept):
 
 #: MOVED rows that run a cumulus scheme, which the fake checkpoint state
 #: here carries no callable for; the digest test still covers their echo.
-_NEEDS_CUMULUS_CALLABLE = frozenset({"gf_deep_rain_evaporation_booking"})
+_NEEDS_CUMULUS_CALLABLE = frozenset({"gf_deep_rain_evaporation_booking", "gf_thin_layer_downdraft"})
 #: MOVED rows that run RUC, whose checkpoint writer needs the RUC parameter
 #: bundle initialize_physics builds; the digest test still covers their echo.
 _NEEDS_RUC_BUNDLE = frozenset({"ruc_generation"})
+#: MOVED rows that run a radiation scheme, which the fake checkpoint state
+#: here carries no callable for; the digest test still covers their echo.
+_NEEDS_RADIATION_CALLABLE = frozenset({"eclipse_dims_every_shortwave"})
 #: MOVED rows that run Noah-MP, whose checkpoint writer needs the Noah-MP
 #: parameter bundle initialize_physics builds; the digest test still covers
 #: their echo.
 _NEEDS_NOAHMP_BUNDLE = frozenset({"noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor",
                                   "noahmp_dvic_i0_moisture_floor"})
-#: MOVED rows that run a radiation scheme, which the fake checkpoint state
-#: here carries no callable for; the digest test still covers their echo.
-_NEEDS_RADIATION_CALLABLE = frozenset({"eclipse_dims_every_shortwave"})
 
 
 @pytest.mark.skipif(_wrf_exact.ENABLED, reason=_EXACT_REASON)

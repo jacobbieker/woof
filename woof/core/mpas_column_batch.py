@@ -698,6 +698,9 @@ class MpasColumnBatchPhysics:
     #: every fixed-step run, where the clock is ``steps * dt`` as before.
     _adaptive_span = None
 
+    #: The corrections a restored checkpoint ran without; this engine stays without them.
+    _kept_off = ()
+
     def __init__(self, *, n_levels, n_columns, dt,
                  radiation_seconds, surface_pbl_seconds,
                  cumulus_seconds=None, cumulus_scheme=None,
@@ -711,7 +714,8 @@ class MpasColumnBatchPhysics:
                  snow_depth=0.0, soil_temperature=285.0,
                  soil_moisture=0.30, xice_threshold=0.5,
                  wsm6_hail_opt=0, physics_mode=None,
-                 physics_correct_skip=(), pbl_scheme="ysu"):
+                 physics_correct_skip=(), pbl_scheme="ysu",
+                 settings_before_1_2_13=False):
         # ---- pure validation FIRST: every refusal below fires before a
         # single device allocation, so the CPU-hermetic contract tests
         # can exercise the whole refusal surface without touching a GPU.
@@ -775,6 +779,10 @@ class MpasColumnBatchPhysics:
         correct = correct_mode.resolve(
             physics_mode, physics_correct_skip,
             source="MpasColumnBatchPhysics physics_mode")
+        # A run that goes on from an older build's checkpoint keeps its settings.
+        correct_settings = correct.settings
+        if settings_before_1_2_13:
+            correct, correct_settings = correct_mode.before_1_2_13(correct)
         threshold = float(xice_threshold)
         if not np.isfinite(threshold) or not 0.0 <= threshold <= 1.0:
             raise ValueError(
@@ -861,7 +869,9 @@ class MpasColumnBatchPhysics:
             bldt=cadences["bldt_minutes"],
             cudt_minutes=cadences["cudt_minutes"],
             **_snow_tinit_option(),
-            **correct.settings)
+            **correct_settings)
+        if settings_before_1_2_13:
+            cfg = correct_mode.config_before_1_2_13(cfg)
         self._cfg = cfg
         self._correct_mode = correct
         self._cadences = cadences
@@ -998,6 +1008,8 @@ class MpasColumnBatchPhysics:
         if dx_column is not None:
             self._driver.gf_dx_column = cp.asarray(
                 dx_column.reshape(1, ncol))
+        from woof.core.physics_cell_dx import columns_differ
+        self._driver.column_dx_differs = columns_differ(dx_column, cfg.dx)
         if active_column is not None:
             self._driver.gf_active_column = cp.asarray(
                 active_column.reshape(1, ncol))
@@ -1534,7 +1546,8 @@ class MpasColumnBatchPhysics:
     def correct_mode_receipt(self) -> dict:
         """``physics.mode`` as this seam resolved it, and the findings the
         switch changed (MODE-KEY.md rule 3; woof/correct_mode.py)."""
-        return self._correct_mode.receipt()
+        from woof.checkpoint_corrections import receipt_without
+        return receipt_without(self._correct_mode.receipt(), self._kept_off)
 
     @property
     def aerosol_init_receipt(self):
@@ -1674,6 +1687,11 @@ class MpasColumnBatchPhysics:
             manifest[f"seam/{name}"] = self._out[name]
         return manifest
 
+    @property
+    def _starts_aerosol_once(self) -> bool:
+        """Whether the first microphysics call starts the aerosol, which a payload must record."""
+        return self._microphysics_scheme in ("thompson_aero", "tempo")
+
     def export_state(self) -> dict:
         """Host-side payload of every persisted item (step boundary only)."""
         if self._pending_phase != _PHASE1:
@@ -1699,7 +1717,7 @@ class MpasColumnBatchPhysics:
             # and when rides here.
             "carriers": driver.carriers.state(),
         }
-        if self._microphysics_scheme in ("thompson_aero", "tempo"):
+        if self._starts_aerosol_once:
             # Scheme-asymmetric like the identity's "microphysics" key:
             # the wsm6/p3 payloads stay byte-identical.  A restored
             # mp=28 seam must know first contact already happened, or
@@ -1729,7 +1747,11 @@ class MpasColumnBatchPhysics:
                 "restart payload must carry exactly "
                 f"{sorted(expected)}, got "
                 f"{sorted(payload) if isinstance(payload, dict) else payload!r}")
-        if payload["identity"] != self._identity:
+        cfg, identity, kept_off = self._cfg, self._identity, ()
+        if isinstance(payload["identity"], dict):
+            from woof.checkpoint_corrections import seam_checkpoint_corrections
+            cfg, identity, kept_off = seam_checkpoint_corrections(cfg, identity, payload["identity"])
+        if payload["identity"] != identity:
             raise ValueError(
                 "restart payload identity does not match this seam's "
                 f"configuration: {payload['identity']} != "
@@ -1738,6 +1760,19 @@ class MpasColumnBatchPhysics:
         driver, state = self._driver, self._state
         live = self._restart_manifest()
         stored = dict(payload["arrays"])
+        # CAM radiation keeps its absorption arrays and their clock itself, has none before its first call, and
+        # hands out copies: its own hooks check and restore them, as on the WRF route. Without this a resume was
+        # refused, and a restore into a stepped seam wrote into the copies.
+        from woof.io.restart import _radiation_owned_payloads
+        owned = _radiation_owned_payloads(stored, driver)
+        for adapter, arrays in owned:
+            adapter.checkpoint_validate(arrays, state)
+        live, stored = ({key: value for key, value in table.items() if not key.startswith("radiation/owned/")}
+                        for table in (live, stored))
+        # RCON makes its settled-cloud total at its first call.
+        if (int(self._cfg.mp_physics) == 29 and "scratch/mp_cloudnc" in stored
+                and "scratch/mp_cloudnc" not in live):
+            live["scratch/mp_cloudnc"] = state.scratch((1, self._ncol), "mp_cloudnc")
         # The two lazily-born carriers may legitimately exist in the
         # payload but not yet on a fresh seam; every OTHER asymmetry is
         # a coverage error.
@@ -1781,6 +1816,16 @@ class MpasColumnBatchPhysics:
                     f"restart array {key!r} has shape {source.shape}, "
                     f"live {target.shape}")
             target[...] = cp.asarray(source, dtype=target.dtype)
+        for adapter, arrays in owned:
+            adapter.checkpoint_restore(arrays, state, cp.asarray)
+        if kept_off:
+            from woof.explain import warn
+            from woof.quirk_corrections import run_scheme_active
+            for key in kept_off:
+                if run_scheme_active(key, self._cfg):
+                    warn(f"the checkpoint was written without {key} and the resumed run stays without it.", once=True)
+            self._cfg, self._identity = cfg, identity
+            self._kept_off = tuple(dict.fromkeys(self._kept_off + kept_off))
         if "cumulus/w0avg" in lazy:
             adapter = driver.cumulus_callable
             adapter.w0avg = cp.asarray(lazy["cumulus/w0avg"],
@@ -1807,7 +1852,12 @@ class MpasColumnBatchPhysics:
         adapter = driver.cumulus_callable
         if adapter is not None and hasattr(adapter, "_history_time"):
             adapter._history_time = scalars["kf_history_time"]
-        if self._microphysics_scheme in ("thompson_aero", "tempo"):
+        if self._starts_aerosol_once:
+            if "aerosol_init" not in scalars and self._microphysics_scheme not in ("thompson_aero", "tempo"):
+                # Payloads of mp = 29 and 38 lacked the record: a resume started the aerosol again and took the
+                # surface emission from the lowest level of the running forecast. The emission itself was stored.
+                scalars = dict(scalars, aerosol_init=None if self._step_index == 0 else {
+                    "ccn_filled": False, "in_filled": False, "nwfa2d_source": "checkpoint"})
             if "aerosol_init" not in scalars:
                 raise ValueError(
                     "restart payload lacks scalars['aerosol_init']: an "

@@ -17,6 +17,11 @@ ML member can be named on both engines.  Their tag is the noise id and their key
 (``fcn3-n0333``), so members of two generated rows never share a folder.  ``all`` on a generated row (a population of
 1,000 seeds) is refused: name a range.
 
+A deterministic start row (``hrrr``, ``rrfs``, ``gfs``, ``ifs``: no members of its own) takes numbers too on a door that
+asks for them (``generated=True``, the regional door): ``1-8`` is eight members from the row's one start, each with its
+own SPPT and SKEB stream, as the global door's ``--members`` on a deterministic source; the row's own name in the spec
+is one more member from the same start.
+
 ``all`` is the start row's declared members (the control first when one is declared, then the perturbed members in
 order). Ranges are inclusive and ascending. The spec's order is kept and each member appears once. A deterministic
 row named in a spec is one more member of the ensemble: its own start, its own boundaries.
@@ -54,6 +59,7 @@ class MemberRef:
     tag: str                 # "m003" (the row's tag format applied) or the row id for a deterministic row
     lag_hours: int = 0
     prefix: str | None = None  # a generated row's model ("fcn3"): its noise ids repeat across models
+    generated: int | None = None    # the identity of a member generated from a deterministic row's one start
 
     @property
     def key(self) -> str:
@@ -171,6 +177,24 @@ def _is_member(row: dict[str, Any], number: int) -> bool:
     return number in declared_numbers(row)
 
 
+#: A generated member as a user writes it: ``3``, ``003``, ``m003`` or its folder's own name, ``mem003``.
+_GENERATED = re.compile(r"(?:mem|m)?(\d+)")
+
+
+def generated_tag(number: int) -> str:
+    """The folder and record name of generated member ``number``: ``mem003``, the global door's own run id."""
+    return f"mem{int(number):03d}"
+
+
+def _generated_numbers(item: str) -> list[int] | None:
+    """The identities ``3``, ``mem003`` or ``1-8`` spells on a row with no members of its own; None for other words."""
+    ends = [_GENERATED.fullmatch(end) for end in item.split("-")]
+    if len(ends) > 2 or None in ends:
+        return None
+    first, last = int(ends[0].group(1)), int(ends[-1].group(1))
+    return list(range(first, last + 1)) if first <= last else []
+
+
 def parse_one_member(token: "str | int", row: dict[str, Any]) -> int:
     """The ``--member`` value: ``m003``, ``3``, ``003`` or the row's own tag, as the GRIB member number.
 
@@ -216,15 +240,22 @@ def _deterministic(table: dict[str, Any], token: str, start_row: dict[str, Any],
 
 
 def parse_member_spec(spec: str, start_row: dict[str, Any], table: dict[str, Any] | None = None, *,
-                      region: "tuple[float, float, float] | None" = None) -> list[MemberRef]:
+                      region: "tuple[float, float, float] | None" = None,
+                      generated: bool = False) -> list[MemberRef]:
     """``--members SPEC`` against the start row, as :class:`MemberRef` in the spec's order, each once.
 
     ``table``: the init-sources table (default: the installed one) the deterministic row ids resolve in.
     ``region`` (keyword, optional): ``(lat, lon, reach_km)``; when given, a deterministic row is admitted only if its
-    map holds that circle (the regional door checks every member's map again before its mesh either way)."""
+    map holds that circle (the regional door checks every member's map again before its mesh either way).
+    ``generated`` (keyword): a start row that declares no members takes plain numbers as members generated from its one
+    start (:attr:`MemberRef.generated`), and its own name as one more member from that start.
+
+    THE BREAKAGE THIS PREVENTS (20 Dec 2026): ``regional --source hrrr --members 1-8`` was refused with "it declares no
+    members", though the help offers generated members on a deterministic source and ``global --members`` runs them."""
     if table is None:
         from .init_sources import load_table
         table = load_table()
+    row_id = start_row["id"]
     shown = str(spec).strip()
     members: list[MemberRef] = []
     seen: set[str] = set()
@@ -236,6 +267,8 @@ def parse_member_spec(spec: str, start_row: dict[str, Any], table: dict[str, Any
         members.append(ref)
 
     items = re.sub(r"\s+", "", shown).lower().split(",")
+    generates = generated and not declared_numbers(start_row)
+    own_names = {_norm(name) for name in (row_id, *start_row.get("aliases", ()))}
     for item in items:
         if ":" in item:
             # ROW:MEMBERS -- members of another ensemble or generated row (B9: ML members of several models in one
@@ -245,6 +278,20 @@ def parse_member_spec(spec: str, start_row: dict[str, Any], table: dict[str, Any
             for ref in _row_members(words, row, shown, item):
                 add(ref)
             continue
+        if generates and item:
+            if item == "all":
+                raise MemberSpecRefusal(f"--members '{shown}': {row_id} publishes one forecast, so 'all' names no "
+                                        "number of members; give how many to generate from it, as 1-8")
+            numbers = _generated_numbers(item)
+            if numbers == []:
+                raise MemberSpecRefusal(f"--members '{shown}': range '{item}' runs backwards")
+            for number in numbers or ():
+                add(MemberRef(row=row_id, number=None, tag=generated_tag(number), generated=number))
+            if numbers:
+                continue
+            if _norm(item) in own_names:
+                add(MemberRef(row=row_id, number=None, tag=row_id))
+                continue
         found = None
         try:
             refs = _row_members(item, start_row, shown, item)
@@ -281,7 +328,13 @@ def _row_members(item: str, row: dict[str, Any], shown: str, word: str) -> list[
         raise MemberSpecRefusal(f"--members '{shown}': '{token}' is not a member of {row_id} ({published_words(row)})")
 
     def member_ref(number: int) -> MemberRef:
-        return MemberRef(row=row_id, number=number, tag=member_tag(row, number), prefix=prefix)
+        if prefix is not None:
+            return MemberRef(row=row_id, number=number, tag=member_tag(row, number), prefix=prefix)
+        # THE BREAKAGE THIS PREVENTS (0.7.15): AIFS ENS tags every perturbed member "pf", so 0-3 "names pf twice" and no
+        # region or zoom globe could run that ensemble.
+        control, perturbed = _blocks(row)
+        own = control is not None and int(control["number"]) == int(number)
+        return MemberRef(row=row_id, number=number, tag=_tag(control, number) if own else _word(perturbed, number))
 
     if item == "all":
         numbers = declared_numbers(row)
@@ -328,5 +381,5 @@ def with_lags(members: Iterable[MemberRef], lags: Iterable[int]) -> list[MemberR
 
 
 __all__ = ["ALL_LIMIT", "MemberRef", "MemberSpecRefusal", "analysis_members", "declared_numbers", "generated_prefix",
-           "generated_seed_base", "member_tag", "parse_member_spec",
+           "generated_seed_base", "generated_tag", "member_tag", "parse_member_spec",
            "parse_one_member", "published_words", "with_lags"]

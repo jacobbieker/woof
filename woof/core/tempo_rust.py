@@ -20,6 +20,8 @@ from pathlib import Path
 
 import numpy as np
 
+from woof import shared_data
+
 TEMPO_BRIDGE_ENV = "WOOF_TEMPO_BRIDGE"
 ABI_VERSION = 1
 
@@ -157,7 +159,7 @@ def _native_libm_fields() -> bool:
 #: of the glibc fields; a field that already matches is left alone.  The
 #: opt-in WOOF_MAC_NATIVE_LIBM=1 skips the overlay on macOS (Apple libm's
 #: words; woof.core.mac_native_libm), unless WOOF_TEMPO_GLIBC_TABLES is set.
-GLIBC_LIBM_FIELDS = Path(__file__).resolve().parents[1] / "data" / "tempo" / "glibc-libm-fields.npz"
+GLIBC_LIBM_FIELDS = shared_data.path("data/tempo/glibc-libm-fields.npz")
 GLIBC_LIBM_FIELDS_SHA256 = "17460c09cf26dd48ffef096f7934e81b186443bbf410fa4bf85565cff62645fb"
 GLIBC_FIELD_SHA256 = {
     "t_efrw": "59fab3b02e25c2dd4f127fa49ee3e71d5792530d747d72cf43f5843f734f25e7",

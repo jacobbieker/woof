@@ -105,6 +105,90 @@ out["dynamic_shared"] = bool((r.get() == expect).all())
     assert all(out.values()), out
 
 
+def test_a_kernel_named_as_a_library_function_is_the_units_own(tmp_path):
+    """glibc still exports ``advance`` and ``step``; the launch called them instead and never returned."""
+    out = _run(tmp_path, r'''
+mod = cp.RawModule(code=r"""
+extern "C" __global__ void advance(int* x, int* n) { x[threadIdx.x] += 1; if (threadIdx.x == 0) n[0] += 60; }
+extern "C" __global__ void step(const int* x, int* y) { y[threadIdx.x] = 2 * x[threadIdx.x]; }
+""")
+x, y, n = cp.zeros(64, cp.int32), cp.zeros(64, cp.int32), cp.zeros(1, cp.int32)
+mod.get_function("advance")((1,), (64,), (x, n))
+mod.get_function("step")((1,), (64,), (x, y))
+out["advance"] = bool((x.get() == 1).all()) and int(n.get()[0]) == 60
+out["step"] = bool((y.get() == 2).all())
+''')
+    assert all(out.values()), out
+
+
+def test_an_unroll_hint_without_a_loop_is_left_out(tmp_path):
+    """clang refused the whole unit for one stray hint, so MYNN 4.8.0 did not run on the CPU backend."""
+    out = _run(tmp_path, r'''
+mod = cp.RawModule(code=r"""
+extern "C" __global__ void total(int* x) {
+#pragma unroll 1
+  int top = 0;
+#pragma unroll 1
+  for (int k = 0; k < 5; ++k) top += k;
+  x[0] = top;
+}
+""")
+x = cp.zeros(1, cp.int32)
+mod.get_function("total")((1,), (1,), (x,))
+out["total"] = int(x.get()[0]) == 10
+''')
+    assert all(out.values()), out
+
+
+def test_a_warp_collective_waits_for_the_lanes_its_mask_names(tmp_path):
+    """The lanes that voted yes shuffle among themselves while the rest of the warp is at the next vote, or has left it
+    for the block barrier.  The mask was ignored, so TEMPO's column sort read the vote as its place in the list and
+    wrote outside it: the process died."""
+    out = _run(tmp_path, r'''
+src = r"""
+__device__ int place(int* counter, bool pred) {
+  unsigned mask = __ballot_sync(0xffffffffu, pred);
+  if (!pred) return -1;
+  int lane = threadIdx.x & 31, leader = __ffs(mask) - 1, base = 0;
+  if (lane == leader) base = atomicAdd(counter, __popc(mask));
+  base = __shfl_sync(mask, base, leader);
+  return base + __popc(mask & ((1u << lane) - 1u));
+}
+extern "C" __global__ void sort2(const int* kind, int* cursors, int* slot, int n) {
+  int c = blockIdx.x * blockDim.x + threadIdx.x;
+  int a = place(&cursors[0], c < n && kind[c] == 0);
+  int b = place(&cursors[1], c < n && kind[c] == 1);
+  if (c < n) slot[c] = a >= 0 ? a : b;
+}
+extern "C" __global__ void aside(int* all, int* sum) {
+  unsigned mask = 0x0000ff00u;
+  int lane = threadIdx.x & 31, v = lane;
+  if ((mask >> lane) & 1u) {
+    all[threadIdx.x] = __all_sync(mask, lane >= 8) && !__any_sync(mask, lane >= 16);
+    for (int o = 4; o > 0; o >>= 1) v += __shfl_xor_sync(mask, v, o);
+  }
+  __syncthreads();
+  sum[threadIdx.x] = v;
+}
+"""
+mod = cp.RawModule(code=src)
+kind = np.random.default_rng(3).integers(0, 3, 500).astype(np.int32)
+cursors, slot = cp.asarray(np.array([0, 1000], np.int32)), cp.full(500, -7, cp.int32)
+mod.get_function("sort2")((4,), (128,), (cp.asarray(kind), cursors, slot, np.int32(500)))
+slot = slot.get()
+for b, first in ((0, 0), (1, 1000)):
+    out[f"bucket{b}"] = sorted(slot[kind == b].tolist()) == list(range(first, first + int((kind == b).sum())))
+out["others"] = bool((slot[kind == 2] == -1).all())
+every, total = cp.zeros(64, cp.int32), cp.zeros(64, cp.int32)
+mod.get_function("aside")((1,), (64,), (every, total))
+lane = np.arange(64) % 32
+named = (lane >= 8) & (lane < 16)
+out["votes"] = bool((every.get() == named).all())
+out["sums"] = bool((total.get() == np.where(named, sum(range(8, 16)), lane)).all())
+''')
+    assert all(out.values()), out
+
+
 def test_binary32_words(tmp_path):
     out = _run(tmp_path, r'''
 src = r"""
@@ -192,3 +276,22 @@ out["col"] = [float(v) for v in cp.ascontiguousarray(e)[:, 1].get()]
     assert out["same"] == 24.0, out
     assert out["shape"] == [3, 4] and out["row"] == [0.0, 1.0, 2.0, 3.0], out
     assert out["src"] == [0.0, 7.0, 2.0, 3.0] and out["col"] == [7.0, 7.0, 7.0], out
+
+
+def test_a_kernel_marked_by_a_restored_global_is_found(tmp_path):
+    """The fused RUC unit undefines ``__global__`` over the text it borrows and restores it as CUDA's own headers
+    spell it; the loader then found no kernel in the unit.  ``__maxnreg__`` is a register bound with no meaning here."""
+    out = _run(tmp_path, r'''
+src = r"""
+#undef __global__
+#define __global__ __device__
+extern "C" __global__ void borrowed(float* x) { x[0] = 2.0f; }
+#undef __global__
+#define __global__ __location__(global)
+extern "C" __global__ __maxnreg__(160) void fill(float* x) { if (threadIdx.x == 0) borrowed(x); }
+"""
+x = cp.zeros(1, dtype=cp.float32)
+cp.RawModule(code=src, options=("-std=c++17",)).get_function("fill")((1,), (4,), (x,))
+out["ran"] = float(x[0]) == 2.0
+''')
+    assert out["ran"]

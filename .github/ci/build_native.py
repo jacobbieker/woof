@@ -2,6 +2,7 @@
 
     python .github/ci/build_native.py list            # the workspaces, in build order
     python .github/ci/build_native.py build [WS ...]  # cargo build --release --locked --offline
+    python .github/ci/build_native.py build --input-stamps [WS ...]  # the same bytes until the sources change
     python .github/ci/build_native.py pack OUT.tar    # every built executable and shared library
     python .github/ci/build_native.py unpack IN.tar   # into the checkout's tools/*/target/release
 
@@ -66,14 +67,22 @@ def workspaces() -> list[str]:
     return names
 
 
-def build(names: list[str]) -> int:
+def build(names: list[str], input_stamps: bool = False) -> int:
     env = dict(os.environ)
+    if input_stamps:
+        sys.path.insert(0, str(ROOT))
+        from tools.metal_parts import build_settings, input_commit
+        env.update(build_settings())
+        for flags in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CFLAGS", "CXXFLAGS", "LDFLAGS"):
+            env.pop(flags, None)
     if sys.platform.startswith("linux"):
         # The build-native task's own compiler choice (pyproject.toml).
         env.update(CC="gcc", CXX="g++", CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER="gcc")
     for name in names:
         start = time.monotonic()
         print(f"::group::cargo build {name}", flush=True)
+        if input_stamps:
+            env["GPUWM_BRIDGE_SOURCE_REV"] = input_commit(f"tools/{name}")
         rc = subprocess.call(["cargo", "build", "--release", "--locked", "--offline"],
                              cwd=ROOT / "tools" / name, env=env)
         print("::endgroup::", flush=True)
@@ -102,7 +111,8 @@ def main(argv: list[str]) -> int:
         print("\n".join(workspaces()))
         return 0
     if argv[:1] == ["build"]:
-        return build(argv[1:] or workspaces())
+        names = [arg for arg in argv[1:] if arg != "--input-stamps"]
+        return build(names or workspaces(), "--input-stamps" in argv)
     if argv[:1] == ["pack"] and len(argv) == 2:
         files = built_files()
         if not files:

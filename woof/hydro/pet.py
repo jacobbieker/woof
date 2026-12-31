@@ -27,6 +27,9 @@ class PreparedPET:
     PARAMETER_NAMES order. It is mutated in place exactly as native run_pet.
     ``forcing`` accepts canonical float32 fields, or native float64 BMI fields
     for replay without narrowing the referee inputs. All fields share dtype.
+    Fast numerics leaves two native slips out: the native module takes the wind
+    measured at 10 m as the 2 m wind from its second step on, and gives air at
+    or over saturation 65 % humidity. Strict numerics and exact mode repeat both.
     An identity must identify catchment order, parameters and forcing origin.
     Sticky status bits: 1 means invalid forcing; 2 a nonfinite numerical result.
     A later healthy update cannot erase a fault before publication checks.
@@ -73,6 +76,8 @@ class PreparedPET:
             if not bool(valid.item()):
                 raise ValueError("PET requires finite parameters, positive wind/displacement heights and 2m humidity")
             from woof import numerics
+            from woof.physics_repairs import repairs_on
+            native = not repairs_on()  # strict numerics and exact mode run the native module's words, its slips too
             here = Path(__file__).parent
             source = (here / "pet.cu").read_text().replace(
                 '#include "pet_numeric.cuh"', (here / "pet_numeric.cuh").read_text())
@@ -80,7 +85,7 @@ class PreparedPET:
             # sensitive in PET; use the existing MIT Arm implementation in
             # both modes. Strict proof additionally selects native log/pow.
             math_header = (here.parent / "core/kernels/glibc_flt64.cuh").read_text()
-            source = math_header + ("\n#define PET_STRICT 1\n" if numerics.is_strict() else "\n") + source
+            source = math_header + ("\n#define PET_STRICT 1\n" if native else "\n") + source
             scalar_type = "float" if dtype == cp.float32 else "double"
             from woof.certify.kernel_manifest import record_module
             options = numerics.effective_options(("--std=c++17", "--fmad=false", f"-DFORCING_TYPE={scalar_type}"))
@@ -98,10 +103,11 @@ class PreparedPET:
         })
         self.status_arrays = MappingProxyType({"status": status})
         self.restart_identity = {
-            "algorithm": "noaa-owp-pet-cuda-v2", "source_pin": PET_PIN,
+            "algorithm": "noaa-owp-pet-cuda-v2" if native else "noaa-owp-pet-cuda-v3",
+            "source_pin": PET_PIN,
             "wind_norm": "Borges-2019-4.2-balanced-unfused-separated-fused-v1",
             "method": method_identity, "arithmetic": "float64", "numerics": numerics.mode(),
-            "libm": "WOOF-ArWen MIT Arm glibc-word adaptation" if numerics.is_strict() else "MIT Arm exp; CUDA libdevice log/pow",
+            "libm": "WOOF-ArWen MIT Arm glibc-word adaptation" if native else "MIT Arm exp; CUDA libdevice log/pow",
             "forcing_dtype": str(dtype), "identity": identity,
         }
         # Python ints are explicitly sized for the CUDA ABI without NumPy.

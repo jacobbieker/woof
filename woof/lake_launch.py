@@ -2,7 +2,7 @@
 
 ``--lakes clm`` turns on WRF's CLM lake model (``sf_lake_physics = 1``) with
 its WPS bathymetry (``use_lakedepth`` keeps its value, default 1; the
-``lake_depth`` geography is downloaded by ``woof go`` itself when the tree lacks it)
+``lake_depth`` geography is staged by ``woof fetch-geog``, which ``woof go`` names when the tree lacks it)
 and starts the lakes from ``lake_state_source =
 "auto+era5"``: GLSEA where it covers, ERA5's FLake state elsewhere.  ``--lakes
 ic`` keeps the lake model off and binds only the initial state; ``--lakes off``

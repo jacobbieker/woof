@@ -81,15 +81,30 @@ def _spellings(text: str):
     return text, joined, re.sub(r"/\*.*?\*/", " ", joined, flags=re.DOTALL)
 
 
-def _untraced(text: str, folders, traced: set[str]):
-    """Why the headers ``text`` names may not be the ones traced, or None."""
+def _conditional_headers(source: str) -> set[str]:
+    """The header names ``source`` includes only inside ``#if`` blocks."""
+    inside, outside, depth = set(), set(), 0
+    # left to right, so a "/*" in a line comment ("see src/*") opens nothing
+    text = re.sub(r'"(?:\\.|[^"\\\n])*"|/\*.*?\*/|//[^\n]*', lambda m: m[0] if m[0][0] == '"' else " ",
+                  _spellings(source)[1], flags=re.DOTALL)
+    for line in text.splitlines():
+        word = re.match(r"\s*#\s*(if|endif)", line)
+        if word:
+            depth += 1 if word.group(1) == "if" else -1
+        for name in filter(None, (part for row in _INCLUDE_LINE.findall(line) for part in row)):
+            (inside if depth > 0 else outside).add(name)
+    return inside - outside
+
+
+def _untraced(text: str, folders, traced: set[str], skipped=frozenset()):
+    """Why the headers ``text`` names may not be the ones traced, or None.  ``skipped``: names no folder holds."""
     from woof.kernel_dependencies import _BUILTIN
     if _ODD_DIRECTIVE.search(text):
         return "an include line is split over lines or comments"
     for quoted, angled in dict.fromkeys(row for form in _spellings(text) for row in _INCLUDE_LINE.findall(form)):
         name = quoted or angled
         found = [folder / name for folder in folders if (folder / name).is_file()]
-        if not found and angled in _BUILTIN:
+        if not found and (angled in _BUILTIN or name in skipped):
             continue
         # A link: the compiler looks for nested headers beside the link, the tracer beside its target.
         if any(os.path.normpath(os.path.join(os.path.realpath(folder), name)) != os.path.realpath(folder / name)
@@ -105,6 +120,10 @@ def _bound_headers(source: str, options: tuple[str, ...], filename: str):
 
     ``rows`` is ``()`` for a source that includes nothing. FAST_SBM names its headers through ``-I``; its image
     was never stored, and every process without the kernel plan compiled it again (8 to 11 min on a loaded A6000).
+
+    A header inside an ``#if`` block that no folder holds is left out: NVRTC stops at one it cannot open, so an image that was stored came from a
+    compile that skipped the line (the Grell-Freitas unit's host-only ``<cstdlib>``; 4 to 8 min at every start).  When a
+    folder holds it later it is a row, and the old image is no longer served.
     """
     if not _external_dependencies(source, options):
         return (), None
@@ -117,16 +136,22 @@ def _bound_headers(source: str, options: tuple[str, ...], filename: str):
     path = Path(str(filename))
     folders = ([path.parent] if path.is_absolute() else []) + [Path.cwd(), *roots]
     try:
-        rows = tuple((row["path"], row["sha256"]) for row in header_dependencies(source, options, filename))
+        skipped = set()
+        rows = tuple((row["path"], row["sha256"])
+                     for row in header_dependencies(source, options, filename, skipped=skipped))
+        unbound = skipped - _conditional_headers(source)
+        if unbound:
+            return None, f"external header cannot be bound: {min(unbound)}"
         traced = {row[0] for row in rows}
-        reason = _untraced(source, folders, traced)
+        reason = _untraced(source, folders, traced, skipped)
         for name, digest in rows:
             data = Path(name).read_bytes()
             if hashlib.sha256(data).hexdigest() != digest:
                 return None, f"{Path(name).name} changed while it was read"
             if re.search(rb"__(?:DATE|TIME|TIMESTAMP)__", data):
                 return None, f"{Path(name).name} reads the time of the compile"
-            reason = reason or _untraced(data.decode("utf-8", "replace"), [Path(name).parent, *folders], traced)
+            reason = reason or _untraced(data.decode("utf-8", "replace"), [Path(name).parent, *folders], traced,
+                                          skipped)
     except (OSError, ValueError) as error:
         return None, str(error)
     return (None, reason) if reason else (rows, None)
@@ -489,6 +514,8 @@ def compile_using_nvrtc(source, options=(), arch=None, filename="kern.cu",
         from woof.backend.facade.cuda import translated_image
         return translated_image(source, tuple(options or ()), filename, name_expressions), ""
     from woof.hip_backend import active, compile_source
+    from woof.fp32 import as_written, source_for
+    source = source_for(source, options)
     if active():
         return compile_source(source, options, arch, filename, name_expressions,
                               log_stream, cache_in_memory, jitify, method)
@@ -548,9 +575,17 @@ def compile_using_nvrtc(source, options=(), arch=None, filename="kern.cu",
                 if result is not None:
                     event["status"] = "hit"
             if result is None:
-                result = _compile_and_store(compiler, source, options, arch, filename, path,
-                                            identity, event, name_expressions, log_stream,
-                                            jitify, method, cache_in_memory)
+                try:
+                    result = _compile_and_store(compiler, source, options, arch, filename, path,
+                                                identity, event, name_expressions, log_stream,
+                                                jitify, method, cache_in_memory)
+                except Exception as error:
+                    given = as_written(source, error)
+                    if given is None:
+                        raise
+    if result is None:       # its binary32 form does not compile: the text it was made from, under its own key
+        return compile_using_nvrtc(given, options, arch, filename, name_expressions, log_stream,
+                                   cache_in_memory, jitify, method)
     if wanted and reason is not None:
         _say_uncached(filename, reason, event["compile_seconds"])
     event["image_bytes"] = len(result[0])

@@ -777,3 +777,18 @@ def test_a_domain_the_registry_table_could_not_be_read_on_is_reported(
     assert "could not be evaluated" in result["unmeasured"][0]["error"]
     # One row per distinct failure, not one per domain in scope.
     assert len(result["unmeasured"]) == 1
+
+
+@pytest.mark.parametrize("nest_drag", [None, 3])
+def test_a_nest_without_a_boundary_layer_leaves_its_parents_drag_on(nest_drag):
+    raw = {"shared": {"bl_pbl_physics": 5, "gwd_opt": 3},
+           "domain": [{"grid_id": 1}, {"grid_id": 2, "bl_pbl_physics": 0, "km_opt": 3}]}
+    if nest_drag is not None:
+        raw["domain"][1]["gwd_opt"] = nest_drag
+    editor._turn_off_unread_suite_settings(raw, {"bl_pbl_physics", "km_opt"})
+    assert raw["shared"]["gwd_opt"] == 3
+    assert raw["domain"][1].get("gwd_opt", 0) == 0
+    # Without one anywhere, the shared drag goes off.
+    raw = {"shared": {"bl_pbl_physics": 0, "gwd_opt": 3}, "domain": [{"grid_id": 1}]}
+    editor._turn_off_unread_suite_settings(raw, set())
+    assert raw["shared"]["gwd_opt"] == 0

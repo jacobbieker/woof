@@ -49,9 +49,10 @@ def test_a_patch_release_row_splits_480_from_481(monkeypatch):
         ("ntu_version", (4, 8, 1), "wrf_480"),
         ("ysu_version", (4, 8), "wrf_461")))
     generations = namelist_import.wrf_release_generations
-    assert generations("4.8.1") == {}
-    assert generations("4.8.0") == generations("4.8") == {"ntu_version": "wrf_480"}
-    assert generations("4.7.1") == {"ntu_version": "wrf_480",
+    named = namelist_import.NAMED_RELEASE_GENERATIONS
+    assert generations("4.8.1") == named
+    assert generations("4.8.0") == generations("4.8") == {**named, "ntu_version": "wrf_480"}
+    assert generations("4.7.1") == {**named, "ntu_version": "wrf_480",
                                     "ysu_version": "wrf_461"}
 
 

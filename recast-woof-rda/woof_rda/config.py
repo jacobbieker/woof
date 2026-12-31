@@ -4,13 +4,14 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 import yaml
 
 from . import backgrounds
-from .configs import CONFIGS_DIR, CONFIG_LOCK_FILE, DEFAULT_CONFIGS, FORK_CONFIG_LOCK_FILE, FORK_RECIPES
+from .configs import CONFIGS_DIR, CONFIG_LOCK_FILE, DEFAULT_CONFIGS, FORK_CONFIG_LOCK_FILE, FORK_RECIPES, RECIPES_BY_HOUR
 from .errors import MissingDataError, RefusedInputError
 
 
@@ -99,8 +100,10 @@ def resolve_config_path(
     engine: str,
     background: str = "rrfs",
     config_arg: Optional[str | Path] = None,
+    start: Optional[datetime] = None,
 ) -> Path:
-    """Resolve explicit path, builtin config filename, or default config for (engine, background)."""
+    """Resolve explicit path, builtin config filename, the name of a recipe with a file for each part of the day
+    (``start``, the time the window ends, picks it), or default config for (engine, background)."""
     eng = engine.strip().lower()
     src = background.strip().lower()
     if eng not in ("4dvar", "fast"):
@@ -115,6 +118,17 @@ def resolve_config_path(
         builtin = CONFIGS_DIR / str(config_arg)
         if builtin.is_file():
             return builtin.resolve()
+        if str(config_arg) in RECIPES_BY_HOUR:
+            need_eng, need_src, parts = RECIPES_BY_HOUR[str(config_arg)]
+            if (eng, src) != (need_eng, need_src):
+                raise RefusedInputError(f"--config {config_arg} is a recipe for --engine {need_eng} --background {need_src}, "
+                                        f"not for --engine {eng} --background {src}")
+            if start is None:
+                raise RefusedInputError(f"--config {config_arg} has a file for each part of the day: --start says which")
+            hour = (start.astimezone(timezone.utc) if start.tzinfo else start).hour
+            name = next(f for a, b, f in parts if (a <= hour <= b if a <= b else hour >= a or hour <= b))
+            print(f"[woof-rda] --config {config_arg}: {name} for a window that ends at {hour:02d} UTC", flush=True)
+            return (CONFIGS_DIR / name).resolve()
         raise MissingDataError(f"Config not found: {config_arg}")
 
     if (eng, src) not in DEFAULT_CONFIGS:
@@ -207,6 +221,8 @@ def validate_fourdvar_config(cfg: Dict[str, Any]) -> None:
             f"the 4dvar engine requires inner_window_omitted_physics == [], got {cfg.get('inner_window_omitted_physics')!r}"
         )
 
+    from woof_rda.engines.fourdvar.true_spread import true_spread_settings
+
     for stage_key in ("stage1_synoptic", "stage2_storm"):
         st = cfg.get(stage_key)
         if not isinstance(st, dict):
@@ -216,6 +232,19 @@ def validate_fourdvar_config(cfg: Dict[str, Any]) -> None:
             raise RefusedInputError(f"{stage_key}.block_scale_rel must have 13 entries")
         if not isinstance(st.get("weights"), dict) or not isinstance(st.get("ctrl_sigma"), dict):
             raise RefusedInputError(f"{stage_key} must contain weights and ctrl_sigma mappings")
+        try:
+            true_spread_settings(st)
+        except ValueError as exc:
+            raise RefusedInputError(f"{stage_key}: {exc}") from exc
+
+    from woof_rda.engines.fourdvar.station_networks import station_network_settings
+    from woof_rda.engines.fourdvar.storm_rules import storm_rules
+
+    try:
+        station_network_settings(cfg.get("observations") or {})
+        storm_rules(cfg.get("observations") or {})
+    except ValueError as exc:
+        raise RefusedInputError(str(exc)) from exc
 
 
 def validate_fast_config(cfg: Dict[str, Any]) -> None:

@@ -48,11 +48,6 @@ def interface_damping_mode(value: str | None = None) -> str:
     if value not in INTERFACE_DAMPING_MODES:
         raise ValueError(f"{INTERFACE_DAMPING_ENV} (interface_damping) must be one of {INTERFACE_DAMPING_MODES}, "
                          f"not {value!r}")
-    if value == "off":
-        from .turbo_controls import fused_damp_ru_multi_enabled
-        if fused_damp_ru_multi_enabled():
-            raise ValueError(f"{INTERFACE_DAMPING_ENV}=off (the default) does not reach the fused damping kernel of "
-                             f"GPUWM_HEX_FUSED_DAMP_RU_MULTI=1: unset that, or set {INTERFACE_DAMPING_ENV}=on")
     return value
 
 
@@ -346,7 +341,7 @@ def admit_mesh_rates(
     """
 
     from .fullstep_lts import buffer_rates, geometric_rates
-    from .fullstep_lts_classes import DYADIC, grade_rates, planes_per_step, cell_spacing, inner_edges
+    from .fullstep_lts_classes import DYADIC, grade_rates, planes_per_step, cell_spacing
 
     acoustic_dt = float(dt) / planes_per_step(acoustic_substeps)
 
@@ -377,14 +372,6 @@ def admit_mesh_rates(
                 rates[spacing_geo >= reference * rate] = rate
         info["source"] = "cell minimum dcEdge over the arm-time reference spacing, dyadic"
         info["reference_spacing_m"] = reference
-    elif regional:
-        # geometric_rates refuses the absent-cell sentinel of a limited-area
-        # mesh's outer edges; this is its ladder on the incident-edge minimum
-        spacing_geo = cell_spacing(dc, coe, n_cells)
-        rates = np.ones(n_cells, dtype=np.int32)
-        for rate in DYADIC[1:]:
-            if rate <= int(max_rate):
-                rates[spacing_geo >= spacing_geo.min() * rate] = rate
     else:
         rates = geometric_rates(dc, coe, n_cells, int(max_rate))
     info["geometric_cells"] = {str(r): int(np.count_nonzero(rates == r)) for r in DYADIC}
@@ -447,12 +434,12 @@ def admit_mesh_rates(
     if target_transport is not None:
         info["targets"]["transport_donor_initial_state"] = float(target_transport)
     raw = rates
-    rates = buffer_rates(raw, inner_edges(coe))
+    rates = buffer_rates(raw, coe)
     if pin_mask is not None:
         # a pinned cell takes no part as a source of the buffer (its rate is
         # already the pre-adapt buffered one); an unpinned finer cell within
         # the buffer rings still lowers it
-        reach = buffer_rates(np.where(pin_mask, np.int32(DYADIC[-1]), raw).astype(np.int32), inner_edges(coe))
+        reach = buffer_rates(np.where(pin_mask, np.int32(DYADIC[-1]), raw).astype(np.int32), coe)
         rates = np.where(pin_mask, np.minimum(pin_rates, reach), rates).astype(np.int32)
         over = pin_mask & (raw < pin_rates)
     for mask, rate in demote:

@@ -72,6 +72,14 @@ def test_resolve_cli_namelist_env(fresh, monkeypatch):
         fresh.resolve("fast", namelist)
     monkeypatch.setenv(fresh.ENV, "strict")
     assert fresh.resolve(None) == ("strict", fresh.ENV)
+
+
+def test_a_door_takes_the_engines_switch_where_nothing_names_the_hex_mode(fresh, monkeypatch):
+    """THE BREAKAGE THIS PREVENTS: ``GPUWM_NUMERICS=strict woof hex forecast`` ran fast without a word."""
+    monkeypatch.delenv(fresh.ENV, raising=False)
+    monkeypatch.setenv("GPUWM_NUMERICS", "strict")
+    assert fresh.resolve(None) == ("strict", "GPUWM_NUMERICS")
+    assert fresh.resolve("fast") == ("fast", "--numerics")
     with pytest.raises(fresh.NumericsError):
         fresh.normalise("fastest")
 

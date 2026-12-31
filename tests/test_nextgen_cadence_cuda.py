@@ -43,7 +43,7 @@ class CadenceTests(unittest.TestCase):
                 arrays=dict(trace=trace, cursor=cursor, count=count, elapsed=elapsed),
                 restart_identity=dict(instrumentation=name, period_seconds=period),
                 advance=advance)
-            rows.append(dict(name=name, factory="gpuwm._cadence_protocol:prepare",
+            rows.append(dict(name=name, factory="woof._cadence_protocol:prepare",
                              options=dict(name=name), parallelism="CUDA protocol recorder: 1 thread"))
         settings = dict(interval_seconds=3600, numerics="fast", stages=rows)
         if schedule:
@@ -54,7 +54,7 @@ class CadenceTests(unittest.TestCase):
         factory = SimpleNamespace(prepare=lambda *, options, **unused: components[options["name"]])
         # This protocol recorder tests ordering, not hydrologic allocation
         # admission. Its shared trace has no production factory memory hook.
-        with (patch.dict(sys.modules, {"gpuwm._cadence_protocol": factory}),
+        with (patch.dict(sys.modules, {"woof._cadence_protocol": factory}),
               patch('woof.hydro.memory.construction_plan'),
               patch('woof.hydro.memory.admit_plan'),
               patch('woof.hydro.memory.verify_driver')):
@@ -166,13 +166,13 @@ class CadenceTests(unittest.TestCase):
             components[name] = SimpleNamespace(
                 arrays=dict(trace=trace, cursor=cursor, count=count, elapsed=elapsed),
                 restart_identity=dict(instrumentation=name), advance=advance)
-            row = dict(name=name, factory="gpuwm._cadence_protocol:prepare", options=dict(name=name))
+            row = dict(name=name, factory="woof._cadence_protocol:prepare", options=dict(name=name))
             if name == "route":
                 row.update(cadence_steps=5, interval_seconds=300)
             rows.append(row)
         settings = dict(interval_seconds=60, numerics="fast", stages=rows)
         factory = SimpleNamespace(prepare=lambda *, options, **unused: components[options["name"]])
-        with patch.dict(sys.modules, {"gpuwm._cadence_protocol": factory}):
+        with patch.dict(sys.modules, {"woof._cadence_protocol": factory}):
             driver = prepare(settings=settings, state=None, physics=SimpleNamespace(bldt_seconds=bldt),
                              device_id=cp.cuda.runtime.getDevice(), mode="coupled")
         return driver, components

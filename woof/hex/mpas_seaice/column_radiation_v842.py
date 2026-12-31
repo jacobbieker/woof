@@ -31,10 +31,12 @@ the z-aerosols the bioabsorption changes nothing (the algae are refused).
 
 What it refuses, by name:
 
-- the delta-Eddington shortwave in the default build: the orbit and the
+- the delta-Eddington shortwave in exact mode in the default build: the orbit and the
   solar zenith angle call glibc's binary64 ``sin``, ``cos``, ``atan`` and
   ``asin``, which are not correctly rounded and are LGPL, so they compile
-  only with ``WOOF_GLIBC239_LIBM64=1`` (:mod:`woof.core.glibc239_gpu`);
+  only with ``WOOF_GLIBC239_LIBM64=1`` (:mod:`woof.core.glibc239_gpu`).
+  Correct mode without it takes the correctly rounded ones, each within
+  1 ulp of glibc's (:func:`column_v842.trig`);
 - the NCAR aerosols (``config_use_aerosols``) and, as every column stage, the
   biogeochemistry but its brine height, the vertical salinity, the
   nonreactive tracer and the z-aerosols;
@@ -48,7 +50,7 @@ What it refuses, by name:
 - ``shortwave_ccsm3`` with more categories than ice layers: v8.4.2 passes
   ``ncat`` as ``absorbed_solar``'s ``nilyr`` (``ice_shortwave.F90:236``) and
   then writes past the category's layers (unless corrected, below);
-- the ``ccsm3`` albedos (the Registry default) in the default build:
+- the ``ccsm3`` albedos (the Registry default) in exact mode in the default build, likewise:
   ``compute_albedos`` calls glibc's binary64 ``atan``, which is not correctly
   rounded and is LGPL, so it compiles only with ``WOOF_GLIBC239_LIBM64=1``
   (:mod:`woof.core.glibc239_gpu`).
@@ -133,10 +135,10 @@ def refuse_unported(configs: dict, dims: dict[str, int]) -> None:
     cv.refuse_unported(c, dims, biogeochemistry=True, z_tracers=True)
     calc_tsfc = bool(c["config_calc_surface_temperature"])
     dedd = calc_tsfc and c["config_shortwave_type"] == "dEdd"
-    if dedd and not rkind.trig64():
+    if dedd and not cv.trig(c):
         _refuse("config_shortwave_type", "dEdd",
                 rkind.trig_refusal("the orbit and the solar zenith angle call glibc's double sin, cos, atan and asin"),
-                "WOOF_GLIBC239_LIBM64=1, config_shortwave_type = 'ccsm3' or config_calc_surface_temperature = .false.")
+                cv.TRIG_DECLARATION + ", config_shortwave_type = 'ccsm3' or config_calc_surface_temperature = .false.")
     # a named correction whose shortwave this configuration does not run is
     # refused; under woof_quirk_corrections = 'all' alone it changes nothing
     fixes = cv.named_corrections(c)
@@ -183,9 +185,9 @@ def refuse_unported(configs: dict, dims: dict[str, int]) -> None:
                 "writes past the category's ice layers",
                 "config_nCategories <= config_nIceLayers, or the opt-in correction "
                 "woof_v842_corrections = ('ccsm3_absorbed_solar_layers',)")
-    if calc_tsfc and not dedd and c["config_albedo_type"] == "ccsm3" and not rkind.trig64():
+    if calc_tsfc and not dedd and c["config_albedo_type"] == "ccsm3" and not cv.trig(c):
         _refuse("config_albedo_type", "ccsm3", rkind.trig_refusal("compute_albedos calls glibc's double atan"),
-                "WOOF_GLIBC239_LIBM64=1 or config_albedo_type = 'constant'")
+                cv.TRIG_DECLARATION + " or config_albedo_type = 'constant'")
 
 
 def refuse_state_mismatch(configs: dict, state: "cv.ColumnState") -> None:
@@ -198,38 +200,37 @@ def refuse_state_mismatch(configs: dict, state: "cv.ColumnState") -> None:
                 "the configs the ColumnState was initialised with")
 
 
-def module_source() -> str:
-    from woof.hex.mpas_ice import rkind
+def module_source(trig: str | None = None) -> str:
     from .column_bgc_v842 import zbgc_shared_source
     here = files("woof.hex.mpas_seaice")
     body = "\n".join(here.joinpath(name).read_text(encoding="utf-8")
                      for name in ("column_radiation_v842.cu", "column_dedd_v842.cu"))
     # remap_zbgc (compute_shortwave_trcr's) sized for the most ice layers
-    return (rkind.r8_trig_prelude() + f"#define COL_NILYR {cv.MAX_ICE_LAYERS}\n" + cv.module_source() + "\n"
+    return (cv.trig_source(trig) + f"#define COL_NILYR {cv.MAX_ICE_LAYERS}\n" + cv.module_source() + "\n"
             + zbgc_shared_source() + "\n" + body)
 
 
 @lru_cache(maxsize=None)
-def _module_on(device: int, options: tuple[str, ...], trig: bool):
+def _module_on(device: int, options: tuple[str, ...], trig: str | None):
     import cupy as cp
     from woof.nvrtc_ptx_cache import compile_using_nvrtc
 
-    image, _ = compile_using_nvrtc(module_source(), options, None, "seaice_column_radiation_v842.cu")
+    image, _ = compile_using_nvrtc(module_source(trig), options, None,
+                                   f"seaice_column_radiation_v842_{trig}.cu")
     with cp.cuda.Device(device):
         module = cp.cuda.function.Module()
         module.load(image.encode() if isinstance(image, str) else image)
     return module
 
 
-def _module():
+def _module(trig: str | None):
     import cupy as cp
-    from woof.hex.mpas_ice import rkind
     options = _hex_numerics.options(COMPILE_OPTIONS, keep_ftz=True)
-    return _module_on(cp.cuda.Device().id, options, rkind.trig64())
+    return _module_on(cp.cuda.Device().id, options, trig)
 
 
-def _function(name: str):
-    return _module().get_function(name)
+def _function(name: str, configs: dict):
+    return _module(cv.trig(configs)).get_function(name)
 
 
 def _flags(configs: dict, state: "cv.ColumnState") -> int:
@@ -276,14 +277,15 @@ def _dedd_parameters(configs: dict, day: float) -> np.ndarray:
     return par
 
 
-def _orbit() -> "object":
+def _orbit(configs: dict) -> "object":
     """``colpkg_init_orbit``'s ``shr_orb_params`` for 1950 on the device:
     eccen, obliqr, lambm0, mvelpp, obliq and mvelp."""
     from woof.hex.mpas_ice import rkind
-    if not rkind.trig64():
+    kind = cv.trig(configs)
+    if not kind:
         _refuse("config_shortwave_type", "dEdd", rkind.trig_refusal("shr_orb_params calls glibc's double sin, cos "
-                                                                   "and atan"), "WOOF_GLIBC239_LIBM64=1")
-    return _orbit_on(_module())
+                                                                   "and atan"), cv.TRIG_DECLARATION)
+    return _orbit_on(_module(kind))
 
 
 @lru_cache(maxsize=8)
@@ -333,7 +335,7 @@ def _radiation_dedd(pools: dict, configs: dict, state: "cv.ColumnState", initial
              | int(bool(c.get("config_use_modal_aerosols", False))) << 6
              | int(CATEGORY_STOP in cv.corrections(c)) << 7)
     par = cp.asarray(_dedd_parameters(c, day))
-    orb = _orbit()
+    orb = _orbit(c)
     args = (np.int32(ncat), np.int32(nil), np.int32(nsl), np.int32(nbio), np.int32(flags), np.int32(sec),
             np.int32(n_solve), par, orb, lat, lon, area, volume, snow, tsfc, alvl, apnd, hpnd, ipnd, ffrac,
             fsnow, *_down(pools, d), coszen,
@@ -343,7 +345,7 @@ def _radiation_dedd(pools: dict, configs: dict, state: "cv.ColumnState", initial
             f["absorbedShortwaveSnowLayer"], f["bareIceAlbedoCategory"], f["snowAlbedoCategory"],
             f["pondAlbedoCategory"], f["effectivePondAreaCategory"], snowfrac, dhs, bio, *za)
     if n_solve:
-        _function("seaice_column_radiation_dedd_v842")(_grid(n_solve), (_BLOCK,), args)
+        _function("seaice_column_radiation_dedd_v842", c)(_grid(n_solve), (_BLOCK,), args)
 
 
 def shortwave_zaerosols(configs: dict) -> bool:
@@ -428,7 +430,7 @@ def radiation(pools: dict, configs: dict, state: "cv.ColumnState", initializatio
             f["absorbedShortwaveSnowLayer"], f["bareIceAlbedoCategory"], f["snowAlbedoCategory"],
             f["effectivePondAreaCategory"], bio)
     if n_solve:
-        _function("seaice_column_radiation_v842")(_grid(n_solve), (_BLOCK,), args)
+        _function("seaice_column_radiation_v842", configs)(_grid(n_solve), (_BLOCK,), args)
 
 
 @cv.runs_stage("prep_radiation")
@@ -449,7 +451,7 @@ def prep_radiation(pools: dict, configs: dict, state: "cv.ColumnState") -> None:
             f["surfaceShortwaveFlux"], f["interiorShortwaveFlux"], f["penetratingShortwaveFlux"],
             f["shortwaveLayerPenetration"], f["absorbedShortwaveSnowLayer"], f["absorbedShortwaveIceLayer"])
     if n_solve:
-        _function("seaice_column_prep_radiation_v842")(_grid(n_solve), (_BLOCK,), args)
+        _function("seaice_column_prep_radiation_v842", configs)(_grid(n_solve), (_BLOCK,), args)
 
 
 @cv.runs_stage("init_shortwave")
@@ -476,4 +478,4 @@ def init_shortwave(pools: dict, configs: dict, state: "cv.ColumnState", day: flo
             f["albedoIRDiffuseCategory"], f["bareIceAlbedoCategory"], f["snowAlbedoCategory"],
             f["pondAlbedoCategory"], f["effectivePondAreaCategory"], *_down(pools, d), *cell)
     if n_solve:
-        _function("seaice_init_column_shortwave_aggregate_v842")(_grid(n_solve), (_BLOCK,), args)
+        _function("seaice_init_column_shortwave_aggregate_v842", configs)(_grid(n_solve), (_BLOCK,), args)

@@ -252,7 +252,8 @@ def test_off_by_default_and_full_stays_full():
 
 def test_true_turns_it_on_and_every_keeping_preset_keeps_the_fields():
     selection = HistorySelection.from_mapping({"level_wind_mean": True})
-    assert selection.level_wind_mean and selection.writes_everything
+    assert selection.level_wind_mean and all(selection.keeps(n) for n in LEVEL_WIND_MEAN_OUTPUT_FIELDS)
+    assert HistorySelection.from_mapping({"preset": "full", "level_wind_mean": True}).writes_everything
     assert "level_wind_mean" in selection.spelling()
     assert set(LEVEL_WIND_MEAN_OUTPUT_FIELDS) <= HISTORY_VOCABULARY
     for preset in ("energy", "severe"):

@@ -205,6 +205,11 @@ def cull_one(
     }
     if receipt.is_file():
         row["receipt"] = json.loads(receipt.read_text(encoding="utf-8"))
+    # A start's 2 m record lies beside it. Left behind, hour 0 of every region showed the first physics call's temperature.
+    from .start_two_metre import cut
+    two_metre = cut(parent, out)
+    if two_metre is not None:
+        row["start_two_metre"] = two_metre
     return row
 
 
@@ -405,7 +410,7 @@ def run_cull(arguments: argparse.Namespace) -> int:
         "a cull is a SHAPE applied to a parent, and there is no default "
         "shape. Pass the cull-region document the swath placement layer "
         "emitted, or a row of your own: "
-        '{"kind": "polygon"|"cap"|"lat_lon_box", ...}',
+        '{"kind": "polygon"|"cap"|"lat_lon_box"|"channel", ...}',
     )
     out_dir = Path(
         getattr(arguments, "out_dir", None) or "."
@@ -595,8 +600,10 @@ def add_cull_parser(commands: Any) -> None:
              "how a limited-area run gets an init at all")
     parser.add_argument(
         "--region", type=Path, default=None, metavar="FILE",
-        help="Shape row naming the piece to keep -- polygon, cap or "
-             "lat_lon_box. The swath placement layer emits one per swath")
+        help="Shape row naming the piece to keep -- polygon, cap, "
+             "lat_lon_box, or channel ({\"kind\": \"channel\", \"lat_deg\": "
+             "[SOUTH, NORTH]}, the band between two parallels round the whole "
+             "globe). The swath placement layer emits one per swath")
     parser.add_argument(
         "--out-dir", type=Path, default=None, metavar="DIR",
         help="existing directory for the culled files (default: .)")

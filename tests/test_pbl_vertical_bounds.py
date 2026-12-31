@@ -48,18 +48,17 @@ def test_the_contract_bounds_are_the_launchers_own_bounds():
 
 def test_the_guard_only_ceilings_are_the_launchers_own_bounds():
     """YSU, KF and MSKF have no fixed level ceiling (upstream 1.2.4: a deeper
-    column compiles its own guard); Shin-Hong and terrain drag keep the
-    dycore's 256-level ceiling."""
+    column compiles its own guard); Shin-Hong and terrain drag stop at
+    256 levels, below the fork's dycore (1024, #1552)."""
     from woof.core import kf, terrain_drag
     from woof.core import ysu
 
     assert KF_VERTICAL_LEVEL_BOUNDS == kf.VERTICAL_LEVEL_BOUNDS == (8, None)
     assert TERRAIN_DRAG_VERTICAL_LEVEL_BOUNDS == terrain_drag.VERTICAL_LEVEL_BOUNDS
     assert YSU_VERTICAL_LEVEL_BOUNDS == ysu.VERTICAL_LEVEL_BOUNDS == (4, None)
-    dycore_ceiling = ACOUSTIC_VERTICAL_LEVEL_BOUNDS[1]
     for bounds in (SHINHONG_VERTICAL_LEVEL_BOUNDS,
                    TERRAIN_DRAG_VERTICAL_LEVEL_BOUNDS):
-        assert bounds[1] == dycore_ceiling == 256
+        assert bounds[1] == 256 < ACOUSTIC_VERTICAL_LEVEL_BOUNDS[1]
 
 
 def test_the_ensemble_batch_ysu_plan_follows_the_contract():

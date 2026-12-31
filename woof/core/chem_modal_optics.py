@@ -53,6 +53,8 @@ from pathlib import Path
 
 import numpy as np
 
+from woof import shared_data
+
 DATA_RELATIVE = "chem/modal_optics"
 MODES = ("aitken", "accumulation", "coarse")
 SIGMA_G = (1.70, 2.00, 2.50)
@@ -78,7 +80,7 @@ WATER_DENSITY = 1000.0
 
 
 def data_dir() -> Path:
-    return Path(__file__).resolve().parents[1] / "data" / DATA_RELATIVE
+    return shared_data.path("data/" + DATA_RELATIVE)
 
 
 @lru_cache(maxsize=1)

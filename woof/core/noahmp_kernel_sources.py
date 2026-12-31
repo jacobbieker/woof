@@ -450,7 +450,7 @@ MELT_RESET_ESAT_DEFINE = "-DGPUWM_NOAHMP_MELT_RESET_ESAT=1"
 #: where every point of the cell infiltrates at capacity:
 #: R2 = DP - R1 - FMAX*DT, the routine's own other branch (:8447), so the
 #: curve is continuous where it leaves its domain; words where the base is not
-#: negative are unchanged.  The Noah-MP v5.0 opt-in package's RP11 is the same
+#: negative are unchanged.  The Noah-MP v5.0 opt-in package's FQ37 is the same
 #: correction.
 #:
 #: FQ31 (RunConfig ``noahmp_dvic_i0_moisture_floor``): the routine's
@@ -464,7 +464,7 @@ MELT_RESET_ESAT_DEFINE = "-DGPUWM_NOAHMP_MELT_RESET_ESAT=1"
 #: infiltration (:8321, :8392) before it recomputes I_0 there.  TOP_MOIST
 #: itself, and so the water the step infiltrates, is untouched; words where
 #: TOP_MOIST is not negative are unchanged.  The Noah-MP v5.0 opt-in package's
-#: RP12 is the same correction.
+#: FQ38 is the same correction.
 DVIC_TEXT_CORRECTIONS: dict[str, tuple[tuple[str, str, int], ...]] = {
     "FQ28": (
         ("    yd=__int_as_float(0x7fc00000);\n", "    yd=0.0f;\n", 1),

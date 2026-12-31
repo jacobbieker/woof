@@ -8,7 +8,8 @@ import pytest
 from woof.core import rrtmg_sw as sw
 
 
-def test_first_kernel_waits_once_per_stream_and_retains_the_stream():
+def test_first_kernel_waits_once_per_stream_and_retains_the_stream(monkeypatch):
+    monkeypatch.setenv("GPUWM_RRTMG_FAST", "0")          # the engine here has no kernels; the wait comes before the choice
     calls = []
 
     class Stream:
@@ -34,11 +35,12 @@ def test_first_kernel_waits_once_per_stream_and_retains_the_stream():
     assert engine._table_streams[2] is current[0]
 
 
-def test_a_finished_upload_is_not_waited_for():
+def test_a_finished_upload_is_not_waited_for(monkeypatch):
     """A stream being captured (the digital filter's passes) may not wait on
     an event recorded outside its capture: the unconditional wait stopped
     every DFI start on legacy RRTMG with cudaErrorStreamCaptureIsolation.
     A finished upload needs no wait; the stream is still remembered."""
+    monkeypatch.setenv("GPUWM_RRTMG_FAST", "0")
     calls = []
     stream = SimpleNamespace(ptr=7, wait_event=lambda event: calls.append(event))
     engine = object.__new__(sw.CudaSW)
@@ -58,8 +60,15 @@ def test_delayed_table_upload_orders_two_member_streams(monkeypatch):
     Only the three constructor uploads are replaced. Each member enters _k
     exactly as the scalar and batched drivers do, then reads every table word.
     Without the constructor event / first-use wait, the reads see zero tables.
+
+    ``_k`` waits before it chooses a module. The fast one is loaded at its first
+    use: here that would be behind the closed gate, and both would wait for ever.
     """
+    monkeypatch.setenv("GPUWM_RRTMG_FAST", "0")
     cp = pytest.importorskip("cupy")
+    from woof import backend
+    if backend.active() == "host":
+        pytest.skip("the CPU backend runs a copy at once: behind the closed gate it waits for ever")
     import inspect
     import threading
     import time

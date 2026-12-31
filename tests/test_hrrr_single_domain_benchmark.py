@@ -889,8 +889,8 @@ def test_native_hrrr_experiment_threads_admitted_explicit_vertical_grid(nz):
     # woof/physics_vertical_contract.py).  The deep case used to swap
     # to a shallower-bounded suite to dodge a 64-layer shortwave cap
     # that no engine holds: 64 is the layer count a 51-level ladder
-    # reaches at p_top = 5000 Pa, not a cap.  The bound that does exist
-    # is asserted in both directions, on both arms, by the test below.
+    # reaches at p_top = 5000 Pa, not a cap.  Deeper columns are the test
+    # below.
     profile = THOMPSON_RTE_RRTMGP_PROFILE_ID
     target = dataclasses.replace(HrrrTargetDomain.legacy_500x500(), nz=nz)
     vertical = VerticalConfig(
@@ -1394,7 +1394,8 @@ def test_native_hrrr_thompson_profile_is_guarded_and_table_bound(
     table_root.mkdir()
     from woof.core.thompson_contract import CLASSIC_TABLE_ASSETS
     for pinned in CLASSIC_TABLE_ASSETS:
-        (table_root / pinned.filename).write_bytes(b"")
+        with open(table_root / pinned.filename, "wb") as table:      # its full length: a table cut short is not staged
+            table.truncate(pinned.bytes)
     asset = SimpleNamespace(
         filename="freezeH2O.dat", bytes=123, sha256="a" * 64)
     monkeypatch.setattr(
@@ -2620,8 +2621,13 @@ def test_every_shipped_profile_resolves_every_per_profile_table(profile):
     for section, entries in contract.items():
         for key, expected in entries.items():
             name = {"cudt": "cudt_minutes"}.get(key, key)
-            assert name in switches, (profile, section, key)
-            observed = switches[name]
+            # A setting the authoring doors write for a suite is the file's,
+            # not part of its runtime product (single_domain_runtime_switches);
+            # the suite's template states it.
+            from woof.physics_registry import canonical_template_id, physics_registry
+            template = physics_registry()["templates"][canonical_template_id(profile)]["parameters"]
+            assert name in switches or name in template, (profile, section, key)
+            observed = switches[name] if name in switches else template[name]
             if isinstance(expected, bool):
                 assert observed is expected, (profile, section, key)
             else:

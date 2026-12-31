@@ -91,7 +91,7 @@ def run_gpu(case: dict, n_steps: int | None = None) -> dict[str, np.ndarray]:
     dev = _stream.on_device(FIELDS, case)
     given = {(pool, name): dev[pool][name] for pool, name, kind, _ in FIELDS
              if kind in (REAL, _stream.INT) and dev[pool][name] is not None}
-    config = case["config"]
+    config = _stream.run_configs(case)
     clock = fw.cold_start(pools=dev, configs=config)
     fw.advance(pools=dev, configs=config, clock=clock,
                n_steps=int(config["oracle_n_steps"]) if n_steps is None else n_steps)
