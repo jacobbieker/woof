@@ -6925,7 +6925,7 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
     # to radiation, the solar diagnostics, use_theta_m and
     # do_avgflx_em, and WRF-Solar EPS and MAD-WRF.  Moved, each
     # stays and binds.
-    from woof.config import (MULTI_PERTURB_ALL_RUN_DEFAULTS, NEST_LOGLAW_RUN_DEFAULTS,
+    from woof.config import (BOX_PERTURBATION_RUN_DEFAULTS, MULTI_PERTURB_ALL_RUN_DEFAULTS, NEST_LOGLAW_RUN_DEFAULTS,
                              OBSTACLE_DIFFUSION_RUN_DEFAULTS,
                              OBSTACLE_HEAT_RUN_DEFAULTS, OBSTACLE_RUN_DEFAULTS,
                              URBAN_SCALE_RUN_DEFAULTS)
@@ -6988,7 +6988,8 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
                           *OBSTACLE_HEAT_RUN_DEFAULTS.items(),
                           *OBSTACLE_DIFFUSION_RUN_DEFAULTS.items(),
                           *NEST_LOGLAW_RUN_DEFAULTS.items(),
-                          *URBAN_SCALE_RUN_DEFAULTS.items()):
+                          *URBAN_SCALE_RUN_DEFAULTS.items(),
+                          *BOX_PERTURBATION_RUN_DEFAULTS.items()):
         value = run_document.get(name, default)
         if isinstance(value, list):
             value = tuple(value)

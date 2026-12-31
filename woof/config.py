@@ -10271,6 +10271,13 @@ OBSTACLE_HEAT_RUN_DEFAULTS = {
 
 #: The obstacle diffusion closure key at its default (appended last, off).
 OBSTACLE_DIFFUSION_RUN_DEFAULTS = {"obstacle_diffusion_opt": 0}
+#: The LES-nest box perturbation keys at their defaults (off).
+BOX_PERTURBATION_RUN_DEFAULTS = {
+    "box_perturbation": "off", "box_perturbation_seed": 0,
+    "box_perturbation_faces": "all", "box_perturbation_layers": (3,),
+    "box_perturbation_offset": (), "box_perturbation_box_cells": (),
+    "box_perturbation_depth": 0.0, "box_perturbation_richardson": 0.042,
+    "box_perturbation_theta_ref": 300.0, "box_perturbation_intensity": 0.0}
 #: The one-map urban scale keys at their defaults (appended last, off).
 URBAN_SCALE_RUN_DEFAULTS = {"urban_scale_opt": 0, "urban_scale_dx_m": 500.0}
 

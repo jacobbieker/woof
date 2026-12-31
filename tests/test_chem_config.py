@@ -218,6 +218,11 @@ def test_the_chem_block_is_appended_after_every_older_field():
             "morrison_aero_vapour_limit", "eclipse_dims_every_shortwave",
             "kf_convective_snow_ratio", "obstacle_diffusion_opt",
             "nest_loglaw_fill", "nest_loglaw_z0",
+            "box_perturbation", "box_perturbation_seed", "box_perturbation_faces",
+            "box_perturbation_layers", "box_perturbation_offset",
+            "box_perturbation_box_cells", "box_perturbation_depth",
+            "box_perturbation_richardson", "box_perturbation_theta_ref",
+            "box_perturbation_intensity",
             "urban_scale_opt", "urban_scale_dx_m"]
     assert names[-len(tail):] == tail
     names = names[:-len(tail)]

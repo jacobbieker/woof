@@ -420,6 +420,12 @@ MOVED = {
 
 #: The keys an echo at every default leaves out.
 DEFAULT_OFF = frozenset({
+    # The LES-nest box perturbation: absent while off.
+    "box_perturbation", "box_perturbation_seed", "box_perturbation_faces",
+    "box_perturbation_layers", "box_perturbation_offset",
+    "box_perturbation_box_cells", "box_perturbation_depth",
+    "box_perturbation_richardson", "box_perturbation_theta_ref",
+    "box_perturbation_intensity",
     "mfshconv",  # Read only by the active QNSE (PBL=4) package.
     "use_theta_m",
     # Added port controls are absent while their scheme or forcing is off.
