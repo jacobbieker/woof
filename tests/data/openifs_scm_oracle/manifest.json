@@ -1,0 +1,327 @@
+{
+ "budget": {
+  "budget_cloud_q": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "cloud scheme with saturation adjustments, methane oxidation and the negative-humidity fix",
+   "source": "diagvar2.nc:extra_col_20",
+   "units": "kg kg-1"
+  },
+  "budget_cloud_qi": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "cloud scheme with saturation adjustment, plus vertical diffusion of ice",
+   "source": "diagvar2.nc:extra_col_22",
+   "units": "kg kg-1"
+  },
+  "budget_cloud_ql": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "cloud scheme with saturation adjustment, plus vertical diffusion of liquid",
+   "source": "diagvar2.nc:extra_col_21",
+   "units": "kg kg-1"
+  },
+  "budget_cloud_rain_flux": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "large-scale rain flux at full levels",
+   "source": "diagvar2.nc:extra_col_23",
+   "units": "kg m-2"
+  },
+  "budget_cloud_snow_flux": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "large-scale snow flux at full levels",
+   "source": "diagvar2.nc:extra_col_24",
+   "units": "kg m-2"
+  },
+  "budget_cloud_t": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "cloud scheme with saturation adjustments",
+   "source": "diagvar2.nc:extra_col_19",
+   "units": "K"
+  },
+  "budget_convection_q": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "convection",
+   "source": "diagvar2.nc:extra_col_16",
+   "units": "kg kg-1"
+  },
+  "budget_convection_rain_flux": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "convective rain flux at full levels",
+   "source": "diagvar2.nc:extra_col_17",
+   "units": "kg m-2"
+  },
+  "budget_convection_snow_flux": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "convective snow flux at full levels",
+   "source": "diagvar2.nc:extra_col_18",
+   "units": "kg m-2"
+  },
+  "budget_convection_t": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "convection",
+   "source": "diagvar2.nc:extra_col_15",
+   "units": "K"
+  },
+  "budget_convection_u": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "convection (cumulus momentum transport)",
+   "source": "diagvar2.nc:extra_col_13",
+   "units": "m s-1"
+  },
+  "budget_convection_v": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "as slot 13",
+   "source": "diagvar2.nc:extra_col_14",
+   "units": "m s-1"
+  },
+  "budget_forcing_q": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "as slot 1",
+   "source": "diagvar2.nc:extra_col_04",
+   "units": "kg kg-1"
+  },
+  "budget_forcing_t": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "as slot 1",
+   "source": "diagvar2.nc:extra_col_03",
+   "units": "K"
+  },
+  "budget_forcing_u": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "tendency before physics (SCM prescribed forcing and relaxation)",
+   "source": "diagvar2.nc:extra_col_01",
+   "units": "m s-1"
+  },
+  "budget_forcing_v": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "as slot 1",
+   "source": "diagvar2.nc:extra_col_02",
+   "units": "m s-1"
+  },
+  "budget_gwd_t": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "non-orographic GWD heating plus orographic GW dissipation heating",
+   "source": "diagvar2.nc:extra_col_12",
+   "units": "K"
+  },
+  "budget_gwd_u": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "subgrid orographic gravity-wave drag plus non-orographic GWD (WMS)",
+   "source": "diagvar2.nc:extra_col_10",
+   "units": "m s-1"
+  },
+  "budget_gwd_v": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "as slot 10",
+   "source": "diagvar2.nc:extra_col_11",
+   "units": "m s-1"
+  },
+  "budget_radiation_t": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "radiation (heating at every step from the full-radiation fluxes)",
+   "source": "diagvar2.nc:extra_col_05",
+   "units": "K"
+  },
+  "budget_vdif_q": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "as slot 6",
+   "source": "diagvar2.nc:extra_col_09",
+   "units": "kg kg-1"
+  },
+  "budget_vdif_t": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "as slot 6",
+   "source": "diagvar2.nc:extra_col_08",
+   "units": "K"
+  },
+  "budget_vdif_u": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "vertical diffusion with orographic blocking and turbulent form drag (vdfouter)",
+   "source": "diagvar2.nc:extra_col_06",
+   "units": "m s-1"
+  },
+  "budget_vdif_v": {
+   "accumulated": "time integral since the start of TSPHY * tendency",
+   "process": "as slot 6",
+   "source": "diagvar2.nc:extra_col_07",
+   "units": "m s-1"
+  }
+ },
+ "cases": {
+  "BOMEX": "bomex.npz",
+  "TWPICE": "twpice.npz"
+ },
+ "cases_source": {
+  "redistributed": false,
+  "sha256": "e87502d6050509d8b88ce5c26c7490ead75ad118ca824ee18a04bc330ebe7ebd",
+  "url": "https://openifs.ecmwf.int/data/scm/48r1/scm_openifs_48r1.tar.gz"
+ },
+ "diagnostics": {
+  "conv_flx_s": {
+   "source": "diagvar.nc:conv_flx_s",
+   "units": "W m-2"
+  },
+  "conv_flx_wv": {
+   "source": "diagvar.nc:conv_flx_wv",
+   "units": "kg m-2 s-1"
+  },
+  "conv_rain": {
+   "source": "diagvar.nc:conv_rain",
+   "units": "kg m-2 s-1"
+  },
+  "gwd_flx_u": {
+   "source": "diagvar.nc:gwd_flx_u",
+   "units": "N m-2"
+  },
+  "gwd_flx_v": {
+   "source": "diagvar.nc:gwd_flx_v",
+   "units": "N m-2"
+  },
+  "lw_rad_flux": {
+   "source": "diagvar.nc:lw_rad_flux",
+   "units": "W m-2"
+  },
+  "pbl_height": {
+   "source": "diagvar.nc:pbl_height",
+   "units": "m"
+  },
+  "sfc_lat_flx": {
+   "source": "diagvar.nc:sfc_lat_flx",
+   "units": "W m-2"
+  },
+  "sfc_lwrad": {
+   "source": "diagvar.nc:sfc_lwrad",
+   "units": "W m-2"
+  },
+  "sfc_sen_flx": {
+   "source": "diagvar.nc:sfc_sen_flx",
+   "units": "W m-2"
+  },
+  "sfc_swrad": {
+   "source": "diagvar.nc:sfc_swrad",
+   "units": "W m-2"
+  },
+  "stra_rain": {
+   "source": "diagvar.nc:stra_rain",
+   "units": "kg m-2 s-1"
+  },
+  "sw_rad_flux": {
+   "source": "diagvar.nc:sw_rad_flux",
+   "units": "W m-2"
+  },
+  "tend_cld_ice_p": {
+   "source": "diagvar.nc:tend_cld_ice_p",
+   "units": "kg kg-1 s-1"
+  },
+  "tend_cld_liq_p": {
+   "source": "diagvar.nc:tend_cld_liq_p",
+   "units": "kg kg-1 s-1"
+  },
+  "tend_temp_p": {
+   "source": "diagvar.nc:tend_temp_p",
+   "units": "K s-1"
+  },
+  "tend_u_wind_p": {
+   "source": "diagvar.nc:tend_u_wind_p",
+   "units": "m s-2"
+  },
+  "tend_v_wind_p": {
+   "source": "diagvar.nc:tend_v_wind_p",
+   "units": "m s-2"
+  },
+  "tend_wat_vap_p": {
+   "source": "diagvar.nc:tend_wat_vap_p",
+   "units": "kg kg-1 s-1"
+  },
+  "top_lwrad": {
+   "source": "diagvar.nc:top_lwrad",
+   "units": "W m-2"
+  },
+  "top_swrad": {
+   "source": "diagvar.nc:top_swrad",
+   "units": "W m-2"
+  },
+  "turb_flx_s": {
+   "source": "diagvar.nc:turb_flx_s",
+   "units": "W m-2"
+  },
+  "turb_flx_u": {
+   "source": "diagvar.nc:turb_flx_u",
+   "units": "N m-2"
+  },
+  "turb_flx_v": {
+   "source": "diagvar.nc:turb_flx_v",
+   "units": "N m-2"
+  },
+  "turb_flx_wv": {
+   "source": "diagvar.nc:turb_flx_wv",
+   "units": "kg m-2 s-1"
+  },
+  "u_sfc_strss": {
+   "source": "diagvar.nc:u_sfc_strss",
+   "units": "N m-2"
+  },
+  "v_sfc_strss": {
+   "source": "diagvar.nc:v_sfc_strss",
+   "units": "N m-2"
+  }
+ },
+ "levels": "index 0 is the model top (IFS ordering); *_h and flux arrays are on 138 half levels",
+ "oracle": "OpenIFS CY48R1.1 single-column model, MASTER_scm.DP (ecmwf-ifs/openifs tag openifs-48r1.1_20261116, commit 91bac08fda7c75d984332f480a5f3babf5d47299, Apache-2.0); netCDF writer patched to binary64, physics untouched; gfortran 13.4 -O2 (Bit), x86-64 baseline, glibc libm, OpenMP 1 thread (tools/openifs_scm_oracle/build.sh)",
+ "run": {
+  "duration": "h6",
+  "levels": 137,
+  "namelists": "the package's namelist.<CASE> unchanged (all physics on, LBUD23 budgets)",
+  "record_note": "record k is written at time_s = 450 k, after k + 1 physics calls (the budget slots at record 0 hold one call)",
+  "records": [
+   0,
+   1,
+   48
+  ],
+  "timestep_s": 450.0
+ },
+ "sha256": {
+  "bomex.npz": "4be519d3fe77334e8f070b2704323d57f515d62e16a67eb01de918d4226b8708",
+  "twpice.npz": "838441457ae72b2a83228ff3a688b038bc159ef501bd0331a451389ac72096a0"
+ },
+ "state": {
+  "cloud_fraction": {
+   "source": "progvar.nc:cloud_fraction",
+   "units": "1"
+  },
+  "height_f": {
+   "source": "progvar.nc:height_f",
+   "units": "m"
+  },
+  "pressure_f": {
+   "source": "progvar.nc:pressure_f",
+   "units": "Pa"
+  },
+  "pressure_h": {
+   "source": "progvar.nc:pressure_h",
+   "units": "Pa"
+  },
+  "q": {
+   "source": "progvar.nc:q",
+   "units": "kg kg-1"
+  },
+  "qi": {
+   "source": "progvar.nc:qi",
+   "units": "kg kg-1"
+  },
+  "ql": {
+   "source": "progvar.nc:ql",
+   "units": "kg kg-1"
+  },
+  "t": {
+   "source": "progvar.nc:t",
+   "units": "K"
+  },
+  "u": {
+   "source": "progvar.nc:u",
+   "units": "m s-1"
+  },
+  "v": {
+   "source": "progvar.nc:v",
+   "units": "m s-1"
+  }
+ }
+}

@@ -4,13 +4,18 @@ from dataclasses import replace
 import pytest
 
 from woof.checkpoint_corrections import keep_checkpoint_corrections, keep_run_checkpoint_corrections
+from woof.correct_mode import KEY_ABSENT_ON
 from woof.quirk_corrections import RESUME_KEPT_KEYS
+
+#: The kept keys whose absence in a WRF-route record means off; the others ran on before their key (KEY_ABSENT_ON).
+KEPT_OFF = tuple(key for key in RESUME_KEPT_KEYS if key not in KEY_ABSENT_ON)
 
 #: What runs each correction's scheme.
 _GRELL_FREITAS = "moist = true\nmp_physics = 8\ncu_physics = 3\ncudt_minutes = 0.0\nbl_pbl_physics = 1\nsf_sfclay_physics = 1\nsf_surface_physics = 2"
 SCHEME = {"gf_thin_layer_downdraft": _GRELL_FREITAS,
           "temf_calm_exchange_floor": "moist = true\nmp_physics = 8\nbl_pbl_physics = 10\nsf_sfclay_physics = 10\nsf_surface_physics = 2",
           "morrison_aero_vapour_limit": "moist = true\nmp_physics = 40",
+          "kf_convective_snow_ratio": _GRELL_FREITAS.replace("cu_physics = 3", "cu_physics = 1"),
           "shinhong_bep_rural_drag": "moist = true\nmp_physics = 8\nbl_pbl_physics = 11\nsf_sfclay_physics = 1\nsf_surface_physics = 2\nsf_urban_physics = 2"}
 
 
@@ -49,7 +54,7 @@ def _echo(run):
 
 def test_every_kept_key_is_an_on_by_default_correction():
     from woof.config import RunConfig
-    assert set(SCHEME) == set(RESUME_KEPT_KEYS)
+    assert set(SCHEME) == set(KEPT_OFF)
     assert all(getattr(RunConfig, key) is True for key in RESUME_KEPT_KEYS)
 
 
@@ -78,8 +83,24 @@ def _finding(key):
     return next(c.finding for c in CORRECTIONS if key in c.keys)
 
 
+@pytest.mark.parametrize("sw,kept", [(3, True), (1, False)])
+def test_a_record_without_a_key_its_scheme_already_carried_ran_it_on(tmp_path, monkeypatch, sw, kept):
+    """FQ32 (KEY_ABSENT_ON): a WRF record without the key ran the eclipse dimming on where the shortwave scheme dims
+    after the call, so a resume of a default run does not turn it off; where the scheme never read it, nothing to keep."""
+    from woof.checkpoint_corrections import _without_newer_corrections
+    monkeypatch.setitem(SCHEME, "eclipse_dims_every_shortwave", f"ra_lw_physics = {sw}\nra_sw_physics = {sw}\n"
+                        "bl_pbl_physics = 1\nsf_sfclay_physics = 1")
+    run = _loaded(tmp_path, "eclipse_dims_every_shortwave")[1].domains[0].run
+    assert "eclipse_dims_every_shortwave" in RESUME_KEPT_KEYS and run.eclipse_dims_every_shortwave is True
+    said = []
+    kept_run = _without_newer_corrections(run, {"ra_sw_physics": sw}, set(), "x", said)
+    assert kept_run is run and not said
+    off = _without_newer_corrections(run, {"ra_sw_physics": sw, "eclipse_dims_every_shortwave": False}, set(), "x")
+    assert off.eclipse_dims_every_shortwave is (not kept)
+
+
 @pytest.mark.parametrize("door", ("prepared", "sealed", "single", "tree", "unborn"))
-@pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
+@pytest.mark.parametrize("key", KEPT_OFF)
 def test_an_older_checkpoint_resumes_without_the_correction(tmp_path, monkeypatch, key, door):
     from woof import explain
     from woof.config import ConfigurationRefused
@@ -113,7 +134,7 @@ def test_an_older_checkpoint_resumes_without_the_correction(tmp_path, monkeypatc
     assert keep_checkpoint_corrections(unset, tmp_path / "c.npz") == unset and not said
 
 
-@pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
+@pytest.mark.parametrize("key", KEPT_OFF)
 def test_a_nest_without_a_file_does_as_a_domain_that_runs_the_scheme(tmp_path, monkeypatch, key):
     from types import SimpleNamespace
 
@@ -141,7 +162,7 @@ def test_a_nest_without_a_file_does_as_a_domain_that_runs_the_scheme(tmp_path, m
     assert third(other, other, d01={}, d02={}) is True            # nor does a run without the scheme
 
 
-@pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
+@pytest.mark.parametrize("key", [key for key in KEPT_OFF if key != "kf_convective_snow_ratio"])   # KF and Grell-Freitas are two cu_physics
 def test_a_one_domain_resume_of_another_release_reports_the_correction_once(tmp_path, monkeypatch, capsys, key):
     """keep_writer_settings turns off every correction the checkpoint lacks: this one is off already."""
     from woof import explain, numerics
@@ -177,7 +198,7 @@ def test_a_one_domain_resume_of_another_release_reports_the_correction_once(tmp_
             assert adopt_checkpoint_generation(named, tmp_path / "c.npz").domains[0].run.gf_closed_column is False
 
 
-@pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
+@pytest.mark.parametrize("key", KEPT_OFF)
 def test_a_downscaled_child_resumes_without_the_correction(tmp_path, monkeypatch, key):
     """`woof downscale --restart` and `fire-ideal` run one RunConfig, held to the checkpoint's by the same comparison."""
     from woof import explain
@@ -210,7 +231,7 @@ def test_a_downscaled_child_resumes_without_the_correction(tmp_path, monkeypatch
     assert keep_run_checkpoint_corrections(run, "c.npz", config) is run
 
 
-@pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
+@pytest.mark.parametrize("key", KEPT_OFF)
 def test_an_older_ensemble_roster_resumes_every_member_without_the_correction(tmp_path, monkeypatch, key):
     """Also the members that had not started: the roster records what each one runs."""
     from dataclasses import dataclass
@@ -266,7 +287,7 @@ def test_an_older_ensemble_roster_resumes_every_member_without_the_correction(tm
     assert objects[0] is objects[1]                # admission counts variants by object
 
 
-@pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
+@pytest.mark.parametrize("key", KEPT_OFF)
 def test_an_older_da_generation_resumes_without_the_correction(tmp_path, monkeypatch, key):
     """`--resume-ensemble`: the driver and each member worker load the same configuration file."""
     import inspect
@@ -310,7 +331,7 @@ def test_both_single_domain_routes_keep_the_checkpoints_corrections():
         assert text.index(before, call) > call, module.__name__
 
 
-@pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
+@pytest.mark.parametrize("key", KEPT_OFF)
 def test_woof_go_does_not_call_the_newer_default_a_changed_setting(tmp_path, key):
     from woof.experiment import experiment_config_document
     from woof.go_cli import _setting_differences
@@ -326,7 +347,7 @@ def test_woof_go_does_not_call_the_newer_default_a_changed_setting(tmp_path, key
     assert len(changed) == len(off.domains) and all(key in line for line in changed)
 
 
-@pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
+@pytest.mark.parametrize("key", KEPT_OFF)
 def test_a_prepared_folder_from_before_the_correction_still_serves(tmp_path, key):
     from woof.ingest.prepared_cache import compare_prepared_domain_config, prepared_domain_config_identity
     _, unset = _loaded(tmp_path, key)
@@ -344,7 +365,7 @@ def test_what_the_user_set_is_in_no_document(tmp_path):
     assert experiment_config_document(on) == experiment_config_document(replace(on, set_corrections=()))
 
 
-@pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
+@pytest.mark.parametrize("key", KEPT_OFF)
 @pytest.mark.parametrize("names", ("findings", "keys"))
 def test_an_older_hex_column_checkpoint_resumes_without_the_correction(tmp_path, key, names):
     """The hex column engines name their corrections in the checkpoint's identity, two ways."""
@@ -363,7 +384,7 @@ def test_an_older_hex_column_checkpoint_resumes_without_the_correction(tmp_path,
         assert seam_checkpoint_corrections(cfg, mine, stored) == (cfg, identity(True), ())
 
 
-@pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
+@pytest.mark.parametrize("key", KEPT_OFF)
 def test_the_receipts_of_such_a_resume_do_not_name_the_correction(key):
     """The hex adapter's own receipt block, the engine's inside it, and the run record the forecast door writes."""
     from woof.checkpoint_corrections import findings_of, receipt_without
