@@ -1,0 +1,38 @@
+# Toolchain for tools/openifs_scm_oracle/build.sh (conda-forge only; no system packages).
+# gfortran 13 with a netcdf-fortran built by the same module version (15): 4.6.1.
+# The env lives outside the woof tree: build.sh copies this file to <work>/env.
+[workspace]
+name = "openifs-scm-oracle"
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[dependencies]
+gcc = "13.*"
+gxx = "13.*"
+gfortran = "13.*"
+cmake = "3.31.*"
+make = "*"
+ninja = "*"
+openmpi = "*"
+libboost-devel = "1.84.*"
+netcdf-fortran = "4.6.1.*"
+libnetcdf = "*"
+hdf5 = "*"
+liblapack = "*"
+libblas = "*"
+openblas = "*"
+fftw = "*"
+eigen = "*"
+libaec = "*"
+bison = "*"
+flex = "*"
+perl = "*"
+python = "3.11.*"
+"ruamel.yaml" = "*"
+pyyaml = "*"
+numpy = "*"
+netcdf4 = "*"
+git = "*"
+pkg-config = "*"
+zlib = "*"
+ncurses = "*"
