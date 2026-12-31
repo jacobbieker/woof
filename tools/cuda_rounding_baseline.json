@@ -6471,7 +6471,7 @@
    },
    {
     "file": "woof/backend/translate/__init__.py",
-    "sha256": "a66e32c16da687638cc2a5156b32e71b1130aad44796b4de1cf68f046d4e7595"
+    "sha256": "ba38a13af8efc1a8d02de3018ce530659574071a2f628828c69b7151c2bad7d2"
    },
    {
     "file": "woof/chem_micm.py",
@@ -6804,6 +6804,10 @@
    {
     "file": "woof/core/noahmp_surface_device.py",
     "sha256": "614c8721c879dcb7fc0818bb8aea8d09645b909c6e6b1a6e56f3eabd41fc919e"
+   },
+   {
+    "file": "woof/core/noahmp_water_slab.py",
+    "sha256": "13503eac3865a306f56149cee66b3bb60ef90ac5e878585d59de621b02048f3d"
    },
    {
     "file": "woof/core/noahmp_wetland.py",
@@ -8622,6 +8626,10 @@
    {
     "file": "woof/core/noahmp_surface_device.py",
     "sha256": "7c8d5b68550a76978738198bf52ae3c103175fbd9bfec2db358ccd5434ae6b34"
+   },
+   {
+    "file": "woof/core/noahmp_water_slab.py",
+    "sha256": "57c3603faad3ceb1bcfc4cb45c00941a0e68a008a9e27873232aae5b8db8ebae"
    },
    {
     "file": "woof/core/nssl1_coefficients.py",

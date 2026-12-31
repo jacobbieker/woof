@@ -507,7 +507,7 @@ class Scope:
                 name, value = item.split("=", 1)
                 self.set_param(name.strip().lower(), value, evaluator)
             return True
-        m = re.match(r"^data\s+(.*)$", stmt, re.I)
+        m = re.match(r"^data(?=[\s(])\s*(.*)$", stmt, re.I)
         if m:
             for objs, values in _data_groups(m.group(1)):
                 vals = []
