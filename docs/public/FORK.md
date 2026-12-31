@@ -1455,8 +1455,11 @@ alone. Set `GPUWM_WRF_EXACT=1` as well until this is fixed.
   that branch at every `dt`, and the hail-aware scheme's rime volume goes
   with the mass. The melt boost from the collected water's warmth
   (`:2787`) stays. Off (exact mode) it is WRF's, word for word (finding
-  FQ26). RCON (`mp_physics = 29`) carries the same branch and is not
-  corrected. The hex MPAS v8.4.2 suite route's Thompson (`mp_thompson`,
+  FQ26). RCON (`mp_physics = 29`) carries the same branch and is repaired
+  by its twin: RCON's closed water charges that rime its heat of fusion, so
+  the melting is balanced and default RCON results are unchanged. There the
+  key switches the twin: `--physics-correct-skip FQ26` (or the key set
+  false) leaves it out, as exact mode does. RCON is refused on Metal. The hex MPAS v8.4.2 suite route's Thompson (`mp_thompson`,
   `mp_thompson_aerosols`) takes the same correction under the same id.
 - `noahmp_dvic_defined_start`, `noahmp_dvic_capacity_base_floor` and
   `noahmp_dvic_i0_moisture_floor` (Noah-MP's dynamic VIC surface runoff,
@@ -3957,8 +3960,11 @@ licensed, the default build uses a version written from the published
 method. The exact routine is either an explicit opt-in (the PNNL files
 under `optional/wrfchem_pnnl`: Abdul-Razzak-Ghan `activate` and the
 `mixactivate` column driver, bitwise against WRF v4.7.1, and MOSAIC v1's
-aerosol box `mosaic` and its column step (section regridding, nucleation,
-coagulation), bitwise against WRF v4.8.1 on CUDA and Metal; not yet
+aerosol box `mosaic`, its column step (section regridding, nucleation,
+coagulation) and its driver layer (set-up, chem-array mapping, dry
+deposition, aerosol emissions with sea salt), and CBM-Z's gas phase
+(RODAS3, anthropogenic gas emissions), bitwise against WRF v4.8.1 on CUDA
+and Metal; not yet
 bound to a forecast; `WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
 your own WRF tree (`WOOF_WRF_SOURCE`). Not ported yet: WRF's own optics
 and the other `chem_opt` packages, which are refused by name. Plan and
@@ -5909,7 +5915,16 @@ default). With
 `URB_PARAM` (or a `geo_em`'s) as WRF 4.7.1's real.exe and
 `urban_var_init` do. This includes the SLUCM's NUDAPT arm, which matches
 WRF bit for bit. Files that cannot be matched are refused
-([docs/public/BUILDINGS.md](BUILDINGS.md)).
+([docs/public/BUILDINGS.md](BUILDINGS.md)). For grey-zone grids (about
+50-500 m), `woof buildings --split-resolved N --subgrid-output NC` (opt-in)
+splits the product building by building. Buildings at least N grid
+spacings across go to the obstacle product, and the rest go to a sub-grid
+product whose `URB_PARAM` the canopy scheme reads. Every building pixel
+lands in exactly one of the two. Both receipts carry a drag and heat
+budget (plan, wall and frontal area, and volume), and it must close: in
+an idealised 50-500 m ladder the frontal area is the same at every spacing
+and closes exactly. With nothing resolved, or everything, the split
+products are the unsplit product word for word.
 
 ### Resolved buildings in LES (`obstacle_opt = 1`, opt-in)
 
@@ -5926,7 +5941,9 @@ resident). With `obstacle_heat_opt = 1` (WRF route) the facades and roofs
 exchange sensible heat at fixed temperatures through WRF BEP+BEM's
 `flux_wall` and `flux_flat`, word for word against a gfortran oracle. A
 canyon wall heated 10 K gives about 58 W/m2, a closed heat budget, and the
-published vortex response. The hex (MPAS) dycore takes the same option
+published vortex response. With `obstacle_diffusion_opt = 1` (WRF route,
+LES closure) the sub-grid scalar fluxes through the solid cells' faces are
+zero, so theta, moisture, TKE and chem no longer diffuse through walls. The hex (MPAS) dycore takes the same option
 on both hex routes, WOOF-physics and the default MPAS suite (`woof hex
 forecast --obstacle-opt 1`, product
 from `woof buildings --hex-mesh`, global or limited-area), with the heat
@@ -8089,12 +8106,16 @@ carries `SWDDIR`, `SWDDIF` and `SWDDNI` for both, as WRF writes them. It
 also feeds `swint_opt = 1` (its fit is anchored on `SWDDIR`), tslist
 `solar_diagnostics = 1`, and `[output] solar_sites`. Every other history
 field and every prognostic word is unchanged; restart and streamed output
-carry the three fields like RRTMG's. An urban run (`sf_urban_physics > 0`)
-keeps the urban coupler's own split, so BEP+BEM's words do not move; there
-the driver runs the split only for those consumers and history carries
-none of the three. CLWRF's `SUNSHINE` (`output_diagnostics = 1`) still
-reads a zero `SWDDNI` for Dudhia and GSFC unless one of those consumers is
-on. BEP+BEM uses the same expression (`woof/core/ruiz_arias.py`). Graded against WRF 4.8.1's own
+carry the three fields like RRTMG's. Urban runs (`sf_urban_physics > 0`)
+do the same, as WRF does: the driver computes the split once and BEP+BEM
+reads that `SWDDIR`/`SWDDIF` (`module_sf_noahdrv.F:1704` passes
+`grid%swddir`/`grid%swddif` to `bep_bem`); SLUCM and BEP read `SWDOWN`
+only. The urban coupler's own copy of the split now runs only where no
+radiation call split the shortwave (no shortwave scheme, or a scheme outside
+Dudhia/GSFC that hands over no beam). CLWRF's `SWNORM` statistics
+(`output_diagnostics = 1`, HRRR's `module_diag_cl.F`) read the split's
+`SWDDNI` on Dudhia and GSFC runs, as WRF's `grid%swddni` is the split there.
+The expression lives in `woof/core/ruiz_arias.py`. Graded against WRF 4.8.1's own
 statements, cut unchanged and built with WRF's GNU flags
 (`tools/ruiz_arias_wrf481_oracle`): within a few float32 spacings of
 `SWDOWN`, the backend's `exp`/`pow`/`asin` against glibc's. `swint_opt = 1` with

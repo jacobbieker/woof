@@ -237,7 +237,9 @@ Some options have another name on another command.  Each command also takes the 
 | `--output NC` | buildings product to write (NetCDF); name it in [[domain]] obstacle_file |
 | `--overture RELEASE` | fetch the Overture Maps buildings under the domain plus a halo (anonymous S3, ODbL 1.0; needs --allow-odbl) into --cache; RELEASE is a release id or latest (the default when given bare); combines with --footprints |
 | `--resolution M` | footprint lattice spacing in metres (default: a quarter of the grid spacing, at most 5) |
+| `--split-resolved N` | grey-zone split (opt-in): buildings at least N grid spacings across (square root of the plan area) go to --output, for obstacle_file; the rest to --subgrid-output, for urban_param_file; the receipt carries the drag and heat budget (default: no split) |
 | `--storey-height M` | metres per storey for footprints with only a storey count (default 3) |
+| `--subgrid-output NC` | with --split-resolved: the sub-grid buildings' product |
 | `--tall-bins` | 20 m height bins from 300 to 600 m (and 800, 1000 m) instead of one 300-400 m bin, so tower crowns and masts keep their own heights (default off) |
 
 ## `woof case-catalog`
