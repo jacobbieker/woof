@@ -5953,7 +5953,14 @@ lands in exactly one of the two. Both receipts carry a drag and heat
 budget (plan, wall and frontal area, and volume), and it must close: in
 an idealised 50-500 m ladder the frontal area is the same at every spacing
 and closes exactly. With nothing resolved, or everything, the split
-products are the unsplit product word for word.
+products are the unsplit product word for word. `urban_scale_opt` (per
+domain, opt-in) then gives each column's buildings to exactly one scheme.
+`1` is the per-domain rule: above `urban_scale_dx_m` (at most 500 m) the
+canopy scheme runs alone on `urban_param_file`. At or below it the
+obstacles run alone, with `FRC_URB2D = 0` where they have a building. `2`
+runs a split's two halves on one domain, with `FRC_URB2D = 0` where every
+building is resolved. Both limits equal the single-scheme runs word for
+word, on CUDA and Metal.
 
 ### Resolved buildings in LES (`obstacle_opt = 1`, opt-in)
 

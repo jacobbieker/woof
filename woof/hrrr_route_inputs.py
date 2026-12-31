@@ -2070,6 +2070,11 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
         "woof/core/nest_vertical.py LogLawShare, the nest-edge log-law share"),
     "nest_loglaw_z0": (
         "woof/core/nest_vertical.py LogLawShare, the share's roughness"),
+    # The one-map urban scale rule, read at urban init (woof.core.urban_scale).
+    "urban_scale_opt": (
+        "woof/core/urban_scale.py clear_canopy, the per-domain rule"),
+    "urban_scale_dx_m": (
+        "woof/config.py _validate_urban_scale, the rule's threshold"),
     # THE GRIDDED URBAN MORPHOLOGY (woof's urban_param_file; WRF reads
     # URB_PARAM out of met_em, which the route's namelist pair cannot name).
     # Preparation reads no morphology: the physics init loads the file the

@@ -2790,6 +2790,7 @@ tests/test_tslist_stations_written.py
 tests/test_udm_wrf481_oracle.py
 tests/test_urban_les_kessler_leaf.py
 tests/test_urban_param_runs.py
+tests/test_urban_scale.py
 tests/test_urban_ucm_coupled_twin.py
 tests/test_urban_ucm_nudapt_parity.py
 tests/test_var4d_fast_storage.py

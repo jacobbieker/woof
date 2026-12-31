@@ -421,10 +421,48 @@ Only the share moves, and it falls steadily as the grid coarsens. The
 resolved share of frontal area is 0.70 at 50 m (32 buildings) and 0.39
 at 100 m (13). From 150 m on it is 0: no building there is 300 m across.
 
-On the same domain, a column whose buildings are all resolved has no
-sub-grid building left (`HGT_URB2D = 0`). On an urban land-use column the
-canopy scheme then falls back to its URBPARM table morphology, as WRF does
-for such a column. Name both files on one domain only with that in mind.
+A column whose buildings are all resolved has no sub-grid building left
+(`HGT_URB2D = 0`). On an urban land-use column, `urban_var_init` would then
+fall back to the URBPARM table morphology, and the table's buildings would
+sit on top of the resolved ones. `urban_scale_opt = 2` (below) runs the
+pair without that fallback.
+
+### One scheme per column (`urban_scale_opt`)
+
+`urban_scale_opt` (per domain, opt-in, needs `sf_urban_physics = 1`, `2`
+or `3`) makes each column's buildings the business of one scheme
+(`woof/core/urban_scale.py`):
+
+- `urban_scale_opt = 1` is the per-domain rule.
+  - A domain whose larger spacing is above `urban_scale_dx_m` (default and
+    maximum 500 m) runs the canopy scheme alone on `urban_param_file`, and
+    obstacles are refused there.
+  - A domain at or below the threshold runs the obstacles alone on
+    `obstacle_file`, and `urban_param_file` is refused there. The canopy
+    scheme still runs tree-wide, but it gets `FRC_URB2D = 0` on every
+    column where the obstacle product has a building, so the column is
+    the natural surface under resolved buildings.
+- `urban_scale_opt = 2` runs one split's two halves on one domain: the
+  resolved product in `obstacle_file` and the sub-grid product in
+  `urban_param_file`. The receipts' pair ids and roles must match. A
+  column whose buildings are all resolved gets `FRC_URB2D = 0`. A column
+  with any sub-grid building keeps its urban fraction and its sub-grid
+  morphology.
+
+The fractions are set once on the host when the urban model initialises,
+on CUDA and Metal alike. The canopy kernels are unchanged, since they
+already run nothing on a column with no urban fraction. Both limits are
+the single-scheme runs word for word (`tests/test_urban_scale.py`, 3
+physics steps). With nothing resolved, option 2 equals the canopy scheme
+alone on the unsplit product, and so does option 1 above its threshold.
+With everything resolved, option 2 equals option 1 below its threshold.
+Urban land-use columns where the product has no building keep WRF's table
+morphology in every case, as `urban_param_file` alone does.
+
+Limits. `sf_urban_physics` is a tree-wide key, so BEP and BEP+BEM (which
+need a PBL scheme) still cannot run on a tree whose LES nests have none.
+Under option 1, such a tree uses the single-layer UCM. The obstacles
+exchange heat only through `obstacle_heat_opt`.
 
 ## Resolved obstacles in the model (`obstacle_opt = 1`)
 

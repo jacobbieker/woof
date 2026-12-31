@@ -3924,11 +3924,13 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # it differs; obstacle_opt = 1 always echoes with its file.
     from woof.config import (NEST_LOGLAW_RUN_DEFAULTS,
                              OBSTACLE_DIFFUSION_RUN_DEFAULTS,
-                             OBSTACLE_HEAT_RUN_DEFAULTS, OBSTACLE_RUN_DEFAULTS)
+                             OBSTACLE_HEAT_RUN_DEFAULTS, OBSTACLE_RUN_DEFAULTS,
+                             URBAN_SCALE_RUN_DEFAULTS)
     for key, default in (*OBSTACLE_RUN_DEFAULTS.items(),
                          *OBSTACLE_HEAT_RUN_DEFAULTS.items(),
                          *OBSTACLE_DIFFUSION_RUN_DEFAULTS.items(),
-                         *NEST_LOGLAW_RUN_DEFAULTS.items()):
+                         *NEST_LOGLAW_RUN_DEFAULTS.items(),
+                         *URBAN_SCALE_RUN_DEFAULTS.items()):
         if values.get(key, default) == default:
             values.pop(key, None)
     # The opt-in TSI forcing (woof.spacewx): off is what every earlier
@@ -6493,6 +6495,8 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'obstacle_diffusion_opt': 0,
     'nest_loglaw_fill': 0,
     'nest_loglaw_z0': 0.1,
+    'urban_scale_opt': 0,
+    'urban_scale_dx_m': 500.0,
     'solar_tsi_opt': 0,
     'solar_tsi_source': '',
     'solar_tsi_mode': 'absolute',
@@ -7394,6 +7398,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "obstacle_roof_temperature": 0.0,
                           "obstacle_diffusion_opt": 0,
                           "nest_loglaw_fill": 0, "nest_loglaw_z0": 0.1,
+                          "urban_scale_opt": 0, "urban_scale_dx_m": 500.0,
                           "solar_tsi_opt": 0, "solar_tsi_source": "",
                           "solar_tsi_mode": "absolute",
                           "spacewx_ionosphere_opt": 0, "spacewx_f107_source": "",

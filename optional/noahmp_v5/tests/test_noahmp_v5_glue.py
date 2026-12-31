@@ -167,3 +167,22 @@ def test_the_glue_table_names_what_mpas_binds():
     assert {"NMPPOOL_output_noahmp_t2mxy", "NMPPOOL_output_noahmp_q2mxy"} <= written
     assert not table["written"]["lsm_noahmp_frommpas"], "fromMPAS only reads the pools"
     assert "NMPPOOL_state_scalars_index_qv" in table["reads"]["lsm_noahmp_frommpas"]
+
+
+def test_a_microphysics_without_snow_reads_zero_snow_and_graupel():
+    """mp_kessler on the RRFS row: no package allocates diag_physics.snowncv or graupelncv, and fromMPAS reads
+    them; the glue reads zero words there (the snow and graupel Kessler makes) rather than refusing the run.
+    Any other absent field still refuses."""
+    from woof_noahmp_v5 import noahmp_v842 as glue
+
+    absent = set(glue.NO_FROZEN_FIELDS)
+
+    def get(pool, field):
+        return None if (pool, field) in absent else np.zeros(4, np.float32)
+
+    configs = {"config_microp_scheme": "mp_kessler", "config_convection_scheme": "off",
+               "config_noahmp_iopt_soil": 1, "__index_qv": 1}
+    assert glue._pool_fields(get, configs, entries=("lsm_noahmp_frommpas",))
+    absent.add(("diag_physics", "rainncv"))
+    with pytest.raises(ValueError, match="rainncv"):
+        glue._pool_fields(get, configs, entries=("lsm_noahmp_frommpas",))
