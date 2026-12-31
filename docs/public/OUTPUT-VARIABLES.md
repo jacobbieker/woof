@@ -424,9 +424,8 @@ Dudhia (`ra_sw_physics = 1`) and GSFC (2) shortwave compute no
 direct/diffuse split of their own. WRF fills one with the radiation
 driver's empirical Ruiz-Arias model, and WOOF writes that split as
 `SWDDIR`, `SWDDNI` (`SWDDIR / max(COSZEN, 1e-4)`) and `SWDDIF` on those
-runs, except on an urban run (`sf_urban_physics > 0`), which keeps the
-urban model's own split and writes none of the three (see FORK.md,
-"Ruiz-Arias direct/diffuse split"). The analytic proxy carries `COSZEN`
+runs, urban runs (`sf_urban_physics > 0`) included; BEP+BEM reads the same
+split (see FORK.md, "Ruiz-Arias direct/diffuse split"). The analytic proxy carries `COSZEN`
 but neither `SWDDNI` nor `SWDDIF`. WRF flags `SWDDNI`/`SWDDIF` restart-only, so a
 stock WRF wrfout carries them only through an `iofields_filename` add;
 WOOF writes them with WRF's own schema (name, units, description,
