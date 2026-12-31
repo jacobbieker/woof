@@ -3957,8 +3957,10 @@ licensed, the default build uses a version written from the published
 method. The exact routine is either an explicit opt-in (the PNNL files
 under `optional/wrfchem_pnnl`: Abdul-Razzak-Ghan `activate` and the
 `mixactivate` column driver, bitwise against WRF v4.7.1, and MOSAIC v1's
-aerosol box `mosaic` and its column step (section regridding, nucleation,
-coagulation), bitwise against WRF v4.8.1 on CUDA and Metal; not yet
+aerosol box `mosaic`, its column step (section regridding, nucleation,
+coagulation) and its driver layer (set-up, chem-array mapping, dry
+deposition, aerosol emissions with sea salt), bitwise against WRF v4.8.1 on
+CUDA and Metal; not yet
 bound to a forecast; `WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
 your own WRF tree (`WOOF_WRF_SOURCE`). Not ported yet: WRF's own optics
 and the other `chem_opt` packages, which are refused by name. Plan and
@@ -5885,10 +5887,22 @@ OSM; GeoJSON or GeoParquet) into per-cell building statistics on the model
 grid. These are plan and frontal area indices, a height histogram, and
 WRF's NUDAPT `URB_PARAM` block. Each source's licence and attribution
 travel with the file. `woof buildings` builds the product for one
-domain of a WPS namelist. Footprints are read from local files, or
+domain of a WPS namelist. By default its heights come only from sources
+that are not ODbL (`--heights auto`): national lidar where published
+(Scottish Public Sector LiDAR and the Environment Agency LIDAR Composite,
+Open Government Licence v3.0), then GEM-15 (CC BY 4.0), then GHSL
+BUILT-H/BUILT-S (CC BY 4.0), each filling only what the one before left
+unknown; `--heights` picks one source alone, `--heights 3dbag` reads the
+Netherlands' 3DBAG footprints with heights (CC BY 4.0), and `--ndsm` adds
+your own surface and terrain models (for example from USGS 3DEP) first.
+Before December 2026 the default heights were GEM-15 alone
+(`--heights gem15`), so default products change where lidar is published
+or GEM-15 has holes. Footprints are read from local files, or
 fetched for the domain from the public Overture Maps release
 (`--overture`, anonymous S3, cached, ODbL-1.0 with per-record source
-licences recorded; `--offline` uses the cache only). `--overture` also
+licences recorded; `--offline` uses the cache only). Overture, Microsoft
+and OSM footprints are ODbL 1.0 and are read only with `--allow-odbl`,
+which puts their attribution in the product. `--overture` also
 fetches Overture's `building_part` rows (`--no-overture-parts` to skip),
 which carry the setbacks, crowns and spires that a podium-height building
 row lacks, and `--tall-bins` keeps 20 m height bins above 300 m (off by
@@ -5897,7 +5911,16 @@ default). With
 `URB_PARAM` (or a `geo_em`'s) as WRF 4.7.1's real.exe and
 `urban_var_init` do. This includes the SLUCM's NUDAPT arm, which matches
 WRF bit for bit. Files that cannot be matched are refused
-([docs/public/BUILDINGS.md](BUILDINGS.md)).
+([docs/public/BUILDINGS.md](BUILDINGS.md)). For grey-zone grids (about
+50-500 m), `woof buildings --split-resolved N --subgrid-output NC` (opt-in)
+splits the product building by building. Buildings at least N grid
+spacings across go to the obstacle product, and the rest go to a sub-grid
+product whose `URB_PARAM` the canopy scheme reads. Every building pixel
+lands in exactly one of the two. Both receipts carry a drag and heat
+budget (plan, wall and frontal area, and volume), and it must close: in
+an idealised 50-500 m ladder the frontal area is the same at every spacing
+and closes exactly. With nothing resolved, or everything, the split
+products are the unsplit product word for word.
 
 ### Resolved buildings in LES (`obstacle_opt = 1`, opt-in)
 
@@ -8079,12 +8102,16 @@ carries `SWDDIR`, `SWDDIF` and `SWDDNI` for both, as WRF writes them. It
 also feeds `swint_opt = 1` (its fit is anchored on `SWDDIR`), tslist
 `solar_diagnostics = 1`, and `[output] solar_sites`. Every other history
 field and every prognostic word is unchanged; restart and streamed output
-carry the three fields like RRTMG's. An urban run (`sf_urban_physics > 0`)
-keeps the urban coupler's own split, so BEP+BEM's words do not move; there
-the driver runs the split only for those consumers and history carries
-none of the three. CLWRF's `SUNSHINE` (`output_diagnostics = 1`) still
-reads a zero `SWDDNI` for Dudhia and GSFC unless one of those consumers is
-on. BEP+BEM uses the same expression (`woof/core/ruiz_arias.py`). Graded against WRF 4.8.1's own
+carry the three fields like RRTMG's. Urban runs (`sf_urban_physics > 0`)
+do the same, as WRF does: the driver computes the split once and BEP+BEM
+reads that `SWDDIR`/`SWDDIF` (`module_sf_noahdrv.F:1704` passes
+`grid%swddir`/`grid%swddif` to `bep_bem`); SLUCM and BEP read `SWDOWN`
+only. The urban coupler's own copy of the split now runs only where no
+radiation call split the shortwave (no shortwave scheme, or a scheme outside
+Dudhia/GSFC that hands over no beam). CLWRF's `SWNORM` statistics
+(`output_diagnostics = 1`, HRRR's `module_diag_cl.F`) read the split's
+`SWDDNI` on Dudhia and GSFC runs, as WRF's `grid%swddni` is the split there.
+The expression lives in `woof/core/ruiz_arias.py`. Graded against WRF 4.8.1's own
 statements, cut unchanged and built with WRF's GNU flags
 (`tools/ruiz_arias_wrf481_oracle`): within a few float32 spacings of
 `SWDOWN`, the backend's `exp`/`pow`/`asin` against glibc's. `swint_opt = 1` with
@@ -8295,8 +8322,11 @@ carry none of the following. Each is off until selected:
 - X1's ocean init uses ETOPO 2022 (NOAA NCEI, doi:10.25921/fd45-gt74, public
   domain) and HYCOM GOFS 3.1 (credit the HYCOM consortium); both are fetched
   to a cache, never shipped.
-- Building footprints from Overture, Microsoft and OSM are ODbL-1.0; a
-  derived buildings file must carry their attribution.
+- Building footprints from Overture, Microsoft and OSM are ODbL-1.0 and
+  are read only with `woof buildings --allow-odbl`; a derived buildings
+  file must carry their attribution. The default building heights
+  (national lidar under OGL v3.0, GEM-15 and GHSL under CC BY 4.0) are
+  not ODbL.
 
 ## Install on a Mac
 

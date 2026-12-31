@@ -61,6 +61,10 @@ def harness(tmp_path_factory):
     return exe
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason=(
+    "the host harness calls the host's own libm (noahmp_v5_math_host.h) and the fixtures carry gfortran's words "
+    "with glibc's libm; Apple's libm rounds some calls differently, so macOS cannot give them. "
+    "test_the_device_step_gives_the_fortran_words carries glibc's words on Metal"))
 @pytest.mark.parametrize("case", CASES)
 def test_the_host_build_gives_the_fortran_words(case, harness, tmp_path):
     for n in _steps(case):

@@ -36,6 +36,33 @@ from tools import download_hrrr_native_subset as hrrr_transport
 FIXTURE_NOW = datetime(2026, 7, 28, 8)
 
 
+def _rust_fetch_backbone_built() -> bool:
+    """Is the rust fetch backbone (``rw_fetch``) resolvable on this host?
+
+    Read inside :func:`woof.bridges.inspection_only`, so asking never
+    re-fetches a staged artifact.
+    """
+    from woof import bridges, rustwx_fetch
+    try:
+        with bridges.inspection_only():
+            return rustwx_fetch.find_fetch_bin() is not None
+    except FileNotFoundError:
+        return False
+
+
+#: Every HRRR fetch cuts its runtime surface records (VEGFRA) through the
+#: rust fetch backbone, and woof refuses the fetch when that is not built
+#: (woof.runtime_surface_fetch).  The tests below stub the backbone's
+#: transport and extraction but still go through that resolution, so on a
+#: host without ``rw_fetch`` they would fail on the refusal (a CLI test as
+#: exit status 2) rather than on anything they test.
+_needs_rust_fetch_backbone = pytest.mark.skipif(
+    not _rust_fetch_backbone_built(),
+    reason="the rust fetch backbone (rw_fetch) is not built: HRRR runtime "
+           "surface records are cut by it; build it with `cd tools/rustwx && "
+           "cargo build -p rw-fetch --release --locked --offline`")
+
+
 @pytest.fixture(autouse=True)
 def _cycles_keep_their_age(monkeypatch):
     """A cycle's age is read against :data:`FIXTURE_NOW`, not the wall clock.
@@ -1274,6 +1301,7 @@ def _assert_runtime_surface_requests(calls, manifest, cycle):
                    for record in entry["runtime_surface"])
 
 
+@_needs_rust_fetch_backbone
 def test_fetch_hrrr_downloads_wrfnat_and_soil_products(tmp_path,
                                                        monkeypatch):
     seen = []
@@ -1316,6 +1344,7 @@ def test_fetch_hrrr_downloads_wrfnat_and_soil_products(tmp_path,
             (out / name).read_bytes()).hexdigest()
 
 
+@_needs_rust_fetch_backbone
 def test_fetch_hrrr_wait_mode_stays_publication_ordered(tmp_path,
                                                         monkeypatch):
     """--wait-for follows the cycle as it publishes: each product is
@@ -1342,6 +1371,7 @@ def test_fetch_hrrr_wait_mode_stays_publication_ordered(tmp_path,
     ]
 
 
+@_needs_rust_fetch_backbone
 def test_fetch_hrrr_redownloads_boundary_truncated_existing_file(
         tmp_path, monkeypatch):
     """A prefix truncated at a GRIB message boundary walks clean but
@@ -1389,6 +1419,7 @@ def test_fetch_hrrr_redownloads_boundary_truncated_existing_file(
     assert truncated_sha not in (out / "SHA256SUMS").read_text()
 
 
+@_needs_rust_fetch_backbone
 def test_fetch_hrrr_redownloads_on_prior_manifest_digest_mismatch(
         tmp_path, monkeypatch):
     """Right count, wrong bytes: the prior manifest digest is the
@@ -2256,6 +2287,7 @@ def test_front_door_author_flag_contracts(tmp_path, capsys):
              "--wps-namelist", "w", "--experiment-config", "c"])
 
 
+@_needs_rust_fetch_backbone
 def test_cli_fetch_hrrr_prints_the_front_door_handoff(tmp_path,
                                                       monkeypatch,
                                                       capsys):
@@ -2290,6 +2322,7 @@ def test_cli_fetch_hrrr_prints_the_front_door_handoff(tmp_path,
         assert flag in comments, flag
 
 
+@_needs_rust_fetch_backbone
 def test_the_hrrr_handoff_runs_at_the_door_with_exactly_the_flags_it_names(
         tmp_path, monkeypatch, capsys):
     """The printed line, completed with the flags its comment names, runs.
@@ -2600,6 +2633,7 @@ def test_resolve_hrrr_transport_explicit_contracts():
         fetch.resolve_hrrr_transport(cycle, "ftp", last_hour=6, now=now)
 
 
+@_needs_rust_fetch_backbone
 def test_fetch_hrrr_nomads_transport_keeps_the_contracts(tmp_path,
                                                          monkeypatch):
     """Same 561/18 record bars, same manifest discipline -- only the
@@ -2645,6 +2679,7 @@ def test_fetch_hrrr_nomads_transport_keeps_the_contracts(tmp_path,
             (out / item["name"]).read_bytes()).hexdigest()
 
 
+@_needs_rust_fetch_backbone
 def test_fetch_hrrr_resume_carries_across_transports(tmp_path,
                                                      monkeypatch):
     """A directory fetched over S3 resumes over NOMADS: the digest and
@@ -2707,6 +2742,7 @@ class _LivePublication:
         return when is not None and self.now >= when
 
 
+@_needs_rust_fetch_backbone
 def test_fetch_hrrr_wait_downloads_hours_as_they_publish(tmp_path,
                                                          monkeypatch):
     """The live-cycle mode: f00 is up immediately, f01 publishes 45
@@ -2744,6 +2780,7 @@ def test_fetch_hrrr_wait_downloads_hours_as_they_publish(tmp_path,
         "nomads"] * 4 + [None]
 
 
+@_needs_rust_fetch_backbone
 def test_fetch_hrrr_wait_auto_falls_back_per_product(tmp_path,
                                                      monkeypatch):
     """Under auto, every poll round tries NOMADS first and S3 second,
@@ -2770,6 +2807,7 @@ def test_fetch_hrrr_wait_auto_falls_back_per_product(tmp_path,
     assert by_name["hrrr.t05z.soilf01.grib2"] == "s3"
 
 
+@_needs_rust_fetch_backbone
 def test_fetch_hrrr_wait_polls_nomads_and_transfers_from_the_mirror(
         tmp_path, monkeypatch):
     """The poll watches the operational server; the bytes come mirrored.
@@ -2809,6 +2847,7 @@ def test_fetch_hrrr_wait_polls_nomads_and_transfers_from_the_mirror(
     assert by_name["hrrr.t05z.wrfnatf01.grib2"] == "nomads"
 
 
+@_needs_rust_fetch_backbone
 def test_fetch_hrrr_wait_times_out_accurately_and_resumes(tmp_path,
                                                         monkeypatch):
     """The accurate timeout: the complete f00 prefix is manifested (so a
@@ -2896,6 +2935,7 @@ def test_cli_fetch_hrrr_transport_and_wait_contracts(tmp_path, capsys):
              "--wait-timeout-minutes", "0"])
 
 
+@_needs_rust_fetch_backbone
 def test_cli_fetch_hrrr_auto_resolves_the_transport_once(tmp_path,
                                                          monkeypatch,
                                                          capsys):
@@ -3085,6 +3125,7 @@ def test_an_unresolvable_bridge_names_fetch_bridges_not_a_missing_path(
     assert "gfs_grib2_bridge" in err
 
 
+@_needs_rust_fetch_backbone
 def test_fetch_hrrr_pools_products_and_receipts_the_concurrency(
         tmp_path, monkeypatch):
     """The HRRR route rides the default pool in plain (non-wait) mode:

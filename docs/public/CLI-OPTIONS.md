@@ -218,23 +218,28 @@ Some options have another name on another command.  Each command also takes the 
 
 | option | what it does |
 |---|---|
+| `--allow-odbl` | opt in to ODbL 1.0 footprints (--overture, or --footprints tagged overture, microsoft or osm): the product then carries their attribution, and a database derived from it that is shared publicly must itself be ODbL (default: refused) |
 | `--bbox LON_MIN,LAT_MIN,LON_MAX,LAT_MAX` | --hex-mesh: only cells inside this lon/lat box get buildings (required on a global mesh) |
-| `--cache DIR` | GEM-15 and Overture cache root (default: the high-resolution terrain cache) |
+| `--cache DIR` | height source and Overture cache root (default: the high-resolution terrain cache) |
 | `--default-height M` | height of footprints with no height, storeys or GEM-15 value (default: such footprints are left out) |
 | `--domain N` | 1-based domain number (default: the innermost, the last one in the namelist) |
 | `--explain` | print the full reasoning, alternate routes and per-item evidence behind this command's output, instead of the default one-line-per-item summary |
-| `--footprints PATH[:SOURCE]` | footprint file (GeoJSON or GeoParquet) and its source, one of gem15-ndsm, google-open-buildings, microsoft, osm, overture, user (default user); repeat for more files |
+| `--footprints PATH[:SOURCE]` | footprint file (GeoJSON or GeoParquet) and its source, one of 3dbag, ea-lidar, gem15-ndsm, ghsl-built-h, google-open-buildings, lidar-ndsm, microsoft, osm, overture, scotland-lidar, user (default user); repeat for more files |
+| `--heights {auto,scotland-lidar,ea-lidar,gem15,ghsl,3dbag,none}` | building height source: auto (the default) is national lidar where published (Scotland, England; Open Government Licence), then GEM-15 (CC BY 4.0), then GHSL BUILT-H (CC BY 4.0), each filling what the one before left unknown; or one of them alone; 3dbag reads the 3DBAG footprints with heights (the Netherlands, CC BY 4.0); none reads no heights |
 | `--hex-mesh GRID` | build the (1, nCells) product of a hex (MPAS) mesh instead: the grid file the forecast reads; pass the Earth-scaled static with --hex-static. A limited-area mesh (bdyMaskCell > 0 rings) builds over its interior and keeps the boundary rings free; a global mesh needs --bbox. Name the product in --obstacle-file |
 | `--hex-static STATIC` | the mesh's static file, overlaid on --hex-mesh as the forecast does (its Earth-scaled metrics) |
 | `--min-area M2` | GEM-15 alone: drop nDSM objects smaller than this (default 200) |
 | `--namelist NAMELIST_WPS` | WPS namelist whose domain gets the product (one of --namelist and --hex-mesh) |
-| `--no-gem15` | do not read GEM-15: heights then come from the footprints' own attributes or storeys only |
+| `--ndsm DSM,DTM[:SOURCE]` | your own surface and terrain model GeoTIFFs (one grid; e.g. from USGS 3DEP lidar), first in the height chain; SOURCE is a source key (default lidar-ndsm); repeat for more pairs |
+| `--no-gem15` | the older spelling of --heights none: heights then come from the footprints' own attributes or storeys only |
 | `--no-overture-parts, --overture-parts` | with --overture, also fetch Overture's building_part rows and let them replace the building rows beneath them, so towers keep setbacks, crowns and spires (default: on with --overture; --no-overture-parts keeps the buildings-only product) |
-| `--offline` | read GEM-15 and Overture from the cache only |
+| `--offline` | read height sources and Overture from the cache only |
 | `--output NC` | buildings product to write (NetCDF); name it in [[domain]] obstacle_file |
-| `--overture RELEASE` | fetch the Overture Maps buildings under the domain plus a halo (anonymous S3, ODbL 1.0) into --cache; RELEASE is a release id or latest (the default when given bare); combines with --footprints |
+| `--overture RELEASE` | fetch the Overture Maps buildings under the domain plus a halo (anonymous S3, ODbL 1.0; needs --allow-odbl) into --cache; RELEASE is a release id or latest (the default when given bare); combines with --footprints |
 | `--resolution M` | footprint lattice spacing in metres (default: a quarter of the grid spacing, at most 5) |
+| `--split-resolved N` | grey-zone split (opt-in): buildings at least N grid spacings across (square root of the plan area) go to --output, for obstacle_file; the rest to --subgrid-output, for urban_param_file; the receipt carries the drag and heat budget (default: no split) |
 | `--storey-height M` | metres per storey for footprints with only a storey count (default 3) |
+| `--subgrid-output NC` | with --split-resolved: the sub-grid buildings' product |
 | `--tall-bins` | 20 m height bins from 300 to 600 m (and 800, 1000 m) instead of one 300-400 m bin, so tower crowns and masts keep their own heights (default off) |
 
 ## `woof case-catalog`

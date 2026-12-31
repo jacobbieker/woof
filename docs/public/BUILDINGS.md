@@ -1,9 +1,15 @@
 # Buildings and other obstacles
 
 This page describes the fork's opt-in building data: how building heights are
-read from GEM-15 and from open footprint datasets, how they are reduced to the
-model grid, and what the result is used for. Nothing here is a WRF default and
-nothing runs unless you ask for it.
+read from national lidar, GEM-15, GHSL and open footprint datasets, how they
+are reduced to the model grid, and what the result is used for. Nothing here
+is a WRF default and nothing runs unless you ask for it.
+
+By default `woof buildings` reads only sources that are not ODbL: national
+lidar (Scotland, England; Open Government Licence v3.0), then GEM-15 (CC BY
+4.0), then GHSL BUILT-H (CC BY 4.0). Overture, Microsoft and OpenStreetMap
+footprints (ODbL 1.0) are read only with `--allow-odbl`. See
+[the height chain](#the-height-chain---heights) and [Licences](#licences).
 
 ## What the product holds
 
@@ -156,33 +162,93 @@ through its own projection (`ProjectionGrid`); idealised cases use the model
 plane (`CartesianGrid`, `block_raster`). Holes (NaN) count as neither
 building nor open ground.
 
+## The height chain (`--heights`)
+
+`--heights auto` (the default) builds one height raster from these sources,
+in this order. Each source fills only the pixels the ones before it left
+unknown, so a coastal or border domain gets lidar where it is published and
+the next source elsewhere:
+
+1. your own surface and terrain models (`--ndsm DSM,DTM[:SOURCE]`, one grid
+   per pair, for example from the USGS 3DEP point clouds, which are public
+   domain but have no national surface-model product);
+2. national lidar, `DSM - DTM` on a British National Grid lattice at
+   `--resolution`, but no finer than 1 m:
+   - Scotland: the Scottish Public Sector LiDAR, phases 1-6, read anonymously
+     from the AWS Open Data bucket `srsp-open-data` (Cloud-Optimized
+     GeoTIFFs, 50 cm or 1 m), newest phase first;
+   - England: the Environment Agency LIDAR Composite 1 m last-return DSM and
+     DTM, from the EA's public WCS;
+3. GEM-15 (`gem15-dsm - gem15-dtm`, 15 m), unless GEM-15's producer excludes
+   or offsets the area (Russia, China, Mongolia, Greenland, Antarctica, India
+   and a band around it);
+4. GHSL: GHS-BUILT-H R2023A net building height (2018) with GHS-BUILT-S
+   R2023A built surface (2020), 100 m, read anonymously from the AWS Open Data
+   bucket `jrc-ghsl`. Each 100 m cell's built surface becomes one centred
+   block of 10 m sub-pixels at the cell's height, so plan area fraction and
+   mean height are GHSL's. The walls and frontal areas are those of that one
+   block, a coarse stand-in.
+
+The lidar and GHSL reads are cached under `--cache` (`--offline` reads the
+cache only). Under `auto`, a source that cannot be read (offline and not
+cached, or the network) is skipped with a warning and a
+`height_chain_skipped` line in the receipt. `height_chain` in the receipt
+lists each source and the pixels it filled; the product credits only the
+sources that filled some.
+
+`--heights` can also name one source alone: `scotland-lidar`, `ea-lidar`,
+`gem15` (the product's heights before this chain existed), `ghsl`, or
+`none` (footprint attributes and storeys only; `--no-gem15` is the older
+spelling). `--heights 3dbag` reads the 3DBAG LoD 1.2 footprints of the
+Netherlands from its WFS (CC BY 4.0), with height = `b3_h_70p -
+b3_h_maaiveld` (roof 70th percentile above the building's ground). It is
+not part of `auto`, because its coverage stops at the Dutch border.
+
+Google Open Buildings v3 polygons and 2.5D Temporal heights (CC BY 4.0;
+woof takes the CC BY offer of this dual-licensed data) cover Africa, South
+and South-East Asia, Latin America and the Caribbean only, not Europe or
+the United States. woof does not fetch them yet; pass v3 polygons as a
+footprint file (`--footprints PATH:google-open-buildings`).
+
+On 50 m cells over Edinburgh's Old Town (a 12 x 12 domain, December 2026),
+the Scottish lidar gives a plan area fraction of 0.46 and a median cell
+height of 11.8 m. GEM-15 alone gives 0.73 and 7.9 m, because its 15 m pixels
+spread roofs over the streets. Over the Strand in London, EA lidar gives 0.44
+and 17.6 m, and GEM-15 gives 0.67 and 12.3 m. The lidar is a surface model, so
+trees of more than 200 m2 can pass the nDSM filter as buildings. Give
+footprints to keep them out.
+
 ## Building the product for a domain (`woof buildings`)
 
 ```bash
 woof buildings --namelist namelist.wps --domain 4 \
-    --footprints buildings.geojson:osm --output buildings_d04.nc
+    --footprints buildings.geojson:user --output buildings_d04.nc
 ```
 
 The command reads one domain of a WPS namelist (the innermost by default)
 and writes its product. `--footprints PATH[:SOURCE]` names a footprint file
-and its source (`osm`, `overture`, `microsoft`, `google-open-buildings`, or
-`user`); repeat it for more files. The footprints are read over the domain
+and its source (`osm`, `overture`, `microsoft`, `google-open-buildings`,
+`3dbag`, or `user`); repeat it for more files. `osm`, `overture` and
+`microsoft` are ODbL 1.0 and need `--allow-odbl`; without it the command
+refuses and names the attribution the product would carry. The footprints are read over the domain
 plus a two-cell halo and burned on one UTM lattice at a quarter of the grid
 spacing, but no coarser than 5 m (`--resolution`). A lattice of more than
 150 million pixels is refused; pass a coarser `--resolution` for a large
 domain, knowing that footprints much smaller than a pixel are lost or grown
-to it. GEM-15 is range-read under the same box into the high-resolution
-terrain cache (`--cache`, `--offline`):
+to it. The height chain (above) is read under the same box into the
+high-resolution terrain cache (`--cache`, `--offline`):
 
-- with footprints, GEM-15 only supplies the nDSM median for footprints that
-  have no `height` attribute; only footprints become buildings, so trees
-  and bridges in the nDSM do not;
+- with footprints, the chain only supplies the nDSM median for footprints
+  that have no `height` attribute; only footprints become buildings, so
+  trees and bridges in the nDSM do not;
 - without footprints, the filtered nDSM is the product (objects under
   `--min-area`, 200 m2 by default, are dropped); GEM-15 cells on either side
   of a UTM zone edge are resampled onto one 15 m lattice;
-- `--no-gem15` uses the footprints' own heights and storeys only.
+- `--heights none` (or `--no-gem15`) uses the footprints' own heights and
+  storeys only.
 
-**Overture Maps door (`--overture [RELEASE|latest]`).** The command fetches
+**Overture Maps door (`--overture [RELEASE|latest] --allow-odbl`).** Overture
+is ODbL 1.0, so the door needs `--allow-odbl`. The command fetches
 the Overture `buildings` theme, type `building`, for the domain plus a halo
 of four cells and about 100 m, and adds it as an `overture` footprint file
 (it combines with `--footprints`). It reads the public release
@@ -305,6 +371,60 @@ parts it is unchanged to within the neighbouring-parts effect (50 m: r 0.89
 against 0.86, bias -7.8 against -8.2 m; 25 m: r 0.96 against 0.93, bias
 -0.7 against -0.8 m); for those with parts, the tops now follow the parts
 (25 m: r 0.84 against the tallest part, from 0.73).
+
+### The grey zone: one map, split building by building (`--split-resolved`)
+
+Between about 50 and 500 m a grid sees the large buildings whole and the
+small ones only as texture. Giving the whole product to both
+`obstacle_file` and `urban_param_file` would count every building twice:
+its drag and heat in the obstacles and again in the canopy scheme.
+`--split-resolved N` (opt-in) splits one product in two, building by
+building:
+
+```bash
+woof buildings --namelist namelist.wps --domain 3 --split-resolved 2 \
+    --output d03_resolved.nc --subgrid-output d03_subgrid.nc
+```
+
+- A building is a block of building pixels joined edge to edge. A
+  terrace or a courtyard block is therefore one building, and every wall
+  belongs to exactly one building. Pixels that touch only at a corner
+  share no wall and are two buildings.
+- A building is resolved when the square root of its plan area is at least
+  `N` grid spacings (`sqrt(dx dy)`). Resolved buildings go to `--output`
+  (name it in `obstacle_file`). The rest go to `--subgrid-output`, whose
+  `URB_PARAM` the urban scheme reads (name it in `urban_param_file`).
+- Each building pixel goes to one product only. Open ground stays open in
+  both, and unknown pixels stay unknown in both. So both products sample
+  the same ground, and every sum the product takes adds up: resolved plus
+  sub-grid is the whole. This covers plan area, wall area, frontal area
+  in the four directions, and building volume by height bin.
+- Both receipts carry the split (`urban_split`: the threshold, building
+  counts, a shared `pair` id, and each file's `role`). They also carry the
+  drag and heat budget, for each term: the whole, the resolved and
+  sub-grid parts, the resolved share, and the closure for the domain and
+  for the worst cell. Frontal area is the drag term that both schemes
+  read. Plan area, wall area and volume are the surfaces that exchange
+  heat and the mass that stores it. If the budget does not close to
+  1e-5, the split is refused.
+- The limits are the single products, word for word. With nothing
+  resolved (a large `N`), the sub-grid product's planes and `URB_PARAM`
+  are the unsplit product's, and the obstacle product holds no building.
+  With everything resolved (`N = 0`), the reverse holds.
+- WRF-route domains only. `--hex-mesh` refuses the split.
+
+Drag across a grid ladder (`tests/test_building_split.py`): an idealised
+3 km city of 100 detached buildings, 8 to 250 m across, split at `N = 2`.
+The domain's frontal area is the same 262,057 m2 at every spacing from
+50 to 500 m, and it closes exactly (0 in every term and every cell).
+Only the share moves, and it falls steadily as the grid coarsens. The
+resolved share of frontal area is 0.70 at 50 m (32 buildings) and 0.39
+at 100 m (13). From 150 m on it is 0: no building there is 300 m across.
+
+On the same domain, a column whose buildings are all resolved has no
+sub-grid building left (`HGT_URB2D = 0`). On an urban land-use column the
+canopy scheme then falls back to its URBPARM table morphology, as WRF does
+for such a column. Name both files on one domain only with that in mind.
 
 ## Resolved obstacles in the model (`obstacle_opt = 1`)
 
@@ -702,7 +822,7 @@ solid body holds to 0.01 m/s.
 
 ```bash
 woof buildings --hex-mesh grid.nc --hex-static static.nc \
-    --overture --output buildings_hex.nc
+    --overture --allow-odbl --output buildings_hex.nc
 ```
 
 `--hex-mesh` takes the grid the forecast reads and `--hex-static` its
@@ -925,7 +1045,7 @@ nest and 21 GB with it.
 
 The same case was rerun with two changes:
 - the run covers both model hours (19-21 UTC);
-- the products come from `woof buildings --overture 2026-11-18.0`:
+- the products come from `woof buildings --overture 2026-11-18.0` (now with `--allow-odbl`):
   - 50 m domain: 493,000 footprints;
   - 25 m nest: 26,165 footprints;
   - GEM-15 fills the missing heights.
@@ -1157,17 +1277,26 @@ or give option 1 a product whose heights stay below the first level.
 
 ## Licences
 
-| source | licence | attribution woof records |
-|---|---|---|
-| GEM-15 v1 nDSM | CC-BY-4.0 | "This dataset is produced by Google." with the Batchu et al. (2026) citation |
-| Overture Maps buildings | ODbL-1.0 | "© OpenStreetMap contributors, Overture Maps Foundation" |
-| Microsoft GlobalMLBuildingFootprints | ODbL-1.0 | "Microsoft GlobalMLBuildingFootprints" |
-| Google Open Buildings | CC-BY-4.0 (v3 polygons also ODbL-1.0) | "Google Open Buildings" |
-| OpenStreetMap | ODbL-1.0 | "© OpenStreetMap contributors" |
+Licences were checked on the publishers' own pages on 31 December 2026. Every
+source in the default chain can be read without registration.
+
+| source | licence | default | attribution woof records |
+|---|---|---|---|
+| Scottish Public Sector LiDAR DSM/DTM | OGL-UK-3.0 (the publisher's AWS registry entry: all data OGL v3 except the phase 2 LAZ point clouds, which woof does not read) | yes | "Contains public sector information licensed under the Open Government Licence v3.0: Scottish Public Sector LiDAR, Crown copyright Scottish Government and partners" |
+| EA LIDAR Composite DSM/DTM 1 m | OGL-UK-3.0 | yes | "© Environment Agency copyright and/or database right 2022" |
+| GEM-15 v1 nDSM | CC-BY-4.0 | yes | "This dataset is produced by Google." with the Batchu et al. (2026) citation |
+| GHSL GHS-BUILT-H / GHS-BUILT-S R2023A | CC-BY-4.0 | yes | "GHSL, European Commission Joint Research Centre" with the Pesaresi and Politis (2023) citations |
+| 3DBAG | CC-BY-4.0 | `--heights 3dbag` | "© 3DBAG by tudelft3d and 3DGI" |
+| Google Open Buildings | CC-BY-4.0 (dual-licensed; woof takes CC BY) | user file | "Google Open Buildings" |
+| your own DSM/DTM (`--ndsm`, e.g. USGS 3DEP, public domain) | as supplied | user files | "as supplied by the user" |
+| Overture Maps buildings | ODbL-1.0 | `--allow-odbl` only | "© OpenStreetMap contributors, Overture Maps Foundation" |
+| Microsoft GlobalMLBuildingFootprints | ODbL-1.0 | `--allow-odbl` only | "Microsoft GlobalMLBuildingFootprints" |
+| OpenStreetMap | ODbL-1.0 | `--allow-odbl` only | "© OpenStreetMap contributors" |
 
 woof redistributes none of this data. A model input you derive from ODbL
 footprints is a Produced Work and must carry the attribution. A derived
-database you share publicly must itself be under ODbL.
+database you share publicly must itself be under ODbL. The product's
+`attribution` attribute and its receipt (`odbl_attribution`) carry the lines.
 
 ## Limitations
 - Resolved obstacles (`obstacle_opt = 1`) act on momentum only unless
