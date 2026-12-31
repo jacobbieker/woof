@@ -599,7 +599,7 @@ def launch_kf(u, v, temperature, qv, pressure, rho, exner, dz, w0avg, *,
     ncol = ny * nx
     dx_arg, cell_dx = dx_argument(dx, ncol)
     kernel = _kf_function("kf_column", trigger, rain_floor, nz, bool(cell_dx), closed_heat,
-                          snow_ratio=snow_ratio)
+                          **({"snow_ratio": True} if snow_ratio else {}))
     # The column arrays live in a global workspace sized to the threads in
     # flight; columns go in tiles of `tile`, each launched with the same
     # one-thread-one-column mapping shifted by `col0`.
