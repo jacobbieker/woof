@@ -7,6 +7,17 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof var`: a device tier's CG products keep the device route when a term has a VarBC control block. Before, any
+  block sent each iteration to the host: the TL and residual, the whole control vector in the adjoint, and the
+  whole gradient for the block's `grad Jp`. VarBC's TL (`da_varbc_tl`), adjoint (`da_varbc_adj`) and `grad Jp` (every
+  `jp_form`) now run as device kernels (`woof/da/var/radiance_device.py`). Each of the host's serial sums runs in one
+  thread, in the host's order, without contraction, so the words are the reference tier's. On the oracle tier, with
+  400,000 radiances, 80 VarBC controls and 999,000 U controls, a Hessian product took 942.5 ms and now takes 37.1 ms
+  on an RTX 3070. A CG iteration took 996.1 ms and now takes 63.7 ms. The 20-iteration `xhat` and `J` are the same
+  words as before. On Metal's unified memory the change is small: a CG iteration took 142.5 ms and now takes 132.1 ms.
+  Tests: `tests/test_var_varbc.py` (device block against the host, oracle against the reference for each `jp_form`).
+  No default result changes.
+
 - `woof buildings` heights no longer default to GEM-15 alone. The default (`--heights auto`) reads only sources that
   are not ODbL: national lidar where published (Scottish Public Sector LiDAR from the AWS Open Data bucket, and the
   Environment Agency LIDAR Composite 1 m last-return DSM/DTM over England; both Open Government Licence v3.0), then

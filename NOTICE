@@ -1994,6 +1994,18 @@ tools/tuvx_oracle) derive from MUSICA, CheMPAS-A and NCAR TUV-x. Their
 Apache-2.0 grants, the MPAS licence for the CheMPAS-A fixture and the
 statement that no GPL text from TUV-x is copied are retained in
 licenses/NOTICE-NCAR-MICM.txt and licenses/NOTICE-NCAR-TUVX.txt.
+ECMWF OpenIFS single-column model (IFS column-physics oracle)
+--------------------------------------------------------------
+The oracle fixtures under tests/data/openifs_scm_oracle and
+tests/data/ifs_gwd_oracle (with tools/openifs_scm_oracle and
+tools/ifs_gwd_oracle) are output words of the OpenIFS CY48R1.1
+single-column model and of its gravity-wave drag routines (github.com/ecmwf-ifs/openifs, tag
+openifs-48r1.1_20261116), built and run outside this tree; no OpenIFS
+source is copied, and the Meteo-France-owned DDH and FULLPOS parts are
+not used. OpenIFS's Apache-2.0 licence and NOTICE are retained in
+licenses/LICENSE-OpenIFS-Apache-2.0.txt and
+licenses/NOTICE-ECMWF-OpenIFS.txt for the IFS physics ports that grade
+against these fixtures.
 Independently written snow optics and layered snow/ice transfer
 ---------------------------------------------------------------
 Written from papers, not bitwise to WRF. New code uses Apache-2.0.
