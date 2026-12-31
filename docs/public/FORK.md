@@ -5909,7 +5909,16 @@ default). With
 `URB_PARAM` (or a `geo_em`'s) as WRF 4.7.1's real.exe and
 `urban_var_init` do. This includes the SLUCM's NUDAPT arm, which matches
 WRF bit for bit. Files that cannot be matched are refused
-([docs/public/BUILDINGS.md](BUILDINGS.md)).
+([docs/public/BUILDINGS.md](BUILDINGS.md)). For grey-zone grids (about
+50-500 m), `woof buildings --split-resolved N --subgrid-output NC` (opt-in)
+splits the product building by building. Buildings at least N grid
+spacings across go to the obstacle product, and the rest go to a sub-grid
+product whose `URB_PARAM` the canopy scheme reads. Every building pixel
+lands in exactly one of the two. Both receipts carry a drag and heat
+budget (plan, wall and frontal area, and volume), and it must close: in
+an idealised 50-500 m ladder the frontal area is the same at every spacing
+and closes exactly. With nothing resolved, or everything, the split
+products are the unsplit product word for word.
 
 ### Resolved buildings in LES (`obstacle_opt = 1`, opt-in)
 
