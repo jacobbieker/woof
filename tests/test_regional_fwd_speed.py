@@ -480,6 +480,10 @@ def test_integer_tier_compile_notice_names_the_manifest_key(monkeypatch):
 
     fake = types.SimpleNamespace(RawModule=_Raw)
     monkeypatch.setitem(sys.modules, "cupy", fake)
+    # The CUDA compile route is under test; a CPU runner's process has the
+    # cpu backend installed, which translates the unit instead.
+    from woof import backend
+    monkeypatch.setattr(backend, "active", lambda: "cuda")
     monkeypatch.setattr(kernel_loader, "_compile_observed", lambda mod, key: observed.append(key))
     monkeypatch.setattr(kernel_manifest, "record_module", lambda key, **kw: recorded.append(key))
     monkeypatch.setattr(physics_params, "note_compiled", lambda *a, **k: None)

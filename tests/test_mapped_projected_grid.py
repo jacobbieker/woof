@@ -725,9 +725,17 @@ def test_unmarked_source_metadata_bytes_match_the_staged_baseline():
         # as stores change (AIFS's Google rung, rrfs-ens, 960765f359); grid
         # pairing never reads or writes it.  Every other field must stay the
         # staging parent's bytes.
+        # The fork's own metadata, which the staging parent never carried and
+        # grid pairing never reads: upper_source (the composite column's upper
+        # donor) on every row, and the earth2_ic_source hint the Earth-2 rows
+        # gained with the off-cycle analyses (392568b59).
         def unmarked(adapter):
-            return {key: value for key, value in adapter.to_dict().items()
-                    if key != "archive_windows"}
+            value = {key: value for key, value in adapter.to_dict().items()
+                     if key not in ("archive_windows", "upper_source")}
+            value["acquisition_hints"] = tuple(
+                hint for hint in value.get("acquisition_hints", ())
+                if hint[0] != "earth2_ic_source")
+            return value
         # Rows rewritten since the baseline, by name: each became a source
         # in 3.0.10 (a profile, a route, a coverage), which is a new row's
         # metadata, not grid pairing touching an old one.
@@ -746,7 +754,10 @@ def test_unmarked_source_metadata_bytes_match_the_staged_baseline():
         rewritten = {"gfs", "era5", "nam", "rrfs-public", "hrrr-ak", "gfs-pressure", "gefs",
                      "rap", "rap-native", "gem-hrdps", "gem-rdps", "ecmwf-open-data", "aifs",
                      "gdas", "20crv3", "20crv3-cf", "icon-eu", "aigfs", "aigefs", "hafs-a",
-                     "hafs-b", "rap13", "rrfs"}
+                     "hafs-b", "rap13", "rrfs",
+                     # icon-global: the fork's notes name the DWD open-data tree and
+                     # its source.coop mirror it fetches from.
+                     "icon-global"}
         for adapter in source_adapters():
             if adapter.source_id in rewritten:
                 continue

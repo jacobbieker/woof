@@ -1809,6 +1809,13 @@ def launch_scalar_mix(s, e=None, *, kh_coef: float | None = None,
 SURFACE_E_USTAR_BIN_EDGES = (0.2, 0.3, 0.4, 0.6)
 
 
+def _host_array(a):
+    """A CuPy or NumPy array as a host NumPy array; NumPy alone without CuPy."""
+    if cp is not None and isinstance(a, cp.ndarray):
+        return cp.asnumpy(a)
+    return np.asarray(a)
+
+
 def sase_surface_e_stats(e0, ust, dz1, *, boundary_width: int = 0) -> dict:
     """Lowest-level e statistics vs the analytic surface equilibrium.
 
@@ -1839,9 +1846,7 @@ def sase_surface_e_stats(e0, ust, dz1, *, boundary_width: int = 0) -> dict:
     plain e0 min/mean/max is reported for BOTH the full plane and the
     interior.  Returns a JSON-ready dict of plain floats/ints.
     """
-    e0 = cp.asnumpy(e0) if isinstance(e0, cp.ndarray) else np.asarray(e0)
-    ust = cp.asnumpy(ust) if isinstance(ust, cp.ndarray) else np.asarray(ust)
-    dz1 = cp.asnumpy(dz1) if isinstance(dz1, cp.ndarray) else np.asarray(dz1)
+    e0, ust, dz1 = _host_array(e0), _host_array(ust), _host_array(dz1)
     e0 = e0.astype(np.float64)
     ust = ust.astype(np.float64)
     dz1 = dz1.astype(np.float64)
@@ -1941,8 +1946,7 @@ def sase_e_cap_stats(e, u, v, dz_col, ust, *, boundary_width: int = 0,
     per-column layer thicknesses, the prognostic e, and the (ny, nx)
     SFCLAY u*; CuPy or NumPy (host FP64 arithmetic).
     """
-    to_np = (lambda a: cp.asnumpy(a) if isinstance(a, cp.ndarray)
-             else np.asarray(a))
+    to_np = _host_array
     e = to_np(e).astype(np.float64)
     u = to_np(u).astype(np.float64)
     v = to_np(v).astype(np.float64)

@@ -32,7 +32,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-import cupy as cp
 import numpy as np
 
 from woof.core.kernels import get_kernel, get_kernel_int_defines
@@ -150,6 +149,8 @@ def launch_boulac(columns: Mapping, surface: Mapping, tke, *, dt: float,
     for name, array in zip(BOULAC_SURFACE_INPUTS, surface_arrays):
         check(array, shape, name)
 
+    import cupy as cp
+
     out = dict(outputs) if outputs is not None else {}
     for name in BOULAC_COLUMN_OUTPUTS + BOULAC_FLUX_OUTPUTS:
         if name not in out:
@@ -214,6 +215,8 @@ def validate_boulac_outputs(outputs, tke) -> str | None:
     This verification helper deliberately synchronizes and is never called
     by the production driver.
     """
+    import cupy as cp
+
     for name in ("rublten", "rvblten", "rthblten", "rqvblten", "rqcblten",
                  "el_pbl", "exch_h", "pblh"):
         if not bool(cp.all(cp.isfinite(outputs[name]))):

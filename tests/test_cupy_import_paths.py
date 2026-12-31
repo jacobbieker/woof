@@ -77,6 +77,10 @@ def test_a_failed_cu99_launch_raises_the_driver_error(monkeypatch):
             return 700  # CUDA_ERROR_ILLEGAL_ADDRESS, as the Rust launcher returns a driver status
 
     monkeypatch.setattr(cu99_launch, "load", lambda: Library())
+    # The CUDA route hands the Rust scheduler cuLaunchKernel; a CPU runner's
+    # process has the cpu backend installed, which takes the facade loop.
+    from woof import backend
+    monkeypatch.setattr(backend, "active", lambda: "cuda")
     monkeypatch.setattr(cu99_launch, "_cuda_driver",
                         lambda: types.SimpleNamespace(cuLaunchKernel=ctypes.c_void_p(0)))
     pointer = types.SimpleNamespace(ptr=0)

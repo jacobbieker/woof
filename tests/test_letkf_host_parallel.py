@@ -134,7 +134,13 @@ def test_default_dense_route_gives_the_single_process_bytes(workers, monkeypatch
     reference, ref_diag = _solve_dense(prior, obs, grid, cfg, monkeypatch)
     assert ref_diag.host_workers == 1 and not ref_diag.host_staging
     result, diag = _solve_dense(prior, obs, grid, replace(cfg, host_workers=workers))
-    assert diag.host_workers == workers and not diag.host_staging
+    # The dense route holds a whole chunk's scratch per worker, so a host
+    # with less available memory (a 16 GB CI runner) forks fewer, and says so.
+    assert not diag.host_staging
+    assert diag.host_workers == workers or (
+        1 < diag.host_workers < workers
+        and "by host memory" in diag.host_workers_reason), (
+            diag.host_workers, diag.host_workers_reason)
     assert diag.host_row_blocks == 0 and diag.host_transform_pieces == 0
     for name in prior:
         assert result[name].dtype == reference[name].dtype
