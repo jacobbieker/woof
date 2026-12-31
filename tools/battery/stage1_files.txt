@@ -5486,3 +5486,4 @@ tests/test_names_scripts_use.py
 tests/test_no_unreachable_definitions.py
 tests/test_metal_woof_data.py
 tests/test_nomads_host.py
+tests/test_building_heights.py
