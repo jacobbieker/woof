@@ -533,17 +533,10 @@ def validate_ranked_physics(cfg):
     # pbl3d_opt runs split: its terms reach one column either way, QKE and the
     # wind are seam carriers (tilestream.seam_carriers), and the halo is many
     # columns wide, so a slab's own columns see what the whole domain's do.
-    if int(getattr(cfg, "obstacle_opt", 0) or 0):
-        raise DevicesRefused(
-            f"[devices] grid_id = {grid} sets obstacle_opt = 1: the obstacle "
-            "faces are built from the full-domain buildings product against "
-            "the domain's own grid and boundary ring, and a rank steps a "
-            "halo window of a slab (a different shape and different edges), "
-            "so sequential ranks stop on the shape mismatch and threaded "
-            "ranks crash the process (obstacle_heat_opt = 1 rides on the "
-            "same faces). Run this grid "
-            "resident (leave it out of [devices] domains), or set "
-            "obstacle_opt = 0.")
+    # obstacle_opt (woof.core.obstacles) runs split: each slab builds its
+    # faces from the domain's buildings product and boundary ring cropped to
+    # its window (configure_window), and the faces reach one cell, well
+    # inside the halo, so a slab's owned cells get the resident words.
     for key, reads in (
             ("cloud_shadow_3d", "the ray to the sun crosses up to a hundred "
              "kilometres of neighbouring columns at a low sun"),):

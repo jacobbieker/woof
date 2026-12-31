@@ -667,6 +667,10 @@ STATE_INFRA_ATTRS = frozenset({
     # obstacle_diffusion_opt = 1's closed-face lists and solid mask (same
     # attach, same product binding; no prognostic state).
     "_obstacle_diffusion",
+    # A split run's slab/tile window of the domain and the lists kept per
+    # window (woof.core.obstacles.configure_window; same attach, same
+    # product binding).
+    "_obstacle_window", "_obstacle_windows",
     # chem vertmx's zero exch_h under the LES closure (woof.core.chem_vertmx,
     # WRF's never-written exch_h): a constant, rebuilt on first use.
     "_vertmx_les_exch_h",
