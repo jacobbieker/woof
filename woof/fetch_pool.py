@@ -67,7 +67,7 @@ import time
 from typing import Callable
 from urllib.parse import urlsplit
 
-from woof import fetch_endpoints, fetch_connections
+from woof import fetch_endpoints, fetch_connections, nomads_governor
 
 
 @functools.lru_cache(maxsize=1)
@@ -142,7 +142,7 @@ HOST_FILE_WORKER_CAPS = dict(fetch_endpoints.host_caps())
 
 #: The operational NCEP server's cap, named for the callers that print
 #: it in help text.  Its reasoning lives with the row, in the table.
-NOMADS_FILE_WORKER_CAP = HOST_FILE_WORKER_CAPS["nomads.ncep.noaa.gov"]
+NOMADS_FILE_WORKER_CAP = HOST_FILE_WORKER_CAPS[nomads_governor.nomads_host().lower()]
 
 #: Schema of the receipt :func:`run_transfers` returns.
 POOL_RECEIPT_SCHEMA = "gpuwm-fetch-pool-receipt-v1"
@@ -187,7 +187,7 @@ def chunk_streams_per_file(workers: int | None, *, files: int,
     if host:
         in_flight = min(in_flight, host_worker_cap(host, pool))
     budget = min(worker_profile()["stream_budget"], fetch_connections.process_share())
-    if host and host.lower() == "nomads.ncep.noaa.gov":
+    if host and nomads_governor.is_nomads_host(host):
         return 1
     return max(1, budget // max(1, in_flight))
 

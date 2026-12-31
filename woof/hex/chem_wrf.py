@@ -79,7 +79,7 @@ import numpy as np
 MODE = "wrf_chem"
 #: The process keys hex runs (woof.chem_table.CHEM_PROCESS_MODULES).
 PORTED_PROCESSES = frozenset((
-    "emission.dust", "emission.seasalt", "emission.inventory", "drydep.wesely", "drydep.gocart",
+    "emission.dust", "emission.seasalt", "emission.dms", "emission.inventory", "drydep.wesely", "drydep.gocart",
     "mixing.vertmx", "settling.gocart", "aging.gocart", "wetdep.ls", "optics.gocart",
     "coupling.thompson", "emission.fire", "plumerise.freitas",
     # RADM2 / RADM2SORG (chem_opt 1/2): WRF-Chem's gas phase, Fast-TUV photolysis, anthropogenic emissions
@@ -87,11 +87,18 @@ PORTED_PROCESSES = frozenset((
     "emission.radm2", "photolysis.ftuv", "chem.radm2", "drydep.sorgam", "aerosol.sorgam",
     # bio_emiss_opt = 1: WRF-Chem's simple Guenther biogenics on the RADM2 rows (the WRF path's module).
     "emission.biogenic",
+    # bio_emiss_opt = 3 (MEGAN) rows: carried so the RADM2 sets load, inert at bio_emiss_opt != 3, and
+    # bio_emiss_opt = 3 itself is refused (MEGAN_REFUSAL).
+    "emission.megan", "emission.beis",
     # chem_conv_tr = 1: WRF-Chem's grelldrvct, column-local, closed on the column physics' RAINCV_B (the WRF
     # PhysicsDriver's raincv_b).
     "convection.grell",
     # GOCART sulfur (gocart_simple, gocart_lite) on its prescribed background oxidant rows.
     "chem.sulfur"))
+#: Why the hex route refuses bio_emiss_opt = 3.
+MEGAN_REFUSAL = ("MEGAN's input (bio_emiss.exe's wrfbiochemi file: isoprene emission factor, plant functional "
+                 "types, monthly LAI, temperature and shortwave) exists only on a WRF grid, and no tool writes it on "
+                 "an MPAS mesh; use bio_emiss_opt = 1 (Guenther, from the run's own land use) or the WRF route")
 #: Process keys the hex mesh cannot run yet, and why.
 UNPORTED_PROCESSES = {}
 #: Process keys whose source is the fire patch (woof.hex.fire_patch, [fire] fire_smoke = true): it emits before
@@ -191,6 +198,12 @@ def knobs(block):
     for key, reason in OFF_ONLY_KEYS.items():
         if key in block and block[key] not in (0, False):
             raise ValueError(f"wrf_chem {key}={block[key]!r}: {reason}; only WRF's off value is accepted")
+    if out.get("bio_emiss_opt") == 3:
+        raise ValueError(f"wrf_chem bio_emiss_opt=3: {MEGAN_REFUSAL}")
+    if out.get("bio_emiss_opt") == 2:
+        raise ValueError("wrf_chem bio_emiss_opt=2: BEIS's reference emissions (the wrfbiochemi file's SEBIO_*, "
+                         "NOAG_* and SLAI) exist only on a WRF grid, and no tool writes them on an MPAS mesh; use "
+                         "bio_emiss_opt = 1 (Guenther) or the WRF route")
     return out
 
 

@@ -82,8 +82,8 @@ MONO_IMPLICIT_SLOT = "chem_mono_wwi"
 CHEM_STEP_ORDER = (
     "emission.sfire",
     "plumerise.freitas", "emission.fire", "emission.dust",
-    "emission.seasalt", "emission.inventory", "emission.radm2",
-    "emission.biogenic",
+    "emission.seasalt", "emission.dms", "emission.inventory", "emission.radm2",
+    "emission.biogenic", "emission.beis", "emission.megan",
     "optics.gocart",
     "photolysis.ftuv",
     "drydep.wesely", "drydep.gocart", "drydep.sorgam",

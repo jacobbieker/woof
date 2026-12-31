@@ -52,7 +52,7 @@
           12,
           18
         ],
-        "mirror_directory_url": "https://nomads.ncep.noaa.gov/pub/data/nccf/com/hrrr/prod/hrrr.{date}/conus/",
+        "mirror_directory_url": "https://nomads.hpc.noaa.gov/pub/data/nccf/com/hrrr/prod/hrrr.{date}/conus/",
         "final_comparison_keys": [
           "hrrr.{date}/conus/hrrr.t{hour}z.wrfnatf{lead:02d}.grib2",
           "hrrr.{date}/conus/hrrr.t{hour}z.wrfsfcf{lead:02d}.grib2"

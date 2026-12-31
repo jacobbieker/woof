@@ -304,6 +304,12 @@ MOVED = {
     "morrison_aero_vapour_limit": (
         dict(mp_physics=40, moist=True),
         {"morrison_aero_vapour_limit"}),
+    # Correct-mode FQ32: the after-the-call eclipse transmission dimmed CAM,
+    # FLG, RRTMG-K and GFDL Eta before the key, so a header without it ran
+    # it on there and the echo carries it off.
+    "eclipse_dims_every_shortwave": (
+        dict(ra_lw_physics=3, ra_sw_physics=3, eclipse_dims_every_shortwave=False),
+        {"eclipse_dims_every_shortwave", "cam_abs_freq_s"}),
     # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
     "mu_relax_generation": (
         dict(specified=True),
@@ -783,6 +789,9 @@ DEFAULT_OFF = frozenset({
     "temf_calm_exchange_floor",
     # Aerosol-aware Morrison's vapour limit (FQ25), absent unless mp_physics == 40.
     "morrison_aero_vapour_limit",
+    # The eclipse dimming of the shortwave WRF leaves undimmed (FQ32),
+    # absent while on (as before the key) or unread.
+    "eclipse_dims_every_shortwave",
     "rrtmg_spectral_output", "radtran_wavelengths",
     "radtran_interval_s", "radtran_umu", "radtran_phi",
     "radtran_mol_abs_param", "radtran_solver", "radtran_streams",
@@ -1143,6 +1152,9 @@ _NEEDS_CUMULUS_CALLABLE = frozenset({"gf_deep_rain_evaporation_booking", "gf_thi
 #: MOVED rows that run RUC, whose checkpoint writer needs the RUC parameter
 #: bundle initialize_physics builds; the digest test still covers their echo.
 _NEEDS_RUC_BUNDLE = frozenset({"ruc_generation"})
+#: MOVED rows that run a radiation scheme, which the fake checkpoint state
+#: here carries no callable for; the digest test still covers their echo.
+_NEEDS_RADIATION_CALLABLE = frozenset({"eclipse_dims_every_shortwave"})
 #: MOVED rows that run Noah-MP, whose checkpoint writer needs the Noah-MP
 #: parameter bundle initialize_physics builds; the digest test still covers
 #: their echo.
@@ -1152,7 +1164,8 @@ _NEEDS_NOAHMP_BUNDLE = frozenset({"noahmp_dvic_defined_start", "noahmp_dvic_capa
 
 @pytest.mark.skipif(_wrf_exact.ENABLED, reason=_EXACT_REASON)
 @pytest.mark.parametrize("field", sorted(
-    set(MOVED) - _NEEDS_CUMULUS_CALLABLE - _NEEDS_RUC_BUNDLE - _NEEDS_NOAHMP_BUNDLE))
+    set(MOVED) - _NEEDS_CUMULUS_CALLABLE - _NEEDS_RUC_BUNDLE - _NEEDS_NOAHMP_BUNDLE
+    - _NEEDS_RADIATION_CALLABLE))
 def test_every_writer_echoes_a_moved_field_alike(monkeypatch, tmp_path, field):
     overrides, kept = MOVED[field]
     if overrides.get("obstacle_file"):

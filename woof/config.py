@@ -1980,13 +1980,24 @@ class RunConfig:
     fire_diurnal_profile: str = _config_field(default="solar", kw_only=True)
     #: WRF ``&chem bio_emiss_opt``: 1 adds WRF-Chem's simple Guenther
     #: biogenic emissions (GUNTHER1, chem/module_bioemi_simple.F, process
-    #: emission.biogenic) to the RADM2 rows; 0 (the default, WRF's) adds
-    #: none.  BEIS (2) and MEGAN (3, 4) need input datasets and are refused.
+    #: emission.biogenic) to the RADM2 rows; 2 adds BEIS 3.1.4 (BEIS314,
+    #: process emission.beis, from the optional WRF-Chem package with
+    #: WOOF_ENABLE_WRFCHEM_PNNL=1); 3 adds MEGAN v2.04 (MEGAN2,
+    #: chem/module_bioemi_megan2.F, process emission.megan); 2 and 3 read the
+    #: user's input file (``bio_emiss_input``); 0 (the default, WRF's) adds
+    #: none.  MEGAN-CLM (4) needs WRF's CLM coupling and is refused.
     bio_emiss_opt: int = _config_field(default=0, kw_only=True)
     #: WRF ``&chem bioemdt`` (minutes; 0 = every step): how often
     #: bio_emiss_opt = 1 recomputes its fluxes, ``stepbioe =
     #: max(nint(bioemdt*60/dt), 1)`` (chem/chemics_init.F:642-647).
     bioemdt: float = _config_field(default=0.0, kw_only=True)
+    #: Not a WRF key (WRF reads it as auxinput6, ``wrfbiochemi_d<nn>``):
+    #: the path of the wrfbiochemi file for this run's grid: BEIS's
+    #: reference emissions with bio_emiss_opt = 2 (woof/core/chem_beis.py),
+    #: or the MEGAN input bio_emiss.exe writes with bio_emiss_opt = 3
+    #: (woof/core/chem_megan.py).  The
+    #: data are the user's; WOOF neither ships nor fetches them.
+    bio_emiss_input: str = _config_field(default="", kw_only=True)
     #: WRF ``&chem conv_tr_wetscav`` / ``conv_tr_aqchem`` (registry.chem
     #: :3832-3833, default 1 each): wet scavenging and aqueous chemistry in
     #: the updrafts of chem_conv_tr = 1's convective transport
@@ -3447,6 +3458,18 @@ class RunConfig:
     # negative, keeps every word.  Read where mp_physics = 40.  Correct-mode finding FQ25: on by default, off in
     # physics.mode = 'exact'.
     morrison_aero_vapour_limit: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    # Correction of a WRF quirk, appended.  WRF 4.8.1's radiation_driver
+    # (module_radiation_driver.F) passes the eclipse obscuration to SWRAD,
+    # GSFCSWRAD, goddardrad and RRTMG_SWRAD only, so on an eclipse day CAM
+    # (ra_sw_physics = 3), FLG (7), RRTMG-K (14) and GFDL Eta (99) radiate
+    # the full sun under the shadow.  True dims their shortwave outputs by
+    # the transmission 1 - obscur after the call
+    # (woof.eclipse_windows.EclipseRadiation.apply), as woof did before the
+    # key existed; False is WRF's undimmed shortwave.  Read where
+    # ra_sw_eclipse = 1.  Correct-mode finding FQ32: on by default, off in
+    # physics.mode = 'exact'.
+    eclipse_dims_every_shortwave: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
     # Correction of a WRF quirk, appended.  Kain-Fritsch makes frozen
     # precipitation in its updraft (module_cu_kfeta.F:1313-1316) and books
@@ -7530,7 +7553,7 @@ CHEM_RUN_FIELDS = (
     "aerosol_mp_coupling", "simple_dir_fdb", "enh_vermix", "flam_part",
     "aer_drydep_opt", "photdt", "so2so4_qc_threshold",
     "inventory_temporal_profiles", "fire_diurnal_profile", "bio_emiss_opt",
-    "bioemdt", "conv_tr_wetscav", "conv_tr_aqchem", "dust_schme")
+    "bioemdt", "bio_emiss_input", "conv_tr_wetscav", "conv_tr_aqchem", "dust_schme")
 
 #: Every RunConfig field of the fire (SFIRE) block, in declaration order,
 #: appended keyword-only after CHEM_RUN_FIELDS: inert while ``ifire`` is 0
@@ -9622,23 +9645,39 @@ def validate_chem_config(cfg) -> None:
             or not math.isfinite(bioemdt):
         raise ConfigurationRefused(f"bioemdt must be a finite number of minutes "
                                    f"(WRF declares it a real), got {bioemdt!r}.")
-    if cfg.bio_emiss_opt not in (0, 1):
+    if cfg.bio_emiss_opt not in (0, 1, 2, 3):
         raise ConfigurationRefused(
             f"bio_emiss_opt={cfg.bio_emiss_opt}: only 1 (WRF-Chem's simple "
-            "Guenther scheme, which reads nothing but the run's own land use, "
-            "temperature and sunlight) is transcribed; BEIS 3.1.4 (2) and "
-            "MEGAN (3, 4) need their reference-emission input datasets, so "
-            "no biogenic emission would be added under their name.")
-    if cfg.bio_emiss_opt == 1 and not table.rows_for("emission.biogenic"):
+            "Guenther scheme), 2 (BEIS 3.1.4, from the optional WRF-Chem "
+            "package) and 3 (MEGAN v2.04) are transcribed; MEGAN-CLM (4) "
+            "needs WRF's CLM coupling, so no biogenic emission would be added "
+            "under its name.")
+    bio_input = getattr(cfg, "bio_emiss_input", "")
+    if not isinstance(bio_input, str):
         raise ConfigurationRefused(
-            "bio_emiss_opt=1 with no active row naming emission.biogenic: "
-            "WRF's simple biogenic emissions feed the RADM2 gases (chem_sets "
-            "radm2 or radm2sorg), and this selection has none, so the switch "
-            "would emit nothing.")
-    if cfg.dmsemis_opt != 0:
+            f"bio_emiss_input must be a path string, got {bio_input!r}.")
+    if bio_input and cfg.bio_emiss_opt not in (2, 3):
         raise ConfigurationRefused(
-            f"dmsemis_opt={cfg.dmsemis_opt}: no DMS seawater concentration "
-            "source row exists, so the DMS flux would read an absent field.")
+            f"bio_emiss_input={bio_input!r} is read only by bio_emiss_opt = 2 "
+            f"(BEIS) or 3 (MEGAN), and bio_emiss_opt is {cfg.bio_emiss_opt}, so the file "
+            "would change nothing.  Leave it empty.")
+    for option, key in ((1, "emission.biogenic"), (2, "emission.beis"),
+                        (3, "emission.megan")):
+        if cfg.bio_emiss_opt == option and not table.rows_for(key):
+            raise ConfigurationRefused(
+                f"bio_emiss_opt={option} with no active row naming {key}: "
+                "WRF's biogenic emissions feed the RADM2 gases (chem_sets "
+                "radm2 or radm2sorg), and this selection has none, so the "
+                "switch would emit nothing.")
+    if cfg.dmsemis_opt not in (0, 1):
+        raise ConfigurationRefused(
+            f"dmsemis_opt={cfg.dmsemis_opt}: only 1 (GOCART DMS from seawater "
+            "DMS) is transcribed.")
+    if cfg.dmsemis_opt == 1 and not table.rows_for("emission.dms"):
+        raise ConfigurationRefused(
+            "dmsemis_opt=1 with no active row naming emission.dms: WRF's "
+            "GOCART DMS emission feeds the DMS row (chem_sets gocart_simple), "
+            "and this selection has none, so the switch would emit nothing.")
     if cfg.mynn_chem_vertmx and not _module_in_build(
             "woof.core.mynn_chem_mix"):
         raise ConfigurationRefused(
@@ -11675,6 +11714,8 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("temf_calm_exchange_floor must be true or false")
     if type(cfg.morrison_aero_vapour_limit) is not bool:
         raise ConfigurationRefused("morrison_aero_vapour_limit must be true or false")
+    if type(cfg.eclipse_dims_every_shortwave) is not bool:
+        raise ConfigurationRefused("eclipse_dims_every_shortwave must be true or false")
     _validate_blowing_snow(cfg)
     from woof.core import cumulus_cell_dx, physics_cell_dx
     for switch in (cumulus_cell_dx, physics_cell_dx):
@@ -11683,7 +11724,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             raise ConfigurationRefused(why)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ24, FQ25, FQ26, FQ27, FQ28, FQ29, FQ31 and FQ33)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ24, FQ25, FQ26, FQ27, FQ28, FQ29, FQ31, FQ32 and FQ33)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.

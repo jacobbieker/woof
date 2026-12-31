@@ -1246,8 +1246,8 @@ alone. Set `GPUWM_WRF_EXACT=1` as well until this is fixed.
   `noahmp_dvic_capacity_base_floor`, `noahmp_dvic_i0_moisture_floor`,
   `thompson_warm_rime_to_rain`,
   `gf_thin_layer_downdraft`,
-  `temf_calm_exchange_floor`, `morrison_aero_vapour_limit` and
-  `kf_convective_snow_ratio` (WRF route);
+  `temf_calm_exchange_floor`, `morrison_aero_vapour_limit`,
+  `eclipse_dims_every_shortwave` and `kf_convective_snow_ratio` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1536,6 +1536,20 @@ alone. Set `GPUWM_WRF_EXACT=1` as well until this is fixed.
   (64 x 64 x 50) no output word moved.
   `morrison_aero_vapour_limit = false`, or exact mode, restores WRF's
   arithmetic (finding FQ25).
+- `eclipse_dims_every_shortwave` (`ra_sw_physics = 3`, `7`, `14` or `99`
+  with `ra_sw_eclipse = 1`, WRF route; finding FQ32). WRF 4.8.1's
+  `radiation_driver` hands the eclipse obscuration to Dudhia, GSFC, New
+  Goddard and RRTMG shortwave only (`module_radiation_driver.F`); CAM,
+  Fu-Liou-Gu, RRTMG-K and GFDL Eta take none, so under the shadow they
+  radiate the full sun while the published `ECOBSC` and every other
+  scheme dim. The option dims their shortwave outputs (SWDOWN, GSW, the
+  direct/diffuse split, the clear-sky and TOA fluxes and the shortwave
+  heating) by `1 - obscur` after the call, as woof did before the key
+  existed, so default results do not change. Off (exact mode, or
+  `--physics-correct-skip FQ32`) those four schemes keep the words they
+  computed, WRF's undimmed shortwave; ECOBSC, ECMASK and the shadow track
+  are published either way. WRF's fast RRTMG shortwave
+  (`ra_sw_physics = 24`) takes no obscuration either; woof does not run it.
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the
@@ -2208,7 +2222,12 @@ driver's after-the-call transmission, giving `(1-obscur)**2` where WRF
 gives `(1-obscur)`. Its words now equal the 4/4 pair's
 (`tests/test_eclipse_composed_radiation.py`). Shortwave schemes that do
 not dim natively (RTE+RRTMGP, the default `ra_rrtmg_variant`, among
-them) keep the after-the-call transmission, applied once.
+them) keep the after-the-call transmission, applied once. For CAM, FLG,
+RRTMG-K and GFDL Eta, which WRF never dims, that transmission is
+correction FQ32 (`eclipse_dims_every_shortwave`): exact mode skips it.
+FLG holds its columns flat; the eclipse geometry now takes the domain's
+(ny, nx) shape, so an FLG run inside an eclipse window no longer stops
+on a shape mismatch when it dims, and ECOBSC/ECMASK are (ny, nx).
 
 ## Hex (MPAS) model
 
@@ -3849,7 +3868,19 @@ table). UST_T, ROUGH_COR and SMOIS_COR are written, with WRF's carry of the
 previous cell's value where a cell assigns none. Two WRF behaviours kept as
 WRF has them: the soil moisture clipped to 1 is clipped for the scheme only
 (WRF also writes the clip into the land state), and the first cell's carried
-diagnostic, undefined in WRF, keeps its previous value. Anthropogenic emissions (`emiss_opt = 3`)
+diagnostic, undefined in WRF, keeps its previous value. Opt-in
+`dmsemis_opt = 1` (on `gocart_simple`) adds WRF-Chem's GOCART DMS ocean
+emission (`module_gocart_dmsemis.F`, public domain), word for word against a
+WRF v4.8.1 oracle, on the WRF route and the hex `wrf_chem` block. Its
+seawater DMS (`DMS_0`, nmol/L, written at the first chem step and carried by
+restarts as WRF carries it) comes from WRF-Chem's own file when
+`chem_sources` names `wrf-gocart-bg` (record 1 of prep_chem_sources'
+`-gocartBG.bin`, or `DMS_0` of `wrfchemi_gocart_bg_d01`; the user's file,
+never shipped or fetched, WRF route only), and otherwise from the Wang et al.
+(2020) monthly sea-surface DMS climatology (Biogeosciences 17, 5335; CC BY
+4.0, doi:10.5281/zenodo.3833233), fetched once on first use and pinned by
+size and sha256, for the start month, bilinear over its ocean cells (0 where
+no ocean corner, so inland water emits nothing). Anthropogenic emissions (`emiss_opt = 3`)
 take EDGAR v8.1 AP inventory frames (CC-BY-4.0), speciated onto RADM2.
 The bulk GOCART rows take the same inventory through WRF's `emiss_opt = 6`
 arithmetic, and a WRF namelist with `chem_opt = 300, emiss_opt = 6` imports
@@ -3894,8 +3925,29 @@ default corrections add it once (`bioemi_ket_added_once`, FQ23) and exact
 mode keeps WRF's double add.
 The scheme needs USGS land use, and other datasets are refused, because
 WRF reads the class number through USGS tables whatever the dataset. It
-reads no input data. BEIS (2) and MEGAN (3, 4) need input datasets and
-are refused by name. Aerosol feedback on radiation
+reads no input data. With `bio_emiss_opt = 3` (opt-in) RADM2 and RADM2SORG
+add WRF-Chem's MEGAN v2.04 biogenic emissions instead (`module_bioemi_megan2.F`
+with its RADM2 conversion table, then `add_biogenics`): isoprene from the
+input's emission factor and the other 137 speciated MEGAN species from its
+plant-functional-type fractions, with MEGAN's temperature, light, leaf-area
+and leaf-age factors from `T2`, `swdown`, the latitude and the monthly LAI,
+temperature and shortwave, into 15 RADM2 rows. It is word for word against
+WRF v4.8.1 (6 cases, every month boundary kind and leaf-age branch). It reads
+the `wrfbiochemi_d<nn>` file NCAR ACOM's `bio_emiss.exe` writes for the run's
+grid, named by `bio_emiss_input`; WOOF neither ships nor fetches that data (it
+is distributed behind a registration form with no licence stated). A file for
+another grid is refused, and so is `bio_emiss_opt = 3` on the hex route (no
+tool writes the input on an MPAS mesh). `bio_emiss_opt = 2` adds BEIS 3.1.4
+(`module_bioemi_beis314.F` and `add_biogenics`' BEIS314 case, 13 RADM2 rows)
+from the reference emissions of the same kind of file (`SEBIO_*`, `NOAG_*`,
+`SLAI`, made from BELD land cover outside WRF-Chem; user-supplied). Its
+`getpar` is SMOKE code under an MCNC 2001 copyright that points at a
+conditions file WRF does not carry, so the port lives in the optional
+WRF-Chem package and runs only with `WOOF_ENABLE_WRFCHEM_PNNL=1`; it is word
+for word against WRF v4.8.1 built on glibc 2.43 (8 cases). WRF stops BEIS on
+1 January (its `growseason` rejects chem_driver's day 0); WOOF refuses that
+day by name. The hex route refuses it. MEGAN-CLM (4) needs WRF's CLM coupling and is refused by
+name. Aerosol feedback on radiation
 (`aer_ra_feedback`, legacy RRTMG only) uses optical properties, and
 multimode aerosol activation uses a solver, both written clean-room from
 the published methods and checked black-box. `so2so4_qc_threshold` is an
@@ -3905,7 +3957,8 @@ licensed, the default build uses a version written from the published
 method. The exact routine is either an explicit opt-in (the PNNL files
 under `optional/wrfchem_pnnl`: Abdul-Razzak-Ghan `activate` and the
 `mixactivate` column driver, bitwise against WRF v4.7.1, and MOSAIC v1's
-aerosol box `mosaic`, bitwise against WRF v4.8.1 on CUDA and Metal; not yet
+aerosol box `mosaic` and its column step (section regridding, nucleation,
+coagulation), bitwise against WRF v4.8.1 on CUDA and Metal; not yet
 bound to a forecast; `WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
 your own WRF tree (`WOOF_WRF_SOURCE`). Not ported yet: WRF's own optics
 and the other `chem_opt` packages, which are refused by name. Plan and
@@ -8073,6 +8126,12 @@ from measured rows: on a 48 GB sm_86 card, two to eight runs sharing the card
 without MPS each ran 2.2-9.1x slower, so packing gains only start-up
 overlap there. MPS options compete on their measured makespan like the
 others ([docs/public/HARDWARE.md](HARDWARE.md#packing-runs-onto-cards-woof-pack-plan)).
+
+- **NOMADS host.** NOAA moves NOMADS to `nomads.hpc.noaa.gov` from
+  January 2027. woof asks that host first and, during the parallel period,
+  asks `nomads.ncep.noaa.gov` once more when the new one will not connect
+  or answers 404. `WOOF_NOMADS_HOST` names another host. The pacing,
+  politeness caps and fetch ladders treat both names as one service.
 
 ## Licensing and opt-ins
 

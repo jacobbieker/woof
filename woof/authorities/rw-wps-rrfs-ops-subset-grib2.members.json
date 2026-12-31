@@ -49,7 +49,7 @@
     },
     {
       "name": "nomads",
-      "base_url": "https://nomads.ncep.noaa.gov/pub/data/nccf/com/rrfs/v1.0/"
+      "base_url": "https://nomads.hpc.noaa.gov/pub/data/nccf/com/rrfs/v1.0/"
     }
   ],
   "notes": {

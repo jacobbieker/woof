@@ -65,7 +65,9 @@ def test_shared_loader_is_pinned_after_qualified_port_merges():
     root = Path(__file__).resolve().parents[1]
     # Re-pinned 2026-12-26 for the upstream WOOF 1.2.13 merge: upstream's loader plus the fork's numerics-mode options
     # and face-route units; reading: the sync's pb CUDA and Metal gates.
-    assert hashlib.sha256((root / "woof/core/kernels/__init__.py").read_bytes()).hexdigest() == "6887b776f9042a422bb90275c88da5eb4238ccd4ac3ed5cb9f15253a8c553fb9"
+    # Re-pinned for the opt-in MEGAN biogenics unit (chem_megan): a new header binding and no-FMA option entry
+    # only; no existing unit's source or options move (tests/test_kernel_loader_inert.py).
+    assert hashlib.sha256((root / "woof/core/kernels/__init__.py").read_bytes()).hexdigest() == "d7a1f11ec98ba37dff78c9b0e7a85e79cc55bdba9570440bebbe703e0394505a"
 
 
 def test_fast_transcendentals_leave_the_strict_replay_image_unchanged(monkeypatch):

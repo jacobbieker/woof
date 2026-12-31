@@ -224,7 +224,7 @@ def test_upstream_still_publishes_the_two_forms_it_did(tmp_path):
         ("lev_2_m_above_ground", "on"), ("var_TMP", "on"),
         ("dir", f"/gfs.{date}/{cycle_hour:02d}/atmos"),
     ]
-    url = ("https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_0p25.pl?"
+    url = ("https://nomads.hpc.noaa.gov/cgi-bin/filter_gfs_0p25.pl?"
            + urlencode(params))
     crop = tmp_path / "nomads-crop.grib2"
     with urlopen(Request(url, headers={"User-Agent": "gpuwm-fetch/1"}),

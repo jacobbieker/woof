@@ -1,0 +1,36 @@
+julday i4 0
+month i4 0
+gmt f4 0
+curr_secs f8 0
+dtstep f4 0
+ktau i4 0
+t2 f4 2 24 10
+swdown f4 2 24 10
+p_phy f4 2 24 10
+rho_phy f4 2 24 10
+dz8w f4 2 24 10
+xlat f4 2 24 10
+xlong f4 2 24 10
+msebio_isop f4 2 24 10
+pftp_bt f4 2 24 10
+pftp_nt f4 2 24 10
+pftp_sb f4 2 24 10
+pftp_hb f4 2 24 10
+mlai f4 3 24 10 12
+mtsa f4 3 24 10 12
+mswdown f4 3 24 10 12
+rows i4 1 15
+chem_in f4 3 24 10 15
+e_bio f4 3 24 10 15
+ebio_rest_zero i4 0
+mebio_isop f4 2 24 10
+mebio_apin f4 2 24 10
+mebio_bpin f4 2 24 10
+mebio_bcar f4 2 24 10
+mebio_acet f4 2 24 10
+mebio_mbo f4 2 24 10
+mebio_no f4 2 24 10
+chem_step1 f4 3 24 10 15
+chem_step2 f4 3 24 10 15
+upper_unchanged i4 0
+rest_unchanged i4 0

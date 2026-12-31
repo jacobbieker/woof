@@ -58,7 +58,7 @@ def test_tracer_set_is_admitted(option):
     (dict(chem_sets="tracer_test", dust_opt=4, dust_schme=5), "Shao 2011"),
     (dict(chem_sets="tracer_test", dust_opt=4, sf_surface_physics=6),
      "neither fills nor resets"),
-    (dict(chem_sets="tracer_test", dmsemis_opt=1), "absent field"),
+    (dict(chem_sets="tracer_test", dmsemis_opt=1), "would emit nothing"),
     (dict(chem_sets="tracer_test", mynn_chem_vertmx=True),
      "not in this build"),
     (dict(chem_sets="tracer_test", fire_emission_mode="guess"),
@@ -215,7 +215,7 @@ def test_the_chem_block_is_appended_after_every_older_field():
             "vinterp_ground_floor", "lbc_outflow",
             "gf_thin_layer_downdraft",
             "temf_calm_exchange_floor",
-            "morrison_aero_vapour_limit",
+            "morrison_aero_vapour_limit", "eclipse_dims_every_shortwave",
             "kf_convective_snow_ratio"]
     assert names[-len(tail):] == tail
     names = names[:-len(tail)]

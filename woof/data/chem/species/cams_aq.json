@@ -214,6 +214,8 @@
         "drydep.wesely",
         "mixing.vertmx",
         "emission.radm2",
+        "emission.beis",
+        "emission.megan",
         "chem.radm2",
         "convection.grell"
       ],
@@ -293,6 +295,14 @@
           "radm2sorg"
         ],
         "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ],
+        "emission.megan": [
+          "radm2",
+          "radm2sorg"
+        ],
+        "emission.beis": [
           "radm2",
           "radm2sorg"
         ]

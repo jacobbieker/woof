@@ -310,7 +310,7 @@ def test_a_gefs_member_plans_both_halves_by_their_idx():
 
 @pytest.mark.parametrize("host,ranged", [
     ("https://noaa-gefs-pds.s3.amazonaws.com", True),
-    ("https://nomads.ncep.noaa.gov/pub/data/nccf/com/gens/prod", False),
+    ("https://nomads.hpc.noaa.gov/pub/data/nccf/com/gens/prod", False),
 ])
 def test_the_paced_nomads_host_moves_a_selected_object_whole(tmp_path, monkeypatch, host,
                                                               ranged):

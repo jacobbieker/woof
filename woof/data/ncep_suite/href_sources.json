@@ -482,8 +482,8 @@
    "winds": "grid",
    "max_fh": 84,
    "files": {
-    "2d": "https://nomads.ncep.noaa.gov/pub/data/nccf/com/rrfs/prod/rrfs.{ymd}/{hh}/rrfs.t{hh}z.2dfld.3km.f{fh3}.conus.grib2",
-    "prs": "https://nomads.ncep.noaa.gov/pub/data/nccf/com/rrfs/prod/rrfs.{ymd}/{hh}/rrfs.t{hh}z.prslev.3km.f{fh3}.conus.grib2"
+    "2d": "https://nomads.hpc.noaa.gov/pub/data/nccf/com/rrfs/prod/rrfs.{ymd}/{hh}/rrfs.t{hh}z.2dfld.3km.f{fh3}.conus.grib2",
+    "prs": "https://nomads.hpc.noaa.gov/pub/data/nccf/com/rrfs/prod/rrfs.{ymd}/{hh}/rrfs.t{hh}z.prslev.3km.f{fh3}.conus.grib2"
    },
    "rate_per_min": 100,
    "fields": [

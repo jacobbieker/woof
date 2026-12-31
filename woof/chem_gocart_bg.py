@@ -40,7 +40,7 @@ from pathlib import Path
 
 import numpy as np
 
-__all__ = ["SOURCE", "GocartBgError", "find_file", "read_prep_chem",
+__all__ = ["SOURCE", "GocartBgError", "find_file", "read_prep_chem", "dms_field",
            "convert_emiss_levels", "read_wrfchemi", "oxidant_fields",
            "fill_initial", "serves", "file_digest"]
 
@@ -250,6 +250,40 @@ def read_wrfchemi(path: Path, nz: int, ny: int, nx: int) -> dict:
                 raise GocartBgError(f"{path}: {key} holds non-finite values")
             out[name] = values
     return out
+
+
+def dms_field(path: Path, ny: int, nx: int) -> np.ndarray:
+    """The seawater DMS concentration ``DMS_0`` (nmol/L), ``(ny, nx)`` float32:
+    record 1 of prep_chem_sources' file on the mass points, as
+    convert_emiss.F:395-408 copies it (``grid%dms_0(ips:ipe,jps:jpe)``), or
+    ``DMS_0`` of ``wrfchemi_gocart_bg_d<nn>``, which real.exe copies."""
+    path = Path(path)
+    with path.open("rb") as stream:
+        magic = stream.read(4)
+    if magic[:3] == b"CDF" or magic == b"\x89HDF":
+        from netCDF4 import Dataset
+        from woof.io.netcdf_serialization import NETCDF4_IO_LOCK
+        with NETCDF4_IO_LOCK, Dataset(path) as ds:
+            if "DMS_0" not in ds.variables:
+                raise GocartBgError(f"{path} has no DMS_0")
+            values = np.asarray(ds.variables["DMS_0"][:], dtype=np.float32)
+        if values.ndim == 3 and values.shape[0] == 1:
+            values = values[0]
+        if values.shape != (ny, nx):
+            raise GocartBgError(f"{path}: DMS_0 is {values.shape}, the run's "
+                                f"grid is {(ny, nx)}")
+    else:
+        records, order = _records(path.read_bytes())
+        plane = (nx + 1) * (ny + 1)
+        if not records or len(records[0]) // 4 != plane:
+            raise GocartBgError(
+                f"{path}: record 1 (DMS) is not the staggered {nx + 1} x "
+                f"{ny + 1} extent of this domain")
+        values = np.frombuffer(records[0], f"{order}f4").astype(
+            np.float32).reshape(ny + 1, nx + 1)[:ny, :nx]
+    if not np.all(np.isfinite(values)):
+        raise GocartBgError(f"{path}: DMS holds non-finite values")
+    return np.ascontiguousarray(values)
 
 
 def oxidant_fields(path: Path, *, ht, znu, p_top, nz, p00=100000.0):

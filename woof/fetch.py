@@ -11,7 +11,7 @@ Per-source transport:
 Every NCEP source here is asked for along an ENDPOINT LADDER declared
 in ``authorities/rw-wps-fetch-routes.v1.json`` and resolved by
 :mod:`woof.fetch_endpoints`: the operational server
-(``nomads.ncep.noaa.gov``) while it still holds the cycle, the AWS Open
+(``nomads.hpc.noaa.gov``) while it still holds the cycle, the AWS Open
 Data archive behind it.  The two publish the same relative key with the
 same bytes and differ in three ways only -- the operational server has
 a latest cycle hours before any mirror does, it keeps a bounded window,
@@ -52,7 +52,7 @@ fall-through and skips the probe.
   atmosphere plus the soil records of ``wrfprs``, the inputs
   ``hrrr_grib2_bridge`` requires), over either of two hosts serving the
   identical production files and indexes: the NOMADS operational server
-  (``nomads.ncep.noaa.gov/pub/data/nccf/com/hrrr/prod``, roughly the
+  (``nomads.hpc.noaa.gov/pub/data/nccf/com/hrrr/prod``, roughly the
   newest 48 h, where each hour publishes first) and the AWS Open Data
   S3 archive ``noaa-hrrr-bdp-pds``.  ``--transport auto`` (default)
   asks the archive for the requested window first and takes it when it
@@ -10939,7 +10939,7 @@ def register_cli(subparsers) -> None:
         "--transport", default=None, choices=FETCH_TRANSPORTS,
         help="pin one rung of the source's endpoint ladder.  Every NCEP "
              "source declares an ORDERED ladder -- the operational "
-             "server (nomads.ncep.noaa.gov) while it still holds the "
+             "server (nomads.hpc.noaa.gov) while it still holds the "
              "cycle, the AWS archive behind it -- and the default walks "
              "it.  Retention decides which rungs are asked: a cycle "
              "older than the operational window goes straight to the "

@@ -290,6 +290,9 @@ _PHYSICS_ALLOCATION_INVENTORY = {
     # chem_bioemi allocates nothing through a cupy allocator either: its factor
     # tables and its row-pointer table are cp.asarray uploads of constants.
     'woof/core/chem_bioemi.py': {},
+    # chem_megan likewise: its tables, its input file's planes (read once at
+    # init) and its row-pointer table are cp.asarray uploads.
+    'woof/core/chem_megan.py': {},
     'woof/core/chem_driver.py': {
         '_masses': 2,
         '_context': 1,
@@ -381,6 +384,7 @@ _PHYSICS_ALLOCATION_INVENTORY = {
     'woof/core/chem_drydep_aerosol.py': {
         'launch_drydep': 1,
     },
+    'woof/core/chem_dms.py': {},
     'woof/core/chem_dust.py': {
         'step': 5,
         'uoc_psd_table': 1,
