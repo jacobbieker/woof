@@ -239,20 +239,30 @@ class Setup:
         self._runtime = rt
         if rt.size != len(runtime_names()):
             raise ValueError(f"setup takes {len(runtime_names())} runtime values, given {rt.size}")
+        from woof import backend
         self.bytes = module_bytes(DRIVER_KERNEL) + 256
-        self.template = cp.zeros(self.bytes // 4, cp.int32)
-        flags = cp.zeros(256, cp.int32)
-        status = cp.zeros(1, cp.int32)
-        wf, wd, wi = _workspace(1)
-        _module(DRIVER_KERNEL).get_function("wrfchem_pnnl_mosaic_init")(
-            (1,), (1,), (self.template, cp.asarray(rt), np.int32(vbs_nbin), flags, wf, wd, wi, status))
+        # On Metal the set-up runs on the host compiler (the same CUDA source, woof's host facade): Metal's compiler
+        # service drops the pipeline of init_data_mosaic_ptr's one 4,000-line routine (XPC_ERROR_CONNECTION_
+        # INTERRUPTED).  The template it leaves is plain data, copied to the device as it is.
+        xp = cp
+        if backend.active() == "mlx":
+            import woof.backend.hostfacade as xp
+        template = xp.zeros(self.bytes // 4, xp.int32)
+        flags = xp.zeros(256, xp.int32)
+        status = xp.zeros(1, xp.int32)
+        wf, wd, wi = (xp.zeros(n, t) for n, t in zip(_WS, (xp.float32, xp.float64, xp.int32)))
+        unit = _module(DRIVER_KERNEL) if xp is cp else xp.RawModule(code=_source(DRIVER_KERNEL), options=OPTIONS[:1])
+        unit.get_function("wrfchem_pnnl_mosaic_init")(
+            (1,), (1,), (template, xp.asarray(rt), np.int32(vbs_nbin), flags, wf, wd, wi, status))
         if int(status.get()[0]):
             raise RuntimeError(f"MOSAIC set-up: fatal at line {int(status.get()[0])}")
+        self.template = template if xp is cp else cp.asarray(template.get())
+        flags = flags.get()
         names = runtime_names()
         self.num_chem = int(rt[names.index("num_chem")])
         self.num_moist = int(rt[names.index("num_moist")])
         self.vbs_nbin = vbs_nbin
-        self.is_aerosol = cp.asnumpy(flags)[:self.num_chem].astype(bool)
+        self.is_aerosol = np.asarray(flags)[:self.num_chem].astype(bool)
 
     def _run(self, name, ncol, args_of, block=32):
         import cupy as cp
