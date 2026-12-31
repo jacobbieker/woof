@@ -12,6 +12,14 @@ releases and is kept as upstream wrote it.
   forces the theta tendency, `"direct"` theta itself; layers and offset per face, box size and depth from the parent
   PBLH or set, buoyant amplitude (Eq. 8) or the pseudo-gravity option. WRF route, CUDA, Metal and CPU. Off (the
   default) is byte-identical.
+- `woof buildings --split-resolved N --subgrid-output NC` (opt-in): one building map for the grey zone. The
+  product is split building by building (edge-joined blocks of building pixels). Blocks at least N grid spacings
+  across go to `--output` (`obstacle_file`), and the rest go to `--subgrid-output` (`urban_param_file`). Each
+  building pixel lands in exactly one product. Both receipts carry the split and its drag and heat budget (plan,
+  wall and frontal area, and volume: whole, resolved, sub-grid and closure), and a budget that does not close is
+  refused. With nothing resolved, or everything, the products are the unsplit product word for word. Tests:
+  `tests/test_building_split.py` (closure, limits, connectivity, and a 50-500 m drag ladder). Without the flag
+  nothing changes.
 - `woof var`: a device tier's CG products keep the device route when a term has a VarBC control block. Before, any
   block sent each iteration to the host: the TL and residual, the whole control vector in the adjoint, and the
   whole gradient for the block's `grad Jp`. VarBC's TL (`da_varbc_tl`), adjoint (`da_varbc_adj`) and `grad Jp` (every

@@ -1,0 +1,8 @@
+runtime i4 2 1272 28
+chem_in f4 3 20 98 28
+emis_ant f4 3 9 37 28
+col f4 2 126 28
+ipar i4 2 8 28
+fpar f4 2 2 28
+seas_flux f4 1 28
+chem_out f4 3 20 98 28
