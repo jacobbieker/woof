@@ -3486,6 +3486,15 @@ class RunConfig:
     # 'exact'.
     kf_convective_snow_ratio: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    # FQ44: Shin-Hong under BEP/BEP+BEM (bl_pbl_physics = 11,
+    # sf_urban_physics = 2 or 3, shinhong_version "wrf_480"/"wrf_481")
+    # removes the whole of its own first-level drag, so the drag enters
+    # once, through a_u_bep/a_v_bep, where the BEP couple folded the rural
+    # share in.  WRF's bl_shinhong.F90:1560 removes only the urban share,
+    # applying the rural drag twice on every column that is not wholly
+    # urban (kernels/shinhong_480.cu, SH8_BEP_RURAL_DRAG).  Off is WRF's.
+    shinhong_bep_rural_drag: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -4611,7 +4620,11 @@ URBAN_LAND_SURFACE_SCHEMES = (2, 4)
 #: the column totals of the urban heat, moisture and momentum exchange,
 #: deposited at the first level instead of distributed over the building
 #: heights.  tools/keps_wrf461_oracle proves the unread terms word for word.
-URBAN_BEP_PBL_SCHEMES = (1, 2, 8, 17)
+#: Shin-Hong (11) takes the BEP terms from WRF 4.8.0 on (physics_mmm
+#: bl_shinhong.F90 flag_bep, module_pbl_driver.F:1351-1356), so it is
+#: admitted at shinhong_version "wrf_480"/"wrf_481" (kernels/shinhong_480.cu
+#: shinhong480_column_bep); the 4.6.1/4.7.1 scheme has no BEP arm.
+URBAN_BEP_PBL_SCHEMES = (1, 2, 8, 11, 17)
 #: WRF's only admitted ``num_urban_hi`` in this build.
 URBAN_HEIGHT_BINS = 15
 
@@ -4732,13 +4745,25 @@ def validate_urban_config(cfg) -> None:
         if pbl not in URBAN_BEP_PBL_SCHEMES:
             raise ConfigurationRefused(
                 f"sf_urban_physics={option} (BEP{'+BEM' if option == 3 else ''})"
-                f" needs bl_pbl_physics=1 (YSU), 2 (MYJ), 8 (BouLac) or 17 (K-epsilon), "
+                f" needs bl_pbl_physics=1 (YSU), 2 (MYJ), 8 (BouLac), 11 "
+                f"(Shin-Hong) or 17 (K-epsilon), "
                 f"got bl_pbl_physics={pbl}: BEP injects its drag, heat and "
                 "TKE sources through the PBL implicit solve or, for "
                 "K-epsilon, through the grid-blended surface fluxes. "
-                "Other PBL schemes would drop them. Select "
-                "bl_pbl_physics=1, 2, 8 or 17, or set sf_urban_physics=1 (the "
-                "single-layer UCM feeds any PBL through its surface fluxes).")
+                "Other PBL schemes would drop them (WRF 4.8.1's MYNN takes "
+                "no BEP terms). Select "
+                "bl_pbl_physics=1, 2, 8, 11 or 17, or set sf_urban_physics=1 "
+                "(the single-layer UCM feeds any PBL through its surface "
+                "fluxes).")
+        if pbl == 11 and getattr(cfg, "shinhong_version",
+                                 "wrf_481") == "wrf_461":
+            raise ConfigurationRefused(
+                f"sf_urban_physics={option} with bl_pbl_physics=11 and "
+                "shinhong_version=wrf_461: the WRF 4.6.1/4.7.1 Shin-Hong "
+                "(module_bl_shinhong.F) has no BEP arm, so the building "
+                "drag, heat and moisture sources would be dropped. WRF "
+                "4.8.0 added it; select shinhong_version=wrf_481 or "
+                "wrf_480.")
     if not urban_model_in_build(option):
         raise ConfigurationRefused(
             f"sf_urban_physics={option}: option {option}'s kernel is not in "

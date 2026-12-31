@@ -381,7 +381,11 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     assert names.index("wtddt")==names.index("opt_tdrn")+1
     names.remove("wtddt")
     from woof import correct_mode as _cm32
-    # KF's convective snow ratio for Noah (finding FQ27), appended last.
+    # Shin-Hong's rural drag under BEP (finding FQ44), appended last.
+    assert names.pop() == "shinhong_bep_rural_drag"
+    assert RunConfig.__dataclass_fields__["shinhong_bep_rural_drag"].default is _cm32.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["shinhong_bep_rural_drag"].kw_only
+    # KF's convective snow ratio for Noah (finding FQ27).
     assert names.pop() == "kf_convective_snow_ratio"
     assert RunConfig.__dataclass_fields__["kf_convective_snow_ratio"].default is _cm32.CORRECT_KEYS_DEFAULT
     assert RunConfig.__dataclass_fields__["kf_convective_snow_ratio"].kw_only
@@ -1349,6 +1353,8 @@ def _check_frozen_defaults(actual):
     assert actual.pop("lbc_outflow") == "model"
     # The AFWA turbulence diagnostics, output only, appended off.
     assert actual.pop("afwa_turb_opt") == 0
+    # Shin-Hong's rural drag under BEP (FQ44).
+    assert actual.pop("shinhong_bep_rural_drag") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # KF's convective snow ratio for Noah (FQ27).
     assert actual.pop("kf_convective_snow_ratio") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # The eclipse dimming of the shortwave WRF leaves undimmed (FQ32).

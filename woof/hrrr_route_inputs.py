@@ -1901,6 +1901,7 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
     "bioemi_ket_added_once": "woof/core/chem_bioemi.py, the biogenic ket add",
     "thompson_warm_rime_to_rain": "woof/core/thompson.py, Thompson warm riming",
     "kf_convective_snow_ratio": "woof/core/kf.py and woof/core/physics.py, KF snow ratio for Noah",
+    "shinhong_bep_rural_drag": "woof/core/shinhong.py and woof/core/physics.py, Shin-Hong first-level drag under BEP",
     "noahmp_dvic_defined_start": "woof/core/physics.py, Noah-MP dynamic VIC runoff (opt_run = 8)",
     "noahmp_dvic_capacity_base_floor": "woof/core/physics.py, Noah-MP dynamic VIC runoff (opt_run = 8)",
     "noahmp_dvic_i0_moisture_floor": "woof/core/physics.py, Noah-MP dynamic VIC runoff (opt_run = 8)",

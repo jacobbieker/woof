@@ -432,8 +432,8 @@ prints both:
 | registry `unreachable` option | selectors | what a config naming it actually gets |
 |---|---|---|
 | microphysics `sase` | none declared | **not ported yet**: publishes a porting target and declares no selector, so nothing can resolve to it |
-| urban `bep` | `sf_urban_physics = 2` | **accepted** with Noah or Noah-MP and YSU, MYJ, BouLac or K-epsilon (WRF's own requirement): the multi-layer BEP canopy; under YSU the rural surface drag is applied once, where WRF applies it twice (a declared divergence, below); K-epsilon reads the blended surface fluxes and ignores the distributed urban source arrays as native WRF does; no preset selects it yet |
-| urban `bep-bem` | `sf_urban_physics = 3` | **accepted** with Noah or Noah-MP and YSU, MYJ, BouLac or K-epsilon: BEP with the BEM building-energy model; the same YSU drag divergence as `bep`; no preset selects it yet |
+| urban `bep` | `sf_urban_physics = 2` | **accepted** with Noah or Noah-MP and YSU, MYJ, BouLac, Shin-Hong (`shinhong_version` `wrf_480`/`wrf_481`, as WRF 4.8.0 on) or K-epsilon (WRF's own requirement): the multi-layer BEP canopy; under YSU the rural surface drag is applied once, where WRF applies it twice (a declared divergence, below); under Shin-Hong correct-mode FQ44 does the same and exact mode keeps WRF's line; K-epsilon reads the blended surface fluxes and ignores the distributed urban source arrays as native WRF does; no preset selects it yet |
+| urban `bep-bem` | `sf_urban_physics = 3` | **accepted** with Noah or Noah-MP and YSU, MYJ, BouLac, Shin-Hong (4.8 generations) or K-epsilon: BEP with the BEM building-energy model; the same YSU drag divergence as `bep`; no preset selects it yet |
 
 Three options used to sit in this table -- land surface `off`, surface
 layer `off` and radiation `analytic-clear-sky` -- each published as

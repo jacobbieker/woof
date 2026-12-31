@@ -25,7 +25,7 @@ The rules, the same on every route:
   coupling, the MPAS-Seaice ``ice_velocity_at_cell`` without the
   velocity solver's pools) it stays off; the WRF route's run receipt
   lists such a finding as uncorrected (woof.correct_mode.uncorrected).
-* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ24, FQ25, FQ26, FQ27, FQ28, FQ29, FQ31, FQ32 and FQ33
+* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ24, FQ25, FQ26, FQ27, FQ28, FQ29, FQ31, FQ32, FQ33 and FQ44
   of woof.correct_mode: their defaults are ``CORRECT_KEYS_DEFAULT``,
   exact mode authors them off with every other correct-mode key, and the
   checkpoint echo binds one only where it is on and read.
@@ -204,6 +204,13 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "Kain-Fritsch's frozen convective precipitation reaches Noah as snow: Noah's snow ratio is the frozen share "
         "of RAINBL, KF's own share (0 where its downdraft melts it) weighted by its rain",
         active=lambda get: int(get("cu_physics") or 0) in (1, 10, 11) and int(get("sf_surface_physics") or 0) == 2),
+    QuirkCorrection(
+        "shinhong_bep_rural_drag", "wrf", False, True,
+        "bl_pbl_physics = 11 with sf_urban_physics = 2 or 3",
+        "Shin-Hong under BEP/BEP+BEM removes the whole of its own first-level drag, so the surface drag enters "
+        "once, through the BEP couple's a_u/a_v that hold the rural share, where WRF 4.8 applies the rural drag "
+        "twice on every column that is not wholly urban",
+        active=lambda get: int(get("bl_pbl_physics") or 0) == 11 and int(get("sf_urban_physics") or 0) in (2, 3)),
     QuirkCorrection(
         "noahmp_dvic_defined_start", "wrf", False, True, "sf_surface_physics = 4 with opt_run = 8",
         "Noah-MP's dynamic VIC runoff starts the depth its first saturation-excess call reads at MIN(I_MAX - I_0, "
@@ -657,7 +664,8 @@ def apply_run_corrections(kw: dict) -> dict:
 #: (woof.checkpoint_corrections).  Append a new correction last: the order is
 #: the order the builds got them in, and a hex checkpoint is known by it.
 RESUME_KEPT_KEYS = ("gf_thin_layer_downdraft", "temf_calm_exchange_floor",
-                    "morrison_aero_vapour_limit", "kf_convective_snow_ratio")
+                    "morrison_aero_vapour_limit", "kf_convective_snow_ratio",
+                    "shinhong_bep_rural_drag")
 
 
 def run_scheme_active(key: str, cfg, defaults=None) -> bool:

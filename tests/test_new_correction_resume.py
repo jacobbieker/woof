@@ -10,7 +10,8 @@ from woof.quirk_corrections import RESUME_KEPT_KEYS
 _GRELL_FREITAS = "moist = true\nmp_physics = 8\ncu_physics = 3\ncudt_minutes = 0.0\nbl_pbl_physics = 1\nsf_sfclay_physics = 1\nsf_surface_physics = 2"
 SCHEME = {"gf_thin_layer_downdraft": _GRELL_FREITAS,
           "temf_calm_exchange_floor": "moist = true\nmp_physics = 8\nbl_pbl_physics = 10\nsf_sfclay_physics = 10\nsf_surface_physics = 2",
-          "morrison_aero_vapour_limit": "moist = true\nmp_physics = 40"}
+          "morrison_aero_vapour_limit": "moist = true\nmp_physics = 40",
+          "shinhong_bep_rural_drag": "moist = true\nmp_physics = 8\nbl_pbl_physics = 11\nsf_sfclay_physics = 1\nsf_surface_physics = 2\nsf_urban_physics = 2"}
 
 
 def _loaded(tmp_path, key, shared=""):

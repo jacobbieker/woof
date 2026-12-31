@@ -531,6 +531,9 @@ DEFAULT_OFF = frozenset({
     # KF's convective snow ratio for Noah (FQ27), absent while off or while
     # no KF-family scheme runs under Noah.
     "kf_convective_snow_ratio",
+    # Shin-Hong's rural drag under BEP (FQ44), absent while off or while
+    # Shin-Hong does not run under BEP/BEM.
+    "shinhong_bep_rural_drag",
     # The diffusion-metrics seam correction (FQ12), absent while off or
     # while no mixing package runs on a periodic axis under diff_opt 1, 2.
     "diff_metrics_seam_slope",
