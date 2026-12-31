@@ -1165,6 +1165,8 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     "run.obstacle_roof_temperature",
     "run.obstacle_diffusion_opt",
     "run.nest_loglaw_fill", "run.nest_loglaw_z0",
+    "run.obstacle_indoor_temperature", "run.obstacle_wall_material",
+    "run.obstacle_roof_material",
     # The gridded urban morphology (woof.core.urban_param): read when the
     # physics initialises the urban model, never by preparation, so one
     # prepared bundle serves a run with and without it.  The restart
