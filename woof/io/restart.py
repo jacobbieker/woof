@@ -4127,7 +4127,10 @@ CHEM_FORK_RUN_DEFAULTS = {"simple_dir_fdb": 0, "enh_vermix": False,
                           "conv_tr_wetscav": 1, "conv_tr_aqchem": 1,
                           # The UoC dust model at WRF's default (every run
                           # before the key).
-                          "dust_schme": 2}
+                          "dust_schme": 2,
+                          # The photolysis cadence at its default (every run
+                          # before the key; read only under phot_opt).
+                          "photdt": 0.0}
 
 
 def _drop_inert_fire_block(values: dict) -> None:
@@ -4141,6 +4144,22 @@ def _drop_inert_fire_block(values: dict) -> None:
     from woof.config import inert_fire_fields
     for key in inert_fire_fields(values):
         values.pop(key, None)
+    # A fire run echoes the block, but the keys added to it after fire
+    # checkpoints existed are left out at their defaults, as the chem block's
+    # late keys are (CHEM_FORK_RUN_DEFAULTS): absent and default are one run,
+    # so a fire checkpoint written before them keeps its configuration digest
+    # (named breakage: the 2.8.7 sfire-ideal header,
+    # tests/test_restart_287_header.py).  A stated value binds.
+    for key, default in FIRE_LATE_RUN_DEFAULTS.items():
+        if key in values and values[key] == default:
+            values.pop(key)
+
+
+#: Fire keys added after fire checkpoints were written, at the value every
+#: earlier fire run had: crown fire off (#1780), no suppression lines (#1286),
+#: the fire-nest check's default.
+FIRE_LATE_RUN_DEFAULTS = {"fire_crown": 0, "fire_crown_cbh": 0.0, "fire_suppression": "",
+                          "fire_nest_check": "warn", "fire_nest_check_wind": 0.0}
 
 
 def _configuration_digest_values(config: Mapping) -> dict:
