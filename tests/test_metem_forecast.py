@@ -351,6 +351,9 @@ def test_both_doors_carry_the_shared_gpu_remedy_their_own_preflight_prints(
     # This test exercises physical-card supervision, so remove the
     # host-only gate mask that deliberately bypasses that owner.
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    # The supervised CUDA doors are under test; without CuPy the default
+    # backend is the host one, which the wrfinput door runs unsupervised.
+    monkeypatch.setenv("WOOF_BACKEND", "cuda")
     assert metem_forecast.run_metem_forecast(source, outdir) == 0
     assert calls[-1]['allow_shared_gpu'] is False
     assert metem_forecast.run_metem_forecast(source, outdir, allow_shared_gpu=True) == 0
