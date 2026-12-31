@@ -372,6 +372,60 @@ against 0.86, bias -7.8 against -8.2 m; 25 m: r 0.96 against 0.93, bias
 -0.7 against -0.8 m); for those with parts, the tops now follow the parts
 (25 m: r 0.84 against the tallest part, from 0.73).
 
+### The grey zone: one map, split building by building (`--split-resolved`)
+
+Between about 50 and 500 m a grid sees the large buildings whole and the
+small ones only as texture. Giving the whole product to both
+`obstacle_file` and `urban_param_file` would count every building twice:
+its drag and heat in the obstacles and again in the canopy scheme.
+`--split-resolved N` (opt-in) splits one product in two, building by
+building:
+
+```bash
+woof buildings --namelist namelist.wps --domain 3 --split-resolved 2 \
+    --output d03_resolved.nc --subgrid-output d03_subgrid.nc
+```
+
+- A building is a block of building pixels joined edge to edge. A
+  terrace or a courtyard block is therefore one building, and every wall
+  belongs to exactly one building. Pixels that touch only at a corner
+  share no wall and are two buildings.
+- A building is resolved when the square root of its plan area is at least
+  `N` grid spacings (`sqrt(dx dy)`). Resolved buildings go to `--output`
+  (name it in `obstacle_file`). The rest go to `--subgrid-output`, whose
+  `URB_PARAM` the urban scheme reads (name it in `urban_param_file`).
+- Each building pixel goes to one product only. Open ground stays open in
+  both, and unknown pixels stay unknown in both. So both products sample
+  the same ground, and every sum the product takes adds up: resolved plus
+  sub-grid is the whole. This covers plan area, wall area, frontal area
+  in the four directions, and building volume by height bin.
+- Both receipts carry the split (`urban_split`: the threshold, building
+  counts, a shared `pair` id, and each file's `role`). They also carry the
+  drag and heat budget, for each term: the whole, the resolved and
+  sub-grid parts, the resolved share, and the closure for the domain and
+  for the worst cell. Frontal area is the drag term that both schemes
+  read. Plan area, wall area and volume are the surfaces that exchange
+  heat and the mass that stores it. If the budget does not close to
+  1e-5, the split is refused.
+- The limits are the single products, word for word. With nothing
+  resolved (a large `N`), the sub-grid product's planes and `URB_PARAM`
+  are the unsplit product's, and the obstacle product holds no building.
+  With everything resolved (`N = 0`), the reverse holds.
+- WRF-route domains only. `--hex-mesh` refuses the split.
+
+Drag across a grid ladder (`tests/test_building_split.py`): an idealised
+3 km city of 100 detached buildings, 8 to 250 m across, split at `N = 2`.
+The domain's frontal area is the same 262,057 m2 at every spacing from
+50 to 500 m, and it closes exactly (0 in every term and every cell).
+Only the share moves, and it falls steadily as the grid coarsens. The
+resolved share of frontal area is 0.70 at 50 m (32 buildings) and 0.39
+at 100 m (13). From 150 m on it is 0: no building there is 300 m across.
+
+On the same domain, a column whose buildings are all resolved has no
+sub-grid building left (`HGT_URB2D = 0`). On an urban land-use column the
+canopy scheme then falls back to its URBPARM table morphology, as WRF does
+for such a column. Name both files on one domain only with that in mind.
+
 ## Resolved obstacles in the model (`obstacle_opt = 1`)
 
 On an LES or other high-resolution domain (grid spacing up to 500 m;
