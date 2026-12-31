@@ -4248,6 +4248,10 @@ class PhysicsDriver:
         if (getattr(self, "cu_frzfrac", None) is not None and frozen_new is not None
                 and frozen_new.data.ptr != self.cu_frzfrac.data.ptr):
             cp.copyto(self.cu_frzfrac, frozen_new, where=eligible)
+        if frozen_new is not None:
+            # A per-call output, consumed here: the callable keeps no array
+            # between calls (the restart manifest's rule for callables).
+            self.cumulus_callable.convective_frozen_fraction = None
         # WRF assigns NCA only when a column triggers (2570, 2573); a
         # stale NCA on an eligible column is <= 0 by construction and the
         # scheme reports 0 for non-triggering columns, so the flat
