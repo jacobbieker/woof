@@ -83,6 +83,8 @@ def test_the_two_referees_discriminate(recs):
     assert rep["fields"]["du"]["different"] > 0
 
 
+@pytest.mark.skipif(os.environ.get("GPUWM_WRF_EXACT") == "1",
+                    reason="resolves correct mode, which a strict process refuses")
 def test_fq44_is_a_correct_mode_key_read_only_under_bep():
     from woof import correct_mode
     from woof.config import RunConfig
