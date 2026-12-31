@@ -349,9 +349,30 @@ def test_user_ndsm_comes_first(tmp_path, monkeypatch):
     assert bd.parse_ndsm_spec(spec + ":lidar-ndsm")[2] == "lidar-ndsm"
     path, receipt = bd.build_domain_buildings(
         grid, tmp_path / "bld.nc", cache_root=tmp_path / "c",
-        ndsm=[(files[0], files[1], "lidar-ndsm")])
-    assert calls == []
-    assert b.read_product(path).sources == ("lidar-ndsm",)
+        ndsm=[(files[0], files[1], "lidar-ndsm")], resolution_m=2.0)
+    # The user's models win every pixel they know; the lidar keeps the
+    # margin of the box beyond them.
+    assert calls == ["scotland-lidar"]
+    morph = b.read_product(path)
+    assert "lidar-ndsm" in morph.sources
+    assert np.nanmax(morph.mean_height) == pytest.approx(30.0)
+    assert receipt["height_chain"][0]["tier"] == "ndsm"
+    with pytest.raises(ValueError, match="not with --heights gem15"):
+        bd.build_domain_buildings(grid, tmp_path / "x.nc", heights="gem15",
+                                  ndsm=[(files[0], files[1], "lidar-ndsm")])
+
+
+def test_a_lidar_lattice_too_big_falls_through_under_auto(tmp_path,
+                                                         monkeypatch):
+    grid = _grid(tmp_path)
+    calls = []
+    _scotland(monkeypatch, calls=calls)
+    _gem15(tmp_path, monkeypatch, grid, calls)
+    monkeypatch.setattr(bd, "MAX_LATTICE_PIXELS", 1000)
+    path, receipt = bd.build_domain_buildings(grid, tmp_path / "bld.nc",
+                                              cache_root=tmp_path / "c")
+    assert "coarser" in receipt["height_chain_skipped"]["national-lidar"]
+    assert b.read_product(path).sources == ("gem15-ndsm",)
 
 
 def test_offline_without_a_cache_falls_through_with_a_note(tmp_path,

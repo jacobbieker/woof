@@ -371,7 +371,12 @@ def _build(model, bbox, fetch_box, receipt, output, *, footprints, gem15,
     # Alone, the nDSM drops objects under min_area_m2; with footprints
     # (which decide what is a building) it only supplies heights.
     min_area = 0.0 if (footprints or overture is not None) else min_area_m2
+    if ndsm and heights == "gem15":
+        raise ValueError("--ndsm goes with the height chain (--heights "
+                         "auto, a single non-GEM-15 source, or none), not "
+                         "with --heights gem15")
     base: HeightRaster | None = None
+    user: HeightRaster | None = None
     for dsm_path, dtm_path, source in ndsm:
         if source not in BUILDING_SOURCES:
             raise KeyError(f"unknown building source {source!r}")
@@ -381,7 +386,8 @@ def _build(model, bbox, fetch_box, receipt, output, *, footprints, gem15,
         rasters_u, recs = gem15_building_rasters(
             [dsm_path], [dtm_path], source=source, min_area_m2=min_area)
         receipt.setdefault("ndsm_files", []).extend(recs)
-        base = _fill(base, rasters_u[0], receipt, source)
+        user = (rasters_u[0] if user is None
+                else bh.fill_holes(user, rasters_u[0])[0])
     auto = heights == "auto"
     if heights in ("auto", "scotland-lidar", "ea-lidar") and _holes(base):
         which = (("scotland-lidar", "ea-lidar") if auto else (heights,))
@@ -438,6 +444,15 @@ def _build(model, bbox, fetch_box, receipt, output, *, footprints, gem15,
                 if not auto or base is None:
                     raise
                 _warn(receipt, "ghsl", exc)
+        if user is not None:
+            # The user's own models come first: laid over the chain, on the
+            # chain's lattice, so the chain still covers the rest of the box.
+            if base is None:
+                base = _fill(None, user, receipt, "ndsm")
+            else:
+                base, n = bh.fill_holes(base, user, over=True)
+                receipt.setdefault("height_chain", []).insert(
+                    0, dict(tier="ndsm", pixels=n))
         windows = [base] if base is not None else []
     if not footprints:
         if not windows:

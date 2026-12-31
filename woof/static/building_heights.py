@@ -599,16 +599,19 @@ def fetch_3dbag(bbox, cache_root: Path, *, offline: bool = False,
 # The chain
 # --------------------------------------------------------------------------
 
-def fill_holes(base: HeightRaster, extra: HeightRaster
-               ) -> tuple[HeightRaster, int]:
+def fill_holes(base: HeightRaster, extra: HeightRaster, *,
+               over: bool = False) -> tuple[HeightRaster, int]:
     """``base`` with its unknown (NaN) pixels taken from ``extra``
-    (resampled nearest onto ``base``'s lattice).  Returns the raster and
-    the count of pixels filled; ``extra``'s sources join only if some."""
+    (resampled nearest onto ``base``'s lattice); with ``over``, every pixel
+    ``extra`` knows replaces ``base``'s.  Returns the raster and the count
+    of pixels taken; ``extra``'s sources join only if some, and ``base``'s
+    stay only if it keeps some."""
     from rasterio.enums import Resampling
     from rasterio.transform import from_origin
     from rasterio.warp import reproject
 
-    holes = ~np.isfinite(base.height)
+    holes = (np.ones(base.shape, bool) if over
+             else ~np.isfinite(base.height))
     if not holes.any():
         return base, 0
     part = np.full(base.shape, np.nan, np.float32)
@@ -624,10 +627,11 @@ def fill_holes(base: HeightRaster, extra: HeightRaster
     if not n:
         return base, 0
     height = np.array(base.height, np.float32, copy=True)
+    kept = bool((np.isfinite(height) & ~take).any())
     height[take] = part[take]
+    sources = {*extra.sources, *(base.sources if kept else ())}
     return (HeightRaster(height, base.x0, base.y0, base.px, base.py,
-                         base.crs, tuple(sorted({*base.sources,
-                                                 *extra.sources}))), n)
+                         base.crs, tuple(sorted(sources))), n)
 
 
 def national_lidar(bbox, resolution_m: float, cache_root: Path, *,
@@ -644,9 +648,12 @@ def national_lidar(bbox, resolution_m: float, cache_root: Path, *,
     names = [n for n in which if _meets(bbox, boxes[n])]
     if not names:
         return None, {}
-    lattice = lattice_over(bbox, BNG, max(resolution_m,
-                                          LIDAR_MIN_RESOLUTION_M),
-                           max_pixels=max_pixels)
+    try:
+        lattice = lattice_over(bbox, BNG, max(resolution_m,
+                                              LIDAR_MIN_RESOLUTION_M),
+                               max_pixels=max_pixels)
+    except ValueError as exc:
+        raise HeightSourceRefusal(str(exc)) from None
     dsm = np.full((lattice.rows, lattice.cols), np.nan, np.float32)
     dtm = dsm.copy()
     owner = np.zeros(dsm.shape, np.int8)
