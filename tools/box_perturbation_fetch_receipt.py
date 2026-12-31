@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetch length of an idealized LES nest child under each inflow seeding.
 
-A dry convective boundary layer: a periodic 300 m parent running YSU over
+A dry convective boundary layer: a periodic 300 m parent (dt 2 s) running YSU over
 a surface 5 K warmer than the air, with an 8 m/s westerly, and a one-way
 100 m LES child (no PBL scheme, 3-D TKE closure) entered from its west
 face.  The child is integrated once per seeding arm -- none, the cell
@@ -65,20 +65,21 @@ def experiment(arm: str, minutes: float):
     seconds = 60.0 * minutes
     parent = validate_run_config(RunConfig(
         nx=PARENT_NX, ny=PARENT_NY, nz=NZ, dx=PARENT_DX, dy=PARENT_DX,
-        ztop=ZTOP, dt=1.5, run_seconds=seconds, time_step_sound=4,
+        ztop=ZTOP, dt=2.0, run_seconds=seconds, time_step_sound=4,
         moist=True, mp_physics=0, bl_pbl_physics=1, sf_sfclay_physics=91,
         sf_surface_physics=0, km_opt=4, bldt=0.0, radt=0.0, cu_physics=0,
         output_interval_s=300.0, case="box_fetch_parent", grid_id=1))
     child = validate_run_config(replace(
         parent, nx=CHILD_NX, ny=CHILD_NY, dx=PARENT_DX / RATIO,
-        dy=PARENT_DX / RATIO, dt=0.5, bl_pbl_physics=0, km_opt=2,
+        dy=PARENT_DX / RATIO,
+        dt=float(np.float32(2.0) / np.float32(3)), bl_pbl_physics=0, km_opt=2,
         diff_opt=2, isfflx=1, nested=True, specified=False,
         case="box_fetch_child", grid_id=2, **ARMS[arm]))
     domains = (
         DomainConfig(grid_id=1, parent_id=0, i_parent_start=1,
                      j_parent_start=1, parent_grid_ratio=1,
                      parent_time_step_ratio=1, history_interval_s=300.0,
-                     run=parent, time_step=1),
+                     run=parent, time_step=2),
         DomainConfig(grid_id=2, parent_id=1, i_parent_start=I_START,
                      j_parent_start=J_START, parent_grid_ratio=RATIO,
                      parent_time_step_ratio=3, history_interval_s=300.0,
@@ -99,6 +100,7 @@ def _prepare(state, dc, grid, start_time):
 
 
 def run_arm(arm: str, minutes: float, average_minutes: float) -> dict:
+    import woof  # noqa: F401  (selects the backend before cupy is imported)
     import cupy as cp
 
     from woof.core.grid import make_base_state, make_vertical_coord
@@ -131,12 +133,16 @@ def run_arm(arm: str, minutes: float, average_minutes: float) -> dict:
         seconds = float(child.clock.elapsed_seconds)
         if seconds < start_avg - 1e-6:
             return
+        sample()
+
+    def sample():
         parent = child.parent
         pblh = (parent.state.physics.fields or {}).get("pblh")
         j0, i0 = J_START - 1, I_START - 1
         z_i = float(cp.asnumpy(pblh[j0:j0 + CHILD_NY // RATIO,
                                     i0:i0 + CHILD_NX // RATIO]).mean())
-        phb = cp.asnumpy(child.state.phb).mean(axis=(1, 2)) / 9.81
+        phb = cp.asnumpy(child.state.phb).astype(np.float64)
+        phb = (phb.mean(axis=(1, 2)) if phb.ndim == 3 else phb) / 9.81
         z_half = 0.5 * (phb[:-1] + phb[1:]) - phb[0]
         k = int(np.argmin(np.abs(z_half - 0.5 * z_i)))
         w = cp.asnumpy(child.state.w).astype(np.float64)
@@ -152,6 +158,8 @@ def run_arm(arm: str, minutes: float, average_minutes: float) -> dict:
     began = time.time()
     execute_experiment(model, history_handler=snapshot)
     wall = time.time() - began
+    if acc["n"] == 0:
+        sample()
     digest = hashlib.sha256()
     for node in (model.root, child):
         for name in ("u", "v", "w", "thp", "php", "mup"):
