@@ -15,7 +15,8 @@
         "gocart_lite",
         "cams_aq",
         "radm2",
-        "radm2sorg"
+        "radm2sorg",
+        "cbmz_mosaic_4bin"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -28,7 +29,8 @@
         "mixing.vertmx",
         "emission.radm2",
         "chem.radm2",
-        "convection.grell"
+        "convection.grell",
+        "chem.cbmz"
       ],
       "emissions": [
         {
@@ -151,6 +153,16 @@
           "radm2",
           "radm2sorg",
           "gocart_simple"
+        ],
+        "drydep.wesely": [
+          "gocart_simple",
+          "gocart_lite",
+          "cams_aq",
+          "radm2",
+          "radm2sorg"
+        ],
+        "chem.cbmz": [
+          "cbmz_mosaic_4bin"
         ]
       }
     },
@@ -165,7 +177,8 @@
         "gocart_simple",
         "gocart_lite",
         "radm2",
-        "radm2sorg"
+        "radm2sorg",
+        "cbmz_mosaic_4bin"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -182,7 +195,8 @@
         "drydep.wesely",
         "chem.radm2",
         "aerosol.sorgam",
-        "convection.grell"
+        "convection.grell",
+        "chem.cbmz"
       ],
       "emissions": [],
       "boundary": [
@@ -330,6 +344,9 @@
           "radm2",
           "radm2sorg",
           "gocart_simple"
+        ],
+        "chem.cbmz": [
+          "cbmz_mosaic_4bin"
         ]
       }
     },

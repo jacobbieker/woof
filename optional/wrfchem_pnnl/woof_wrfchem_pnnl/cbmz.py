@@ -69,11 +69,14 @@ class Cbmz:
             raise RuntimeError(f"cbmz: fatal at line(s) {sorted(set(st[st != 0].tolist()))}")
         return cp.asnumpy(d[0]).reshape(ncol, nc, nk), cp.asnumpy(d[3]).reshape(ncol, LDROG, nk)
 
-    def step(self, chem, moist, col, vdrog3=None, *, dtstep, ktau=1, julday=180, gmt=12.0, curr_secs=0.0):
+    def step(self, chem, moist, col, vdrog3=None, *, dtstep, dtstepc=None, ktau=1, ktauc=None, julday=180,
+             gmt=12.0, curr_secs=0.0):
         """``cbmz_driver`` on each column: chem (ncol, num_chem, nk) ppmv, moist (ncol, num_moist, nk), col (ncol,
-        NLEV, nk).  Returns (chem, vdrog3 (ncol, 17, nk))."""
-        return self._run(0, chem, col, moist=moist, vdrog3=vdrog3, ipar=(ktau, ktau, julday, 0, 9),
-                         fpar=(dtstep, dtstep, gmt, 9.81), curr_secs=curr_secs)
+        NLEV, nk); ``dtstepc``/``ktauc`` the chem step's (default dtstep/ktau).  Returns (chem, vdrog3 (ncol, 17,
+        nk))."""
+        return self._run(0, chem, col, moist=moist, vdrog3=vdrog3,
+                         ipar=(ktau, ktau if ktauc is None else ktauc, julday, 0, 9),
+                         fpar=(dtstep, dtstep if dtstepc is None else dtstepc, gmt, 9.81), curr_secs=curr_secs)
 
     def addemiss(self, chem, col, emis_ant, *, dtstep, kemit):
         """``cbmz_addemiss_anthro``: emis_ant (ncol, num_emis_ant, kemit).  Returns chem."""
