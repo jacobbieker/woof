@@ -2510,6 +2510,14 @@
     "status": "unresolved"
    },
    {
+    "call_sha256": "d2172f4ff8fa9ea312e9e48e3f1191d8c7bd0acf154be240c5b44d826881c925",
+    "constructor": "RawModule",
+    "factory": "_module",
+    "factory_sha256": "1c25912a8fad49068a2a46245b2307647a55562711402d6222dd7d882d3966e7",
+    "file": "woof/core/ifs_gwd.py",
+    "status": "unresolved"
+   },
+   {
     "call_sha256": "d21cda0b60989da7670ce7003cff2b22ac3bf3b58d9c51c643221bc299baa4eb",
     "constructor": "RawModule",
     "factory": "_kernel",
@@ -4414,6 +4422,10 @@
    {
     "file": "woof/core/kernels/ieva.cu",
     "sha256": "b87c5b72054626ea4bea026dd7b643e7e66e88154fb8b6039b0b4bbe33b8f35a"
+   },
+   {
+    "file": "woof/core/kernels/ifs_gwd.cu",
+    "sha256": "c385ba907a46006d367489b592b93ef078da72dca7975c4bec6741d392e5ae7a"
    },
    {
     "file": "woof/core/kernels/irrigation.cu",
@@ -6676,6 +6688,10 @@
    {
     "file": "woof/core/ieee_module.py",
     "sha256": "919e3503e6dc8179f86591006747b147b6b73486daaa577a7eb4849d2217e34b"
+   },
+   {
+    "file": "woof/core/ifs_gwd.py",
+    "sha256": "2000f33be32e15efc9b6db4f065b103c8c09ec6aafee2467956beb5731a955f0"
    },
    {
     "file": "woof/core/keps.py",
