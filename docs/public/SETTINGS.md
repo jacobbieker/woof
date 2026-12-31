@@ -994,5 +994,6 @@ out; `woof domain` and the physics profiles write values of their own.
 | `morrison_aero_vapour_limit` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `eclipse_dims_every_shortwave` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `kf_convective_snow_ratio` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_diffusion_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `urban_scale_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `urban_scale_dx_m` | 500 | [CONFIGURATION.md](CONFIGURATION.md) |

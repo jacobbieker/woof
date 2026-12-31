@@ -538,6 +538,48 @@ runs a surface layer on the ground. Eight cells per H under-resolve the
 horseshoe; Martinuzzi and Tropea's 1.0 H is a channel flow at
 Re_H = 4e4.
 
+### Walls closed to sub-grid diffusion (`obstacle_diffusion_opt = 1`)
+
+The obstacles block momentum, so advection through a facade or roof stops
+with its wind. The LES closure's down-gradient fluxes do not know the
+walls, so by default theta, moisture, TKE and chem still diffuse between a
+solid cell and the air beside, above or below it. `obstacle_diffusion_opt
+= 1` (woof's own, default 0, per domain, with `obstacle_opt = 1` or `2`)
+closes those faces: every sub-grid scalar flux through a face of a solid
+cell is zero, horizontal and vertical.
+
+```toml
+[[domain]]
+obstacle_opt = 1
+obstacle_file = "buildings_d03.nc"
+obstacle_diffusion_opt = 1
+```
+
+It acts on the PBL-off LES closure (`diff_opt = 2`, `km_opt = 2` or `3`,
+`bl_pbl_physics = 0`), which other mixing refuses by name. The horizontal
+operator writes every face flux before it takes their divergence; the
+closed faces (a solid cell on either side) are zeroed in between. The
+vertical operator (`kernels/obstacle_diffusion.cu`, which composes
+`smag2d.cu`) takes a zero flux at every w face with a solid cell above or
+below. Solid cells are those of `obstacle_solid_fraction`, the same cells
+that block momentum. Every other face keeps the operator's own expression,
+so cells away from the walls, and a domain with no solid cell, step to the
+words of the option off. Not closed: the ground's surface fluxes, the
+sixth-order filter (`diff_6th_opt`) and advection through the porous
+faces' relaxed velocity.
+
+**Checks** (`tests/test_obstacle_diffusion.py`, CUDA and Metal): with the
+diffusivities held fixed, perturbing only the solid cells leaves every open
+cell's tendency word unchanged (it changes every one beside a wall without
+the closure); cells with no solid cell within two cells keep the unclosed
+words; a domain with no solid cell steps the words of the option off. In
+still air beside a building that starts 1 K warmer than the air (the
+street canyon, 50 steps of 0.1 s), the open air gains 245 K kg of theta
+without the closure and 223 K kg with it: the closure removes the
+diffusion share (about 9 %); the rest is the dynamics' (the unbalanced
+start's pressure adjustment and advection through the porous faces'
+relaxed wind), which it does not touch.
+
 ### Heat from the obstacles (`obstacle_heat_opt = 1`)
 
 By default the obstacles are momentum only. Setting
@@ -1298,9 +1340,9 @@ database you share publicly must itself be under ODbL. The product's
 - Resolved obstacles (`obstacle_opt = 1`) act on momentum only unless
   `obstacle_heat_opt = 1` adds heat from fixed-temperature surfaces. Scalars are
   not masked: advection through a blocked face stops with its wind, but
-  sub-grid diffusion across a wall does not. `obstacle_opt = 2` keeps chem
-  rows out of the solid cells (see [CONFIGURATION.md](CONFIGURATION.md));
-  theta, moisture and TKE are still not masked. Buildings exchange no
+  sub-grid diffusion across a wall does not unless `obstacle_diffusion_opt
+  = 1` closes it (LES closure only). `obstacle_opt = 2` keeps chem rows out
+  of the solid cells (see [CONFIGURATION.md](CONFIGURATION.md)). Buildings exchange no
   moisture. Their surface temperatures are prescribed, with no wall layers,
   indoor air, radiation or shading.
 - Buildings in the specified or nested boundary ring of a domain, or

@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Resolved obstacles: new opt-in `obstacle_diffusion_opt = 1` (woof's own, default 0, per domain, WRF route) closes
+  the LES closure's sub-grid scalar fluxes (theta, moisture, TKE, chem) at every face of a solid obstacle cell,
+  horizontally and vertically, under `diff_opt = 2`, `km_opt = 2` or `3`, `bl_pbl_physics = 0`. Before, a
+  building's cells exchanged heat and moisture with the street by diffusion through the walls. In still air beside a
+  building 1 K warmer than the air, the open air's theta gain over 5 s falls from 245 to 223 K kg (the diffusion
+  share; the rest is the dynamics'). Off, or
+  with no solid cell, runs step to the same words. CUDA and Metal (new unit `kernels/obstacle_diffusion.cu`).
 - `urban_scale_opt` (per domain, opt-in): one building map at every scale. `1` is a per-domain rule: above
   `urban_scale_dx_m` (default and maximum 500 m) a domain's buildings belong to the canopy scheme alone
   (`urban_param_file`, no obstacles). At or below it they belong to the obstacles alone, and the canopy scheme gets

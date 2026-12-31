@@ -388,6 +388,11 @@ def test_new_fields_are_reviewed_defaults_appended_last():
         assert names.pop() == name
         field = RunConfig.__dataclass_fields__[name]
         assert field.kw_only and field.default == URBAN_SCALE_RUN_DEFAULTS[name]
+    # The opt-in obstacle diffusion closure (woof.core.obstacle_diffusion),
+    # appended last, off.
+    assert names.pop() == "obstacle_diffusion_opt"
+    assert RunConfig.__dataclass_fields__["obstacle_diffusion_opt"].default == 0
+    assert RunConfig.__dataclass_fields__["obstacle_diffusion_opt"].kw_only
     # KF's convective snow ratio for Noah (finding FQ27), appended.
     assert names.pop() == "kf_convective_snow_ratio"
     assert RunConfig.__dataclass_fields__["kf_convective_snow_ratio"].default is _cm32.CORRECT_KEYS_DEFAULT
@@ -1356,6 +1361,8 @@ def _check_frozen_defaults(actual):
     assert actual.pop("lbc_outflow") == "model"
     # The AFWA turbulence diagnostics, output only, appended off.
     assert actual.pop("afwa_turb_opt") == 0
+    # The opt-in obstacle diffusion closure, off.
+    assert actual.pop("obstacle_diffusion_opt") == 0
     # The opt-in one-map urban scale rule, off.
     for field, value in __import__("woof.config", fromlist=["x"]).URBAN_SCALE_RUN_DEFAULTS.items():
         assert actual.pop(field) == value, field

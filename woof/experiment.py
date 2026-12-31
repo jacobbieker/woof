@@ -411,7 +411,7 @@ _DOMAIN_RUN_OVERRIDES = (
     "obstacle_opt", "obstacle_file", "obstacle_solid_fraction",
     "obstacle_relax_factor", "obstacle_drag_coefficient", "obstacle_wall_z0",
     "obstacle_heat_opt", "obstacle_wall_temperature",
-    "obstacle_roof_temperature",
+    "obstacle_roof_temperature", "obstacle_diffusion_opt",
     # Which scheme carries a domain's buildings depends on its own spacing.
     "urban_scale_opt", "urban_scale_dx_m",
     "kf_edrates",
@@ -6900,8 +6900,9 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
     # to radiation, the solar diagnostics, use_theta_m and
     # do_avgflx_em, and WRF-Solar EPS and MAD-WRF.  Moved, each
     # stays and binds.
-    from woof.config import (MULTI_PERTURB_ALL_RUN_DEFAULTS, OBSTACLE_HEAT_RUN_DEFAULTS,
-                             OBSTACLE_RUN_DEFAULTS, URBAN_SCALE_RUN_DEFAULTS)
+    from woof.config import (MULTI_PERTURB_ALL_RUN_DEFAULTS, OBSTACLE_DIFFUSION_RUN_DEFAULTS,
+                             OBSTACLE_HEAT_RUN_DEFAULTS, OBSTACLE_RUN_DEFAULTS,
+                             URBAN_SCALE_RUN_DEFAULTS)
     for name, default in (("rrtmg_spectral_output", "none"),
                           ("radtran_wavelengths", ()),
                           ("radtran_interval_s", 3600.0),
@@ -6959,6 +6960,7 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
                           ("morrison_aero_vapour_limit", False),
                           *OBSTACLE_RUN_DEFAULTS.items(),
                           *OBSTACLE_HEAT_RUN_DEFAULTS.items(),
+                          *OBSTACLE_DIFFUSION_RUN_DEFAULTS.items(),
                           *URBAN_SCALE_RUN_DEFAULTS.items()):
         value = run_document.get(name, default)
         if isinstance(value, list):

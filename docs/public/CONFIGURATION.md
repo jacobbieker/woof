@@ -454,7 +454,7 @@ mass and its transported number concentration. The default is `false`.
 At 320 m the effect varied by storm. In the second trial both 1 km
 reflectivity power scores moved farther from the WRF values.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 517,
+**Which keys a `[[domain]]` table may override.** Exactly these 518,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -496,6 +496,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     urban_param_file  obstacle_opt  obstacle_file  obstacle_solid_fraction
     obstacle_relax_factor  obstacle_drag_coefficient  obstacle_wall_z0
     obstacle_heat_opt  obstacle_wall_temperature  obstacle_roof_temperature
+    obstacle_diffusion_opt
     urban_scale_opt  urban_scale_dx_m
     kf_edrates  maxiens  maxens  maxens2  maxens3  ensdim  cu_diag
     convtrans_avglen_m  sas_pgcon  nsas_dx_factor  shalconv  radt  radt_minutes
@@ -1486,6 +1487,12 @@ tendency of the air cell beside each surface. The option needs
 `obstacle_opt = 1` or `2`, and a temperature without it is refused. Off, or with
 no buildings, no heat code runs. See [BUILDINGS.md](BUILDINGS.md).
 
+`obstacle_diffusion_opt` (default `0`, woof's own, per domain) closes the
+LES closure's sub-grid scalar fluxes (theta, moisture, TKE, chem) at every
+face of a solid obstacle cell, horizontal and vertical. It needs
+`obstacle_opt = 1` or `2` under `diff_opt = 2`, `km_opt = 2` or `3` and
+`bl_pbl_physics = 0`. Off, or with no solid cell, nothing changes. See
+[BUILDINGS.md](BUILDINGS.md).
 `urban_scale_opt` (default `0`, woof's own, per domain) gives each domain's
 buildings to exactly one scheme per column, so nothing is counted twice when
 `sf_urban_physics` runs on a tree with LES nests. It needs

@@ -2053,6 +2053,8 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
         "woof/core/obstacles.py build_heat_cells, the facade temperature"),
     "obstacle_roof_temperature": (
         "woof/core/obstacles.py build_heat_cells, the roof temperature"),
+    "obstacle_diffusion_opt": (
+        "woof/core/obstacle_diffusion.py, the closed sub-grid scalar faces"),
     # The one-map urban scale rule, read at urban init (woof.core.urban_scale).
     "urban_scale_opt": (
         "woof/core/urban_scale.py clear_canopy, the per-domain rule"),
