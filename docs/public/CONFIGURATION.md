@@ -454,7 +454,7 @@ mass and its transported number concentration. The default is `false`.
 At 320 m the effect varied by storm. In the second trial both 1 km
 reflectivity power scores moved farther from the WRF values.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 528,
+**Which keys a `[[domain]]` table may override.** Exactly these 533,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -497,7 +497,9 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     obstacle_relax_factor  obstacle_drag_coefficient  obstacle_wall_z0
     obstacle_heat_opt  obstacle_wall_temperature  obstacle_roof_temperature
     obstacle_diffusion_opt
+    obstacle_indoor_temperature  obstacle_wall_material  obstacle_roof_material
     nest_loglaw_fill  nest_loglaw_z0
+    urban_scale_opt  urban_scale_dx_m
     kf_edrates  maxiens  maxens  maxens2  maxens3  ensdim  cu_diag
     convtrans_avglen_m  sas_pgcon  nsas_dx_factor  shalconv  radt  radt_minutes
     bldt  grav_settling  ra_physics  ra_lw_physics  ra_sw_physics  ra_rrtmg_variant
@@ -1070,9 +1072,10 @@ likewise. In correct mode, or under `"all"`, these are on:
   `gf_thin_layer_downdraft = true` (`cu_physics = 3`,
   `cu_gf_version = "gfl_873b414"`),
   `temf_calm_exchange_floor = true` (`sf_sfclay_physics = 10`),
-  `morrison_aero_vapour_limit = true` (`mp_physics = 40`) and
+  `morrison_aero_vapour_limit = true` (`mp_physics = 40`),
   `eclipse_dims_every_shortwave = true` (`ra_sw_physics = 3`, `7`, `14` or
-  `99` with `ra_sw_eclipse = 1`).
+  `99` with `ra_sw_eclipse = 1`) and `shinhong_bep_rural_drag = true`
+  (`bl_pbl_physics = 11` with `sf_urban_physics = 2` or `3`).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
   stays off on local time stepping, partial nest and the partitioned
@@ -1491,12 +1494,40 @@ tendency of the air cell beside each surface. The option needs
 `obstacle_opt = 1` or `2`, and a temperature without it is refused. Off, or with
 no buildings, no heat code runs. See [BUILDINGS.md](BUILDINGS.md).
 
+`obstacle_heat_opt = 2` (correct mode only; exact mode refuses it by name)
+gives every resolved facade and roof a live temperature: a skin and a
+four-layer slab per surface, the Louis wall function on the air side and
+conduction to indoor air at `obstacle_indoor_temperature` K (150 to 400,
+required). The two surface temperatures above are the slabs' start.
+`obstacle_wall_material` and `obstacle_roof_material` name the facades' and
+roofs' material (`concrete`, the default, `brick`, `stone`, `asphalt` or
+`wood`). These three keys are refused without option 2. See
+[BUILDINGS.md](BUILDINGS.md).
+
 `obstacle_diffusion_opt` (default `0`, woof's own, per domain) closes the
 LES closure's sub-grid scalar fluxes (theta, moisture, TKE, chem) at every
 face of a solid obstacle cell, horizontal and vertical. It needs
 `obstacle_opt = 1` or `2` under `diff_opt = 2`, `km_opt = 2` or `3` and
 `bl_pbl_physics = 0`. Off, or with no solid cell, nothing changes. See
 [BUILDINGS.md](BUILDINGS.md).
+`urban_scale_opt` (default `0`, woof's own, per domain) gives each domain's
+buildings to exactly one scheme per column, so nothing is counted twice when
+`sf_urban_physics` runs on a tree with LES nests. It needs
+`sf_urban_physics = 1`, `2` or `3`. The values are:
+
+- `1` is the per-domain rule. A domain whose larger spacing is above
+  `urban_scale_dx_m` (default 500 m, at most 500, set only with option 1)
+  must name its product in `urban_param_file` and run no obstacles. A
+  domain at or below it must run `obstacle_opt = 1` or `2` with
+  `obstacle_file` and no `urban_param_file`, and the canopy scheme gets
+  `FRC_URB2D = 0` on every column where that product has a building.
+- `2` runs the two halves of one grey-zone split (`woof buildings
+  --split-resolved`): the resolved product in `obstacle_file` and the
+  sub-grid product in `urban_param_file`. Their pair id must match. Columns
+  whose buildings are all resolved get `FRC_URB2D = 0`, and the rest keep
+  their sub-grid buildings.
+
+Off, no new code runs. See [BUILDINGS.md](BUILDINGS.md).
 
 `nest_loglaw_fill` (default `0`, woof's own, set on a nest) shares the
 parent's first layer among the child's finer layers inside it by the log
@@ -1834,6 +1865,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `temf_calm_exchange_floor` | TEMF surface layer (`sf_sfclay_physics = 10`) | FQ24 | the TEMF surface layer's exchange coefficients take the velocity scale with its 0.01 m/s floor, where WRF floors only the carried value and still air gives zero coefficients and NaN over land |
 | `morrison_aero_vapour_limit` | aerosol-aware Morrison (`mp_physics = 40`) | FQ25 | aerosol-aware Morrison scales ice nucleation and deposition to the vapour a cell holds where they would take more, where WRF leaves vapour negative in very cold air |
 | `eclipse_dims_every_shortwave` | CAM, Fu-Liou-Gu, RRTMG-K and GFDL Eta shortwave (`ra_sw_physics = 3, 7, 14, 99`) under an eclipse (`ra_sw_eclipse = 1`) | FQ32 | the shortwave is dimmed by `1 - obscur` after the call, as the schemes WRF hands the obscuration are, where WRF radiates the full sun under the shadow |
+| `shinhong_bep_rural_drag` | Shin-Hong under BEP or BEP+BEM (`bl_pbl_physics = 11`, `sf_urban_physics = 2, 3`) | FQ44 | the scheme removes the whole of its own first-level drag, so the drag enters once, through the BEP couple's `a_u`/`a_v` that already hold the rural share, where WRF 4.8 removes only the urban share and applies the rural drag twice on every column that is not wholly urban |
 | `diff_6th_rate_per_second` | sixth-order filter (`diff_6th_opt = 1, 2`) | FQ20 | the filter factor is the fraction removed per step at WRF's step guideline (6 s per km) and is composed over the run's `dt`, so the damping per second does not depend on `dt` (WRF's per-step fraction damps as `1/dt`) |
 
 A checkpoint resumes only under the settings it was written with; a

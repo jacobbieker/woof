@@ -54,6 +54,10 @@
 #define SH8_NONLOCAL 1
 #define SH8_SCU 2
 #define SH8_DISSIP 4
+// Correct-mode FQ44 (RunConfig.shinhong_bep_rural_drag), read only by the
+// BEP entry: the first-level drag under BEP loses the frc_urb1d factor
+// (see the momentum solve).
+#define SH8_BEP_RURAL_DRAG 16
 #ifdef SHINHONG_CELL_DX
 #define SH8_DX_PARAM const real *__restrict__ dx_column
 #define SH8_DX_ARG dx_column
@@ -155,7 +159,24 @@ __device__ void sh8_prodq2(real dtturbl, real ustar,
     q2[1] = sh8_maxc(rc02 * ustar * ustar, epsq2l);
 }
 
-template <bool TOPO>
+// The BEP/BEP+BEM handoff (sf_urban_physics 2/3, WRF 4.8.0 and 4.8.1):
+// module_pbl_driver.F hands Shin-Hong the urban source terms as it hands
+// YSU, exactly as module_sf_noahdrv.F:1679-1720 / the Noah-MP urban driver
+// leave them (frc-weighted, the rural surface flux and drag folded into
+// level 1).  bl_shinhong.F90:596-648 copies them in under flag_bep:
+//   sf  -> sfk2d (dtodsd/dtodsu factor), vl -> vlk2d (au/al divisor),
+//   a_t/b_t, a_q/b_q, a_u/b_u, a_v/b_v -> the implicit/explicit forcing
+//   added after each assembly, frc -> frc_urb1d (first-level drag).
+// a_e/b_e/dlg/dl_u are copied and never read.  sf may carry nz+1 levels;
+// only kts:kte are read.
+template <class _BP = const real*>
+struct Sh8Bep {
+    _BP a_u, a_v, a_t, a_q, b_u, b_v, b_t, b_q, sf, vl;
+    _BP frc;
+};
+template <class _BP> __device__ __forceinline__ Sh8Bep<_BP> make_sh8_bep(_BP a_u, _BP a_v, _BP a_t, _BP a_q, _BP b_u, _BP b_v, _BP b_t, _BP b_q, _BP sf, _BP vl, _BP frc) { return Sh8Bep<_BP>{a_u,a_v,a_t,a_q,b_u,b_v,b_t,b_q,sf,vl,frc}; }
+
+template <bool TOPO, bool BEP = false, class _BepT = Sh8Bep<>>
 __device__ __forceinline__
 void shinhong480_column_body(
         const real *u, const real *v, const real *theta,
@@ -174,7 +195,7 @@ void shinhong480_column_body(
         real *delta_out, real *u10_out, real *v10_out,
         real dt, SH8_DX_PARAM, int flags,
         int nz, int ny, int nx, real *ws, int wskp, int col0,
-        const real *ctopo, const real *ctopo2) {
+        const real *ctopo, const real *ctopo2, _BepT bep) {
     int col = col0 + blockDim.x * blockIdx.x + threadIdx.x;
     int st = ny * nx;
     if (col >= st || nz > SHINHONG_KMAX) return;
@@ -206,7 +227,12 @@ void shinhong480_column_body(
     const real rovcp = RD / CP;
     // BEP off (flag_bep false): bepswitch = 0, a_* = b_* = 0, sfk = vlk = 1
     // (:395-410).  The arithmetic that reads them is spelled as WRF spells it.
-    const real bepswitch = 0.0f, bep0 = 0.0f, bep1 = 1.0f;
+    // Under BEP (:596-624) bepswitch = 1 and the terms are the handoff's.
+    const real bepswitch = BEP ? 1.0f : 0.0f;
+    const real bep0 = 0.0f, bep1 = 1.0f;
+#define SH8_SFK(k) (BEP ? bep.sf[((k) - 1) * st + col] : bep1)
+#define SH8_VLK(k) (BEP ? bep.vl[((k) - 1) * st + col] : bep1)
+#define SH8_BEPT(f, k) (BEP ? bep.f[((k) - 1) * st + col] : bep0)
 
     ShCol thvx = SHWS_AT(wsb, 12, wskp);
     ShCol zq = SHWS_AT(wsb, 13, wskp);
@@ -803,8 +829,8 @@ void shinhong480_column_body(
     r1[1] = SH_THX(1) - 300.0f
           + __fdiv_rn((1.0f - bepswitch) * hfxv, cont) / delp[1] * dt2;
     for (int k = 1; k <= kte - 1; ++k) {
-        real dtodsd = bep1 * dt2 / delp[k];
-        real dtodsu = bep1 * dt2 / delp[k + 1];
+        real dtodsd = SH8_SFK(k) * dt2 / delp[k];
+        real dtodsu = SH8_SFK(k) * dt2 / delp[k + 1];
         real dsig = SH_P2DX(k) - SH_P2DX(k + 1);
         real rdz = 1.0f / dza[k + 1];
         real tem1 = dsig * xkzh[k] * rdz;
@@ -831,8 +857,8 @@ void shinhong480_column_body(
         }
         tem1 = dsig * xkzh[k] * rdz;
         real dsdz2 = tem1 * rdz;
-        au[k] = -(dtodsd * dsdz2 / bep1);
-        al[k] = -(dtodsu * dsdz2 / bep1);
+        au[k] = -(dtodsd * dsdz2 / SH8_VLK(k));
+        al[k] = -(dtodsu * dsdz2 / SH8_VLK(k));
         real zfacdx = 0.2f * hpbl / zq[k + 1];
         real delxy_l = dxy * sh8_maxc(zfacdx, 1.0f);
         real pthl1 = sh_pthl(delxy_l, hpbl);
@@ -847,8 +873,10 @@ void shinhong480_column_body(
     // :1037-1042 ad = ad - a_t*dt2, f1 = f1 + b_t*dt2 with BEP off: the
     // subtraction of +0 is the identity on every word and is not spelled;
     // the addition maps a -0 right-hand side to +0 and is.
-    for (int k = 1; k <= kte; ++k)
-        r1[k] = r1[k] + bep0 * dt2;
+    for (int k = 1; k <= kte; ++k) {
+        if constexpr (BEP) ad[k] = ad[k] - SH8_BEPT(a_t, k) * dt2;
+        r1[k] = r1[k] + SH8_BEPT(b_t, k) * dt2;
+    }
     sh_tridi_factor(al, ad, au, fkk, lau, kte);  // tridin_ysu :1048
     sh_tridi_solve(al, fkk, lau, r1, kte);
     // ttnp, in temperature units until the wrapper divides it by pi after
@@ -874,8 +902,8 @@ void shinhong480_column_body(
     ad[1] = 1.0f;
     r1[1] = SH_QVX(1) + (1.0f - bepswitch) * qfxv * G / delp[1] * dt2;
     for (int k = 1; k <= kte - 1; ++k) {
-        real dtodsd = bep1 * dt2 / delp[k];
-        real dtodsu = bep1 * dt2 / delp[k + 1];
+        real dtodsd = SH8_SFK(k) * dt2 / delp[k];
+        real dtodsu = SH8_SFK(k) * dt2 / delp[k + 1];
         real dsig = SH_P2DX(k) - SH_P2DX(k + 1);
         real rdz = 1.0f / dza[k + 1];
         real tem1 = dsig * xkzq[k] * rdz;
@@ -894,8 +922,8 @@ void shinhong480_column_body(
         }
         tem1 = dsig * xkzq[k] * rdz;
         real dsdz2 = tem1 * rdz;
-        au[k] = -(dtodsd * dsdz2 / bep1);
-        al[k] = -(dtodsu * dsdz2 / bep1);
+        au[k] = -(dtodsd * dsdz2 / SH8_VLK(k));
+        al[k] = -(dtodsu * dsdz2 / SH8_VLK(k));
         real zfacdx = 0.2f * hpbl / zq[k + 1];
         real delxy_l = dxy * sh8_maxc(zfacdx, 1.0f);
         real pq1_l = sh_pq(delxy_l, hpbl);
@@ -911,12 +939,25 @@ void shinhong480_column_body(
     // serves all three right-hand sides (tridin_ysu recomputes it per call
     // with the identical operation sequence).
     for (int k = 1; k <= kte; ++k) {
-        r1[k] = r1[k] + bep0 * dt2;
+        r1[k] = r1[k] + SH8_BEPT(b_q, k) * dt2;
         r2[k] = SH_QCX(k);
         r3[k] = SH_QIX(k);
     }
-    sh_tridi_factor(al, ad, au, fkk, lau, kte);
-    sh_tridi_solve(al, fkk, lau, r1, kte);
+    if constexpr (BEP) {
+        // Under BEP vapour solves on adv = ad - a_q*dt2 (:1428-1433) and
+        // cloud water and ice on ad (:1488, :1504): two factorizations.
+        // The TKE chain's ptke1 slot is free until that chain.
+        ShCol adv = SHWS_AT(wsb, 40, wskp);
+        for (int k = 0; k < wskp; ++k) adv[k] = ad[k];
+        for (int k = 1; k <= kte; ++k)
+            adv[k] = ad[k] - SH8_BEPT(a_q, k) * dt2;
+        sh_tridi_factor(al, adv, au, fkk, lau, kte);
+        sh_tridi_solve(al, fkk, lau, r1, kte);
+        sh_tridi_factor(al, ad, au, fkk, lau, kte);
+    } else {
+        sh_tridi_factor(al, ad, au, fkk, lau, kte);
+        sh_tridi_solve(al, fkk, lau, r1, kte);
+    }
     sh_tridi_solve(al, fkk, lau, r2, kte);
     sh_tridi_solve(al, fkk, lau, r3, kte);
     for (int k = kte; k >= 1; --k) {             // :1124-1137
@@ -956,14 +997,26 @@ void shinhong480_column_body(
         real tau0 = ustv * ustv / wspd1 * rhox * G / delp[1] * dt2 * (s * s);
         real hvalue = sh8_minc(sh8_maxc(1.0f - brv, 0.0f), 1.0f);
         ad[1] = 1.0f + tau0 * hvalue + ctopov * tau0 * (1.0f - hvalue);
-        ad[1] = ad[1] - bepswitch * bep0
-              * (tau0 * hvalue + ctopov * tau0 * (1.0f - hvalue));
+        // :1560-1561, the urban share of the drag out under BEP.  WRF
+        // keeps (1-frc) of it here while the couple has already folded the
+        // same rural drag into a_u_bep/a_v_bep at level 1, so the rural
+        // drag is applied twice, on every column that is not wholly urban
+        // (YSU's arm has the same line).  Correct-mode FQ44
+        // (SH8_BEP_RURAL_DRAG) drops the frc_urb1d factor: the scheme's
+        // own drag goes and the drag enters once, through a_u/a_v.
+        const real frcv = BEP ? bep.frc[col] : bep0;
+        if (BEP && (flags & SH8_BEP_RURAL_DRAG))
+            ad[1] = ad[1] - bepswitch
+                  * (tau0 * hvalue + ctopov * tau0 * (1.0f - hvalue));
+        else
+            ad[1] = ad[1] - bepswitch * frcv
+                  * (tau0 * hvalue + ctopov * tau0 * (1.0f - hvalue));
         r1[1] = SH_UX(1) + uoxl * tau0;
         r2[1] = SH_VX(1) + voxl * tau0;
     }
     for (int k = 1; k <= kte - 1; ++k) {
-        real dtodsd = bep1 * dt2 / delp[k];
-        real dtodsu = bep1 * dt2 / delp[k + 1];
+        real dtodsd = SH8_SFK(k) * dt2 / delp[k];
+        real dtodsu = SH8_SFK(k) * dt2 / delp[k + 1];
         real dsig = SH_P2DX(k) - SH_P2DX(k + 1);
         real rdz = 1.0f / dza[k + 1];
         real tem1 = dsig * xkzm[k] * rdz;
@@ -987,8 +1040,8 @@ void shinhong480_column_body(
         }
         tem1 = dsig * xkzm[k] * rdz;
         real dsdz2 = tem1 * rdz;
-        au[k] = -(dtodsd * dsdz2 / bep1);
-        al[k] = -(dtodsu * dsdz2 / bep1);
+        au[k] = -(dtodsd * dsdz2 / SH8_VLK(k));
+        al[k] = -(dtodsu * dsdz2 / SH8_VLK(k));
         real zfacdx = 0.2f * hpbl / zq[k + 1];
         real delxy_l = dxy * sh8_maxc(zfacdx, 1.0f);
         real pu1_l = sh_pu(delxy_l, hpbl);
@@ -1002,13 +1055,35 @@ void shinhong480_column_body(
     }
     // ad1 = ad (:1272-1276), then each less its BEP term; equal words with
     // BEP off, so tridi2n's two factorizations are this one.
-    for (int k = 1; k <= kte; ++k) {
-        r1[k] = r1[k] + bep0 * dt2;
-        r2[k] = r2[k] + bep0 * dt2;
+    if constexpr (BEP) {
+        // ad1 = ad, then ad -= a_u*dt2, ad1 -= a_v*dt2 (:1617-1627), and
+        // tridi2n (:1827-1914): v pivots on its own diagonal ad1 but
+        // eliminates with u's factors.  Slots 40/41 are the TKE chain's,
+        // free until it.
+        ShCol ad1 = SHWS_AT(wsb, 40, wskp);
+        ShCol fkv = SHWS_AT(wsb, 41, wskp);
+        for (int k = 1; k <= kte; ++k) {
+            ad1[k] = ad[k];
+            ad[k] = ad[k] - SH8_BEPT(a_u, k) * dt2;
+            ad1[k] = ad1[k] - SH8_BEPT(a_v, k) * dt2;
+            r1[k] = r1[k] + SH8_BEPT(b_u, k) * dt2;
+            r2[k] = r2[k] + SH8_BEPT(b_v, k) * dt2;
+        }
+        sh_tridi_factor(al, ad, au, fkk, lau, kte);
+        sh_tridi_solve(al, fkk, lau, r1, kte);
+        fkv[1] = 1.0f / ad1[1];
+        for (int k = 2; k <= kte; ++k)
+            fkv[k] = 1.0f / (ad1[k] - al[k - 1] * lau[k - 1]);
+        sh_tridi_solve(al, fkv, lau, r2, kte);
+    } else {
+        for (int k = 1; k <= kte; ++k) {
+            r1[k] = r1[k] + bep0 * dt2;
+            r2[k] = r2[k] + bep0 * dt2;
+        }
+        sh_tridi_factor(al, ad, au, fkk, lau, kte);
+        sh_tridi_solve(al, fkk, lau, r1, kte);
+        sh_tridi_solve(al, fkk, lau, r2, kte);
     }
-    sh_tridi_factor(al, ad, au, fkk, lau, kte);
-    sh_tridi_solve(al, fkk, lau, r1, kte);
-    sh_tridi_solve(al, fkk, lau, r2, kte);
     // r3 holds dishxi(kts..kte+1), zeroed above (:503).
     real uflux = 0.0f, vflux = 0.0f;
     for (int k = kte; k >= 1; --k) {             // :1296-1318
@@ -1118,6 +1193,9 @@ void shinhong480_column_body(
 #undef SH8_THLIX
 #undef SH8_THLIX480
 #undef SH8_THLIX481
+#undef SH8_SFK
+#undef SH8_VLK
+#undef SH8_BEPT
 #undef SH8_THLVX
 #undef SH8_QCI
 #undef SH8_RHOX2
@@ -1143,14 +1221,31 @@ void shinhong480_column_body(
 // topo_wind = 0: ctopo = ctopo2 = 1, WRF's arrays when the option is off.
 extern "C" __global__
 void shinhong480_column(SH8_PARAMS) {
-    shinhong480_column_body<false>(SH8_ARGS, nullptr, nullptr);
+    shinhong480_column_body<false>(SH8_ARGS, nullptr, nullptr, Sh8Bep<>{});
 }
 
 // topo_wind = 1 or 2.
 extern "C" __global__
 void shinhong480_column_topo(SH8_PARAMS, const real *ctopo,
                              const real *ctopo2) {
-    shinhong480_column_body<true>(SH8_ARGS, ctopo, ctopo2);
+    shinhong480_column_body<true>(SH8_ARGS, ctopo, ctopo2, Sh8Bep<>{});
+}
+
+// sf_urban_physics = 2 or 3 (flag_bep): the BEP/BEP+BEM terms, (nz, ny, nx)
+// each (sf_bep may be (nz+1, ny, nx)), and frc_urb2d (ny, nx).  topo_wind
+// does not combine with BEP in this build (woof.config refuses it).
+extern "C" __global__
+void shinhong480_column_bep(SH8_PARAMS,
+                            const real *a_u_bep, const real *a_v_bep,
+                            const real *a_t_bep, const real *a_q_bep,
+                            const real *b_u_bep, const real *b_v_bep,
+                            const real *b_t_bep, const real *b_q_bep,
+                            const real *sf_bep, const real *vl_bep,
+                            const real *frc_urb2d) {
+    auto bep = make_sh8_bep(a_u_bep, a_v_bep, a_t_bep, a_q_bep, b_u_bep,
+                            b_v_bep, b_t_bep, b_q_bep, sf_bep, vl_bep,
+                            frc_urb2d);
+    shinhong480_column_body<false, true>(SH8_ARGS, nullptr, nullptr, bep);
 }
 
 // Non-finite census of the launcher's float outputs, one bit per output in

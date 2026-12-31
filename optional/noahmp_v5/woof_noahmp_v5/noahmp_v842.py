@@ -63,6 +63,8 @@ SCHEME_FIELDS = {("diag_physics", "sr"): "config_microp_scheme", ("diag_physics"
                  ("diag_physics", "snowncv"): "config_microp_scheme",
                  ("diag_physics", "graupelncv"): "config_microp_scheme",
                  ("diag_physics", "raincv"): "config_convection_scheme"}
+#: the frozen grid-scale amounts a microphysics without snow or graupel (Kessler) leaves unallocated
+NO_FROZEN_FIELDS = (("diag_physics", "snowncv"), ("diag_physics", "graupelncv"))
 
 KERNELS = r"""
 struct NmpV842Args { NoahmpIOType io; NmpPools pools; };
@@ -385,6 +387,10 @@ def _pool_fields(get, configs, *, entries, tree: str = TREE) -> dict:
         if a is None:
             selector = SCHEME_FIELDS.get((row["pool"], row["field"]))
             if selector is not None and str(configs[selector]) == "off":
+                continue
+            if (row["pool"], row["field"]) in NO_FROZEN_FIELDS:
+                # a microphysics with no snow or graupel (Kessler): no Registry package allocates the field and
+                # MPAS reads an unallocated array; the zero arena words are the snow and graupel it makes
                 continue
             if row["pool"] == "mesh" and row["field"] in ("soilcomp", "soilcl1", "soilcl2", "soilcl3", "soilcl4") \
                     and int(configs["config_noahmp_iopt_soil"]) <= 1:

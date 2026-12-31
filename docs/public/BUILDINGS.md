@@ -421,10 +421,48 @@ Only the share moves, and it falls steadily as the grid coarsens. The
 resolved share of frontal area is 0.70 at 50 m (32 buildings) and 0.39
 at 100 m (13). From 150 m on it is 0: no building there is 300 m across.
 
-On the same domain, a column whose buildings are all resolved has no
-sub-grid building left (`HGT_URB2D = 0`). On an urban land-use column the
-canopy scheme then falls back to its URBPARM table morphology, as WRF does
-for such a column. Name both files on one domain only with that in mind.
+A column whose buildings are all resolved has no sub-grid building left
+(`HGT_URB2D = 0`). On an urban land-use column, `urban_var_init` would then
+fall back to the URBPARM table morphology, and the table's buildings would
+sit on top of the resolved ones. `urban_scale_opt = 2` (below) runs the
+pair without that fallback.
+
+### One scheme per column (`urban_scale_opt`)
+
+`urban_scale_opt` (per domain, opt-in, needs `sf_urban_physics = 1`, `2`
+or `3`) makes each column's buildings the business of one scheme
+(`woof/core/urban_scale.py`):
+
+- `urban_scale_opt = 1` is the per-domain rule.
+  - A domain whose larger spacing is above `urban_scale_dx_m` (default and
+    maximum 500 m) runs the canopy scheme alone on `urban_param_file`, and
+    obstacles are refused there.
+  - A domain at or below the threshold runs the obstacles alone on
+    `obstacle_file`, and `urban_param_file` is refused there. The canopy
+    scheme still runs tree-wide, but it gets `FRC_URB2D = 0` on every
+    column where the obstacle product has a building, so the column is
+    the natural surface under resolved buildings.
+- `urban_scale_opt = 2` runs one split's two halves on one domain: the
+  resolved product in `obstacle_file` and the sub-grid product in
+  `urban_param_file`. The receipts' pair ids and roles must match. A
+  column whose buildings are all resolved gets `FRC_URB2D = 0`. A column
+  with any sub-grid building keeps its urban fraction and its sub-grid
+  morphology.
+
+The fractions are set once on the host when the urban model initialises,
+on CUDA and Metal alike. The canopy kernels are unchanged, since they
+already run nothing on a column with no urban fraction. Both limits are
+the single-scheme runs word for word (`tests/test_urban_scale.py`, 3
+physics steps). With nothing resolved, option 2 equals the canopy scheme
+alone on the unsplit product, and so does option 1 above its threshold.
+With everything resolved, option 2 equals option 1 below its threshold.
+Urban land-use columns where the product has no building keep WRF's table
+morphology in every case, as `urban_param_file` alone does.
+
+Limits. `sf_urban_physics` is a tree-wide key, so BEP and BEP+BEM (which
+need a PBL scheme) still cannot run on a tree whose LES nests have none.
+Under option 1, such a tree uses the single-layer UCM. The obstacles
+exchange heat only through `obstacle_heat_opt`.
 
 ## Resolved obstacles in the model (`obstacle_opt = 1`)
 
@@ -617,6 +655,83 @@ stay so. It is also still changing at 10 minutes. In 3-D
 (`run(heat=..., rows=20, noise=0.05, minutes=30, average_minutes=20)`: 40 m
 of street, a random start of 0.05 m/s) a heated windward wall no longer
 weakens the vortex; the table under the hex dycore below has the numbers.
+
+### Live surfaces: the facet energy balance (`obstacle_heat_opt = 2`)
+
+`obstacle_heat_opt = 2` (woof's own, WRF route, per domain) gives every
+heated surface of option 1 a live temperature. Each surface is a *facet*: a
+skin node and a slab of four equal layers behind it (five nodes, the last
+the inside surface).
+
+```toml
+[[domain]]
+obstacle_opt = 1
+obstacle_file = "buildings_d03.nc"
+obstacle_heat_opt = 2
+obstacle_wall_temperature = 293.0     # K, every facade's start
+obstacle_roof_temperature = 293.0     # K, every roof's start
+obstacle_indoor_temperature = 295.0   # K, the indoor air behind every facet
+obstacle_wall_material = "brick"      # default concrete
+obstacle_roof_material = "asphalt"    # default concrete
+```
+
+- **Materials** (`woof.core.obstacle_facets.MATERIALS`): concrete, brick,
+  stone, asphalt and wood, each with a slab thickness, conductivity,
+  volumetric heat capacity, albedo and emissivity (dry values from Oke 1987,
+  *Boundary Layer Climates*).
+- **Air side**: the Louis (1979) wall function. Roofs use BEP+BEM's
+  `flux_flat` with its stability functions over half the cell height, as
+  option 1 does. Facades use the same law, neutral (buoyancy acts along a
+  wall, not across it), over half the wall-normal spacing, with the wind
+  along the wall (v and w on an x facade, u and w on a y facade).
+- **Inside**: the inside surface exchanges heat with the indoor air through
+  ISO 6946's interior surface coefficients (1/0.13 W m-2 K-1 on walls,
+  1/0.10 on roofs).
+- **Conduction**: one backward-Euler step per model step, after the last RK
+  stage, from that stage's air-side flux. That is the flux the air took
+  over the whole step, so the heat the air gains is the heat the facets give
+  up. Each slab stores exactly the heat its two surfaces take (the rows of
+  its tridiagonal system telescope). The temperatures are float32 pairs,
+  because one step's increment is often far below one float32 word of
+  300 K.
+
+The shortwave and longwave terms are in the step (`q_sw`, `lw_in`) but are
+zero until the radiation coupling lands; until then a facet sees only the
+air and the indoor air.
+
+The facets are checkpointed as records keyed by face, `(global mass-cell
+index) * 5 + slot` (slots x-, x+, y-, y+, roof), sorted by key, in the
+`facets/` namespace. The key names a face of the whole domain, not a rank's
+window, so records from any rank layout gather to the same bytes
+(`obstacle_facets.gather`). A resume installs them by key and refuses
+records of other faces. Obstacles still run resident only, so a two-rank
+facet run waits for multi-card obstacles.
+
+Exact mode refuses the option by name, because WRF has no resolved-building
+energy balance to match; correct mode runs it. The hex mesh refuses it by
+name (it takes options 0 and 1). Off, nothing is imported and runs are
+unchanged. Two kernels (`kernels/obstacle_facets.cu`, CUDA and Metal,
+rounding to nearest with no contraction) run one thread per heated cell and
+one per facet.
+
+**Checks** (`tests/test_obstacle_facets.py`, CUDA and Metal):
+
+- Four layers with 100 W m-2 into a 0.3 m concrete slab, insulated inside:
+  after 100 h the profile about its mean matches the analytic quasi-steady
+  profile `(Q D / k)(1/3 - x/D + x^2 / 2D^2)` and the mean warms at
+  `Q / (C D)`. Forty layers match the Fourier series of the transient at
+  5.6 h.
+- With every surface term on, each slab's change of heat content equals
+  `dt (q_surf + q_inside)` to a relative 1e-4.
+- The heated canyon (`obstacle_canyon.run_facets`, H/W = 1, the leeward
+  wall's facets started 10 K above the air, one minute, RTX 3070): wall
+  flux 52 W m-2 and skin cooling 0.04 K. The slabs' heat change matches
+  their surface fluxes to 5e-8, and the air's theta gain matches the
+  facets' heat to 0.988, as option 1's air side does.
+- With no buildings the run steps to the words of the run without
+  obstacles. A checkpoint continues to the words of the unbroken run, the
+  facet records included, and records split over two column windows (each
+  holding the other's edge column) gather to the one-rank bytes.
 
 ### On the hex (MPAS) dycore
 

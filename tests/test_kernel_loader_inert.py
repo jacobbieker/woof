@@ -151,6 +151,8 @@ _EXPECTED_HEADERS = {
     "smag2d_vd_s_multi": ("glibc_flt32.cuh", "smag2d.cu"),
     # The opt-in obstacle diffusion closure composes smag2d.cu (a new unit).
     "obstacle_diffusion": ("glibc_flt32.cuh", "smag2d.cu"),
+    # The opt-in facet energy balance composes obstacle_heat.cu (a new unit).
+    "obstacle_facets": ("glibc_flt32.cuh", "obstacle_heat.cu"),
     "lin":("glibc_flt32.cuh", "lin_support.cuh", "lin_wrf.cuh"),
     "lin_refl": ("refl.cu",),
     # Goddard 2017 radiation (ra_lw/ra_sw_physics = 5): a new unit.
@@ -710,7 +712,8 @@ def test_allow_listed_headers_exist_and_translation_units_are_explicit():
                 ("smag2d_uv_faces", "smag2d.cu"),
                 ("smag2d_tke_faces", "smag2d.cu"),
                 ("smag2d_vd_s_multi", "smag2d.cu"),
-                ("obstacle_diffusion", "smag2d.cu")), (
+                ("obstacle_diffusion", "smag2d.cu"),
+                ("obstacle_facets", "obstacle_heat.cu")), (
                 "only the explicitly reused initialization and scalar units may supply a .cu header")
 
 

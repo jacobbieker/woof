@@ -2010,6 +2010,9 @@ class RunConfig:
     #: University of Cologne dust scheme's emission model under
     #: dust_opt = 4: 1 Shao (2001), 2 Shao (2004), 3 Shao (2011).
     dust_schme: int = _config_field(default=2, kw_only=True)
+    #: WRF ``&chem n2o5_hetchem`` (registry.chem, default 0): MOSAIC's N2O5 heterogeneous uptake (0 off, 1 with
+    #: Cl-, 2 without), read only by the CBMZ_MOSAIC_4BIN set's aerosol.mosaic (the PNNL opt-in).
+    n2o5_hetchem: int = _config_field(default=0, kw_only=True)
     # The WRF v4.7.1 fire (SFIRE) namelist, appended keyword-only so the
     # positional API and the order of every field above are unchanged.
     # Names, types and defaults are woof.sfire_config.FireRunFields'
@@ -3549,6 +3552,36 @@ class RunConfig:
     # tripping).
     box_perturbation_intensity: float = _config_field(
         default=0.0, kw_only=True)
+    # Appended last.  One building map at every scale (woof.core.urban_scale;
+    # docs/public/BUILDINGS.md), woof's own option, default OFF: 0 runs no new
+    # code.  1 = the per-domain rule: a domain coarser than urban_scale_dx_m
+    # (the larger of dx, dy) gives its buildings to the urban canopy scheme
+    # (urban_param_file, no obstacles); a finer one to the resolved
+    # obstacles (obstacle_file, no urban_param_file), and the canopy scheme
+    # there runs no urban fraction (FRC_URB2D = 0) on the columns where the
+    # obstacle product has buildings.  2 = the grey-zone split of one
+    # product (woof buildings --split-resolved): obstacle_file is its
+    # resolved half, urban_param_file its sub-grid half (one pair), and
+    # FRC_URB2D = 0 where every building is resolved.
+    urban_scale_opt: int = _config_field(default=0, kw_only=True)
+    urban_scale_dx_m: float = _config_field(default=500.0, kw_only=True)
+    # FQ44: Shin-Hong under BEP/BEP+BEM (bl_pbl_physics = 11,
+    # sf_urban_physics = 2 or 3, shinhong_version "wrf_480"/"wrf_481")
+    # removes the whole of its own first-level drag, so the drag enters
+    # once, through a_u_bep/a_v_bep, where the BEP couple folded the rural
+    # share in.  WRF's bl_shinhong.F90:1560 removes only the urban share,
+    # applying the rural drag twice on every column that is not wholly
+    # urban (kernels/shinhong_480.cu, SH8_BEP_RURAL_DRAG).  Off is WRF's.
+    shinhong_bep_rural_drag: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    # Appended last (keyword-only).  The facet energy balance of
+    # obstacle_heat_opt = 2 (woof.core.obstacle_facets, woof's own option;
+    # correct mode only): the indoor air temperature behind every facet
+    # (K; 0 = unset, required by option 2) and the facades' and roofs'
+    # materials from woof.core.obstacle_facets.MATERIALS ("" = concrete).
+    obstacle_indoor_temperature: float = _config_field(default=0.0, kw_only=True)
+    obstacle_wall_material: str = _config_field(default="", kw_only=True)
+    obstacle_roof_material: str = _config_field(default="", kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -4674,7 +4707,11 @@ URBAN_LAND_SURFACE_SCHEMES = (2, 4)
 #: the column totals of the urban heat, moisture and momentum exchange,
 #: deposited at the first level instead of distributed over the building
 #: heights.  tools/keps_wrf461_oracle proves the unread terms word for word.
-URBAN_BEP_PBL_SCHEMES = (1, 2, 8, 17)
+#: Shin-Hong (11) takes the BEP terms from WRF 4.8.0 on (physics_mmm
+#: bl_shinhong.F90 flag_bep, module_pbl_driver.F:1351-1356), so it is
+#: admitted at shinhong_version "wrf_480"/"wrf_481" (kernels/shinhong_480.cu
+#: shinhong480_column_bep); the 4.6.1/4.7.1 scheme has no BEP arm.
+URBAN_BEP_PBL_SCHEMES = (1, 2, 8, 11, 17)
 #: WRF's only admitted ``num_urban_hi`` in this build.
 URBAN_HEIGHT_BINS = 15
 
@@ -4795,13 +4832,25 @@ def validate_urban_config(cfg) -> None:
         if pbl not in URBAN_BEP_PBL_SCHEMES:
             raise ConfigurationRefused(
                 f"sf_urban_physics={option} (BEP{'+BEM' if option == 3 else ''})"
-                f" needs bl_pbl_physics=1 (YSU), 2 (MYJ), 8 (BouLac) or 17 (K-epsilon), "
+                f" needs bl_pbl_physics=1 (YSU), 2 (MYJ), 8 (BouLac), 11 "
+                f"(Shin-Hong) or 17 (K-epsilon), "
                 f"got bl_pbl_physics={pbl}: BEP injects its drag, heat and "
                 "TKE sources through the PBL implicit solve or, for "
                 "K-epsilon, through the grid-blended surface fluxes. "
-                "Other PBL schemes would drop them. Select "
-                "bl_pbl_physics=1, 2, 8 or 17, or set sf_urban_physics=1 (the "
-                "single-layer UCM feeds any PBL through its surface fluxes).")
+                "Other PBL schemes would drop them (WRF 4.8.1's MYNN takes "
+                "no BEP terms). Select "
+                "bl_pbl_physics=1, 2, 8, 11 or 17, or set sf_urban_physics=1 "
+                "(the single-layer UCM feeds any PBL through its surface "
+                "fluxes).")
+        if pbl == 11 and getattr(cfg, "shinhong_version",
+                                 "wrf_481") == "wrf_461":
+            raise ConfigurationRefused(
+                f"sf_urban_physics={option} with bl_pbl_physics=11 and "
+                "shinhong_version=wrf_461: the WRF 4.6.1/4.7.1 Shin-Hong "
+                "(module_bl_shinhong.F) has no BEP arm, so the building "
+                "drag, heat and moisture sources would be dropped. WRF "
+                "4.8.0 added it; select shinhong_version=wrf_481 or "
+                "wrf_480.")
     if not urban_model_in_build(option):
         raise ConfigurationRefused(
             f"sf_urban_physics={option}: option {option}'s kernel is not in "
@@ -7616,7 +7665,8 @@ CHEM_RUN_FIELDS = (
     "aerosol_mp_coupling", "simple_dir_fdb", "enh_vermix", "flam_part",
     "aer_drydep_opt", "photdt", "so2so4_qc_threshold",
     "inventory_temporal_profiles", "fire_diurnal_profile", "bio_emiss_opt",
-    "bioemdt", "bio_emiss_input", "conv_tr_wetscav", "conv_tr_aqchem", "dust_schme")
+    "bioemdt", "bio_emiss_input", "conv_tr_wetscav", "conv_tr_aqchem", "dust_schme",
+    "n2o5_hetchem")
 
 #: Every RunConfig field of the fire (SFIRE) block, in declaration order,
 #: appended keyword-only after CHEM_RUN_FIELDS: inert while ``ifire`` is 0
@@ -9611,6 +9661,14 @@ def validate_chem_config(cfg) -> None:
         table = load_chem_table(cfg)
     except ChemTableError as error:
         raise ConfigurationRefused(str(error)) from error
+    n2o5 = getattr(cfg, "n2o5_hetchem", 0)
+    if isinstance(n2o5, bool) or n2o5 not in (0, 1, 2):
+        raise ConfigurationRefused(f"n2o5_hetchem must be 0, 1 or 2 (WRF's integer), got {n2o5!r}.")
+    if n2o5 and not table.rows_for("aerosol.mosaic"):
+        raise ConfigurationRefused(
+            f"n2o5_hetchem = {n2o5} switches MOSAIC's N2O5 heterogeneous uptake, and this selection "
+            f"({list(sets)}) runs no MOSAIC aerosol (aerosol.mosaic, the CBMZ_MOSAIC_4BIN set): the switch would "
+            "do nothing.  Next: set it to 0.")
     photdt = getattr(cfg, "photdt", 0.0)
     if isinstance(photdt, bool) or not isinstance(photdt, (int, float)) \
             or not math.isfinite(photdt):
@@ -10258,6 +10316,67 @@ OBSTACLE_HEAT_RUN_DEFAULTS = {
 
 #: The obstacle diffusion closure key at its default (appended last, off).
 OBSTACLE_DIFFUSION_RUN_DEFAULTS = {"obstacle_diffusion_opt": 0}
+#: The one-map urban scale keys at their defaults (appended last, off).
+URBAN_SCALE_RUN_DEFAULTS = {"urban_scale_opt": 0, "urban_scale_dx_m": 500.0}
+
+
+def _validate_urban_scale(cfg: RunConfig) -> None:
+    """The opt-in one-map urban scale rule's refusals (woof.core.urban_scale)."""
+    option = cfg.urban_scale_opt
+    if type(option) is not int or option not in (0, 1, 2):
+        raise ConfigurationRefused(
+            f"urban_scale_opt must be 0 (off), 1 (one scheme per domain by "
+            f"urban_scale_dx_m) or 2 (grey-zone split pair), got {option!r}")
+    threshold = cfg.urban_scale_dx_m
+    if (isinstance(threshold, bool) or not isinstance(threshold, (int, float))
+            or not math.isfinite(threshold)
+            or not 0.0 < threshold <= OBSTACLE_MAX_DX_M):
+        raise ConfigurationRefused(
+            f"urban_scale_dx_m must be a number in (0, {OBSTACLE_MAX_DX_M:g}] "
+            f"m (obstacles resolve buildings only up to "
+            f"{OBSTACLE_MAX_DX_M:g} m), got {threshold!r}")
+    if option != 1 and threshold != URBAN_SCALE_RUN_DEFAULTS["urban_scale_dx_m"]:
+        raise ConfigurationRefused(
+            "urban_scale_dx_m is set but urban_scale_opt != 1: the threshold "
+            "would be silently ignored; set urban_scale_opt = 1 or drop it")
+    if not option:
+        return
+    if not int(getattr(cfg, "sf_urban_physics", 0) or 0):
+        raise ConfigurationRefused(
+            f"urban_scale_opt = {option} shares the buildings between the "
+            "urban canopy scheme and the resolved obstacles, but "
+            "sf_urban_physics = 0 runs no canopy scheme; set "
+            "sf_urban_physics = 1, 2 or 3 or drop urban_scale_opt")
+    spacing = max(float(cfg.dx), float(cfg.dy))
+    has_obstacles = cfg.obstacle_opt in (1, 2)
+    has_map = bool(cfg.urban_param_file)
+    if option == 1 and spacing > threshold:
+        if has_obstacles or not has_map:
+            raise ConfigurationRefused(
+                f"urban_scale_opt = 1: this domain's spacing {spacing:g} m is "
+                f"above urban_scale_dx_m = {threshold:g} m, so its buildings "
+                "are sub-grid and belong to the canopy scheme alone: name the "
+                "product in urban_param_file and set obstacle_opt = 0")
+    elif option == 1:
+        if not has_obstacles or has_map:
+            raise ConfigurationRefused(
+                f"urban_scale_opt = 1: this domain's spacing {spacing:g} m is "
+                f"at or below urban_scale_dx_m = {threshold:g} m, so its "
+                "buildings are resolved and belong to the obstacles alone: "
+                "set obstacle_opt = 1 or 2 with obstacle_file and drop "
+                "urban_param_file")
+    elif not (has_obstacles and has_map):
+        raise ConfigurationRefused(
+            "urban_scale_opt = 2 runs the two halves of one grey-zone split "
+            "(woof buildings --split-resolved): the resolved product in "
+            "obstacle_file with obstacle_opt = 1 or 2, the sub-grid product "
+            "in urban_param_file")
+
+
+#: The facet energy balance keys at their defaults (appended last, unset).
+OBSTACLE_FACET_RUN_DEFAULTS = {"obstacle_indoor_temperature": 0.0,
+                               "obstacle_wall_material": "",
+                               "obstacle_roof_material": ""}
 
 #: The nest-edge log-law share keys at their defaults (appended last, off).
 NEST_LOGLAW_RUN_DEFAULTS = {"nest_loglaw_fill": 0, "nest_loglaw_z0": 0.1}
@@ -10296,10 +10415,12 @@ OBSTACLE_SURFACE_TEMPERATURE_K = (150.0, 400.0)
 def _validate_obstacle_heat(cfg: RunConfig) -> None:
     """The opt-in obstacle heat exchange's refusals (woof.core.obstacles)."""
     option = cfg.obstacle_heat_opt
-    if type(option) is not int or option not in (0, 1):
+    if type(option) is not int or option not in (0, 1, 2):
         raise ConfigurationRefused(
-            f"obstacle_heat_opt must be 0 (off) or 1 (prescribed facade and "
-            f"roof temperatures), got {option!r}")
+            f"obstacle_heat_opt must be 0 (off), 1 (prescribed facade and "
+            f"roof temperatures) or 2 (the facet energy balance), got "
+            f"{option!r}")
+    _validate_obstacle_facets(cfg)
     names = ("obstacle_wall_temperature", "obstacle_roof_temperature")
     for name in names:
         value = getattr(cfg, name)
@@ -10317,15 +10438,55 @@ def _validate_obstacle_heat(cfg: RunConfig) -> None:
         return
     if cfg.obstacle_opt not in (1, 2):
         raise ConfigurationRefused(
-            "obstacle_heat_opt = 1 heats the resolved obstacles' surfaces, "
-            "which needs obstacle_opt = 1 or 2")
+            f"obstacle_heat_opt = {option} heats the resolved obstacles' "
+            "surfaces, which needs obstacle_opt = 1 or 2")
     low, high = OBSTACLE_SURFACE_TEMPERATURE_K
     for name in names:
         value = getattr(cfg, name)
         if not low <= value <= high:
             raise ConfigurationRefused(
-                f"obstacle_heat_opt = 1 needs {name} in [{low:g}, {high:g}] "
-                f"K, got {value!r}")
+                f"obstacle_heat_opt = {option} needs {name} in [{low:g}, "
+                f"{high:g}] K, got {value!r}")
+
+
+def _validate_obstacle_facets(cfg) -> None:
+    """The facet energy balance's refusals (obstacle_heat_opt = 2,
+    woof.core.obstacle_facets)."""
+    option = cfg.obstacle_heat_opt
+    indoor = getattr(cfg, "obstacle_indoor_temperature", 0.0)
+    materials = {name: getattr(cfg, name, "")
+                 for name in ("obstacle_wall_material", "obstacle_roof_material")}
+    if (isinstance(indoor, bool) or not isinstance(indoor, (int, float))
+            or not math.isfinite(indoor)):
+        raise ConfigurationRefused(
+            f"obstacle_indoor_temperature must be a number (K), got {indoor!r}")
+    if option != 2:
+        named = [name for name, value in (
+            ("obstacle_indoor_temperature", indoor), *materials.items())
+            if value != OBSTACLE_FACET_RUN_DEFAULTS[name]]
+        if named:
+            raise ConfigurationRefused(
+                f"{', '.join(named)} set but obstacle_heat_opt = {option}: "
+                "the facet setting would be silently ignored; set "
+                "obstacle_heat_opt = 2 or drop it")
+        return
+    from woof.core.obstacle_facets import MATERIALS
+    for name, value in materials.items():
+        if not isinstance(value, str) or (value and value not in MATERIALS):
+            raise ConfigurationRefused(
+                f"{name} must be one of {sorted(MATERIALS)} (or unset for "
+                f"concrete), got {value!r}")
+    low, high = OBSTACLE_SURFACE_TEMPERATURE_K
+    if not low <= indoor <= high:
+        raise ConfigurationRefused(
+            f"obstacle_heat_opt = 2 needs obstacle_indoor_temperature in "
+            f"[{low:g}, {high:g}] K, got {indoor!r}")
+    if _correct_mode.resolution_of(cfg).mode == _correct_mode.PHYSICS_MODE_EXACT:
+        raise ConfigurationRefused(
+            "obstacle_heat_opt = 2 (the facet energy balance on resolved "
+            "obstacles) is woof's own physics with no WRF reference, so exact "
+            "mode (physics.mode = 'exact', or a strict GPUWM_WRF_EXACT=1 "
+            "process) refuses it; run correct mode, or obstacle_heat_opt = 1")
 
 
 def _validate_obstacle_diffusion(cfg: RunConfig) -> None:
@@ -11784,6 +11945,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             "2 m values, so an unknown name cannot select either.")
     _validate_obstacles(cfg)
     _validate_nest_loglaw(cfg)
+    _validate_urban_scale(cfg)
     if type(cfg.gf_deep_rain_evaporation_booking) is not bool:
         raise ConfigurationRefused(
             "gf_deep_rain_evaporation_booking must be true or false")

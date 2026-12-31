@@ -1165,6 +1165,11 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     "run.obstacle_roof_temperature",
     "run.obstacle_diffusion_opt",
     "run.nest_loglaw_fill", "run.nest_loglaw_z0",
+    # The one-map urban scale rule: read when the physics initialises the
+    # urban model, never by preparation.
+    "run.urban_scale_opt", "run.urban_scale_dx_m",
+    "run.obstacle_indoor_temperature", "run.obstacle_wall_material",
+    "run.obstacle_roof_material",
     # The gridded urban morphology (woof.core.urban_param): read when the
     # physics initialises the urban model, never by preparation, so one
     # prepared bundle serves a run with and without it.  The restart
@@ -1201,6 +1206,8 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # The UoC dust model is read by the chem step's dust process only
     # (woof/core/chem_dust.py); preparation never reads it.
     "run.dust_schme",
+    # MOSAIC's N2O5 uptake switch is read by the chem step only (woof/core/chem_mosaic.py).
+    "run.n2o5_hetchem",
     # Snow light-absorbing particles (clean-snicar-lap) are read by the
     # Noah-MP radiation stage only; preparation never reads them.
     "run.snicar_lap_opt", "run.snicar_lap_table", "run.snicar_lap_series",
@@ -1368,6 +1375,9 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # The eclipse dimming of the shortwave schemes WRF hands no obscur
     # (FQ32): step-time radiation; preparation never reads it.
     "run.eclipse_dims_every_shortwave",
+    # Shin-Hong's rural drag under BEP (FQ44): step-time PBL physics;
+    # preparation never reads it.
+    "run.shinhong_bep_rural_drag",
     # cycling decides only what the first MYNN call keeps from the loaded
     # start; preparation computes nothing from it.
     "run.cycling",

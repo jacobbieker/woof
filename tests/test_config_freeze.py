@@ -381,6 +381,24 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     assert names.index("wtddt")==names.index("opt_tdrn")+1
     names.remove("wtddt")
     from woof import correct_mode as _cm32
+    # The opt-in facet energy balance's keys (woof.core.obstacle_facets),
+    # appended last, unset.
+    from woof.config import OBSTACLE_FACET_RUN_DEFAULTS
+    for name in reversed([*OBSTACLE_FACET_RUN_DEFAULTS]):
+        assert names.pop() == name
+        field = RunConfig.__dataclass_fields__[name]
+        assert field.kw_only and field.default == OBSTACLE_FACET_RUN_DEFAULTS[name]
+    # Shin-Hong's rural drag under BEP (finding FQ44), appended last.
+    assert names.pop() == "shinhong_bep_rural_drag"
+    assert RunConfig.__dataclass_fields__["shinhong_bep_rural_drag"].default is _cm32.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["shinhong_bep_rural_drag"].kw_only
+    # The opt-in one-map urban scale rule (woof.core.urban_scale), appended
+    # last, off.
+    from woof.config import URBAN_SCALE_RUN_DEFAULTS
+    for name in reversed([*URBAN_SCALE_RUN_DEFAULTS]):
+        assert names.pop() == name
+        field = RunConfig.__dataclass_fields__[name]
+        assert field.kw_only and field.default == URBAN_SCALE_RUN_DEFAULTS[name]
     # The LES-nest box perturbation keys, appended last, opt-in ("off").
     box = ["box_perturbation", "box_perturbation_seed", "box_perturbation_faces",
            "box_perturbation_layers", "box_perturbation_offset",
@@ -1371,6 +1389,8 @@ def _check_frozen_defaults(actual):
     assert actual.pop("lbc_outflow") == "model"
     # The AFWA turbulence diagnostics, output only, appended off.
     assert actual.pop("afwa_turb_opt") == 0
+    # Shin-Hong's rural drag under BEP (FQ44).
+    assert actual.pop("shinhong_bep_rural_drag") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # The LES-nest box perturbation, appended off.
     from woof.config import RunConfig as _RC
     for name in [n for n in list(actual) if n.startswith("box_perturbation")]:
@@ -1378,8 +1398,14 @@ def _check_frozen_defaults(actual):
     # The opt-in nest-edge log-law share, off.
     for field, value in __import__("woof.config", fromlist=["x"]).NEST_LOGLAW_RUN_DEFAULTS.items():
         assert actual.pop(field) == value, field
+    # The opt-in facet energy balance's keys, unset.
+    for field, value in __import__("woof.config", fromlist=["x"]).OBSTACLE_FACET_RUN_DEFAULTS.items():
+        assert actual.pop(field) == value, field
     # The opt-in obstacle diffusion closure, off.
     assert actual.pop("obstacle_diffusion_opt") == 0
+    # The opt-in one-map urban scale rule, off.
+    for field, value in __import__("woof.config", fromlist=["x"]).URBAN_SCALE_RUN_DEFAULTS.items():
+        assert actual.pop(field) == value, field
     # KF's convective snow ratio for Noah (FQ27).
     assert actual.pop("kf_convective_snow_ratio") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # The eclipse dimming of the shortwave WRF leaves undimmed (FQ32).
