@@ -5914,10 +5914,22 @@ OSM; GeoJSON or GeoParquet) into per-cell building statistics on the model
 grid. These are plan and frontal area indices, a height histogram, and
 WRF's NUDAPT `URB_PARAM` block. Each source's licence and attribution
 travel with the file. `woof buildings` builds the product for one
-domain of a WPS namelist. Footprints are read from local files, or
+domain of a WPS namelist. By default its heights come only from sources
+that are not ODbL (`--heights auto`): national lidar where published
+(Scottish Public Sector LiDAR and the Environment Agency LIDAR Composite,
+Open Government Licence v3.0), then GEM-15 (CC BY 4.0), then GHSL
+BUILT-H/BUILT-S (CC BY 4.0), each filling only what the one before left
+unknown; `--heights` picks one source alone, `--heights 3dbag` reads the
+Netherlands' 3DBAG footprints with heights (CC BY 4.0), and `--ndsm` adds
+your own surface and terrain models (for example from USGS 3DEP) first.
+Before December 2026 the default heights were GEM-15 alone
+(`--heights gem15`), so default products change where lidar is published
+or GEM-15 has holes. Footprints are read from local files, or
 fetched for the domain from the public Overture Maps release
 (`--overture`, anonymous S3, cached, ODbL-1.0 with per-record source
-licences recorded; `--offline` uses the cache only). `--overture` also
+licences recorded; `--offline` uses the cache only). Overture, Microsoft
+and OSM footprints are ODbL 1.0 and are read only with `--allow-odbl`,
+which puts their attribution in the product. `--overture` also
 fetches Overture's `building_part` rows (`--no-overture-parts` to skip),
 which carry the setbacks, crowns and spires that a podium-height building
 row lacks, and `--tall-bins` keeps 20 m height bins above 300 m (off by
@@ -8322,8 +8334,11 @@ carry none of the following. Each is off until selected:
 - X1's ocean init uses ETOPO 2022 (NOAA NCEI, doi:10.25921/fd45-gt74, public
   domain) and HYCOM GOFS 3.1 (credit the HYCOM consortium); both are fetched
   to a cache, never shipped.
-- Building footprints from Overture, Microsoft and OSM are ODbL-1.0; a
-  derived buildings file must carry their attribution.
+- Building footprints from Overture, Microsoft and OSM are ODbL-1.0 and
+  are read only with `woof buildings --allow-odbl`; a derived buildings
+  file must carry their attribution. The default building heights
+  (national lidar under OGL v3.0, GEM-15 and GHSL under CC BY 4.0) are
+  not ODbL.
 
 ## Install on a Mac
 
