@@ -21,7 +21,7 @@ from woof.core.fp32_ulp import fp32_ulp_distance
 
 ORACLE_ROOT = Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles" / "chem"
 
-_KINDS = {"f4": np.dtype("<f4"), "i4": np.dtype("<i4")}
+_KINDS = {"f4": np.dtype("<f4"), "f8": np.dtype("<f8"), "i4": np.dtype("<i4")}
 
 
 def load_case(case_dir: str | Path) -> dict[str, np.ndarray]:

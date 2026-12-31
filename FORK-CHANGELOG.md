@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- RADM2/RADM2SORG: `bio_emiss_opt = 3` (WRF-Chem's MEGAN v2.04 biogenic emissions, opt-in) on the WRF route, word
+  for word against WRF v4.8.1 `module_bioemi_megan2.F` and `add_biogenics`. It reads the user's `wrfbiochemi_d<nn>`
+  file (from `bio_emiss.exe`) named by the new `bio_emiss_input`; WOOF neither ships nor fetches the data. The hex
+  route refuses it by name. Defaults are unchanged.
 - WRF-Chem `dmsemis_opt = 1` (opt-in): GOCART DMS ocean emission from WRF v4.8.1's public-domain
   `module_gocart_dmsemis.F`, word for word against a WRF v4.8.1 oracle (6 cases: land and water, all three
   transfer-velocity bands, the 12 m layer-wind switch, fractional time step). WRF route and hex `wrf_chem`, CUDA,

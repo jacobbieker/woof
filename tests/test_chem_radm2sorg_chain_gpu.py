@@ -249,9 +249,10 @@ def test_radm2sorg_chain_runs_and_repeats():
     assert np.isfinite(a["ph_no2"]).all() and (a["ph_no2"] > 0).all()
     digest = hashlib.sha256()
     for name in sorted(a):
-        if name == "bio_e_bio":
-            # emission.biogenic's flux plane: all zero with bio_emiss_opt = 0,
-            # and not part of the digest pinned before the process existed.
+        if name in ("bio_e_bio", "megan_e_bio"):
+            # emission.biogenic's and emission.megan's flux planes: all zero
+            # with bio_emiss_opt = 0, and not part of the digest pinned
+            # before the processes existed.
             assert not a[name].any()
             continue
         digest.update(name.encode() + np.ascontiguousarray(a[name]).tobytes())
@@ -283,6 +284,11 @@ def test_radm2sorg_chain_with_biogenics_runs_and_repeats():
         assert np.isfinite(a[row.name]).all() and (a[row.name] >= 0).all(), row.name
     digest = hashlib.sha256()
     for name in sorted(a):
+        if name == "megan_e_bio":
+            # emission.megan's flux plane: all zero with bio_emiss_opt = 1,
+            # and not part of the digest pinned before the process existed.
+            assert not a[name].any()
+            continue
         digest.update(name.encode() + np.ascontiguousarray(a[name]).tobytes())
     print("radm2sorg chain with biogenics sha256", digest.hexdigest())
     assert digest.hexdigest() == CHAIN_BIO_SHA256
