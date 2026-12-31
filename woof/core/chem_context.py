@@ -90,8 +90,8 @@ CHEM_STEP_ORDER = (
     "mixing.vertmx",
     "settling.gocart",
     "convection.grell",
-    "chem.sulfur", "chem.radm2",
-    "aging.gocart", "aerosol.sorgam",
+    "chem.sulfur", "chem.radm2", "chem.cbmz",
+    "aging.gocart", "aerosol.sorgam", "aerosol.mosaic",
     "wetdep.ls",
     "coupling.thompson",
 )

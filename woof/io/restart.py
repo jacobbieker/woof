@@ -3888,6 +3888,10 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # every earlier header ran.
     if values.get("kf_convective_snow_ratio", False) is False:
         values.pop("kf_convective_snow_ratio", None)
+    # Shin-Hong's rural drag under BEP (FQ44): absent while off, which
+    # every earlier header ran.
+    if values.get("shinhong_bep_rural_drag", False) is False:
+        values.pop("shinhong_bep_rural_drag", None)
     # The LES-nest box perturbation: absent while off, which every earlier
     # header ran.
     if values.get("box_perturbation", "off") == "off":
@@ -4140,7 +4144,10 @@ CHEM_FORK_RUN_DEFAULTS = {"simple_dir_fdb": 0, "enh_vermix": False,
                           "conv_tr_wetscav": 1, "conv_tr_aqchem": 1,
                           # The UoC dust model at WRF's default (every run
                           # before the key).
-                          "dust_schme": 2}
+                          "dust_schme": 2,
+                          # MOSAIC's N2O5 uptake off, WRF's default (every
+                          # run before the key).
+                          "n2o5_hetchem": 0}
 
 
 def _drop_inert_fire_block(values: dict) -> None:
@@ -6472,6 +6479,7 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'bioemi_ket_added_once': False,
     'thompson_warm_rime_to_rain': False,
     'kf_convective_snow_ratio': False,
+    'shinhong_bep_rural_drag': False,
     'noahmp_dvic_defined_start': False,
     'noahmp_dvic_capacity_base_floor': False,
     'noahmp_dvic_i0_moisture_floor': False,
@@ -7376,6 +7384,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "bioemi_ket_added_once": False,
                           "thompson_warm_rime_to_rain": False,
                           "kf_convective_snow_ratio": False,
+                          "shinhong_bep_rural_drag": False,
                           "noahmp_dvic_defined_start": False,
                           "noahmp_dvic_capacity_base_floor": False,
                           "noahmp_dvic_i0_moisture_floor": False,
@@ -8361,7 +8370,8 @@ LATE_DEFAULT_RUN_FIELDS = {"photdt": 0.0, "so2so4_qc_threshold": 0.0,
                            "box_perturbation_depth": 0.0,
                            "box_perturbation_richardson": 0.042,
                            "box_perturbation_theta_ref": 300.0,
-                           "box_perturbation_intensity": 0.0}
+                           "box_perturbation_intensity": 0.0,
+                           "n2o5_hetchem": 0}
 
 
 def _drop_plan_steps(plan) -> None:

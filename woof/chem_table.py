@@ -92,6 +92,9 @@ CHEM_PROCESS_MODULES: Mapping[str, str] = MappingProxyType({
     "drydep.sorgam": "woof.core.chem_sorgam_drydep",
     "chem.radm2": "woof.core.chem_radm2",
     "aerosol.sorgam": "woof.core.chem_sorgam",
+    # CBMZ_MOSAIC_4BIN (chem_opt 7): the Battelle/PNNL opt-in's code (optional/wrfchem_pnnl)
+    "chem.cbmz": "woof.core.chem_cbmz",
+    "aerosol.mosaic": "woof.core.chem_mosaic",
 })
 
 #: The module of a process the run brings to every transported row
