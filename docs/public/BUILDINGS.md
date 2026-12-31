@@ -1,9 +1,15 @@
 # Buildings and other obstacles
 
 This page describes the fork's opt-in building data: how building heights are
-read from GEM-15 and from open footprint datasets, how they are reduced to the
-model grid, and what the result is used for. Nothing here is a WRF default and
-nothing runs unless you ask for it.
+read from national lidar, GEM-15, GHSL and open footprint datasets, how they
+are reduced to the model grid, and what the result is used for. Nothing here
+is a WRF default and nothing runs unless you ask for it.
+
+By default `woof buildings` reads only sources that are not ODbL: national
+lidar (Scotland, England; Open Government Licence v3.0), then GEM-15 (CC BY
+4.0), then GHSL BUILT-H (CC BY 4.0). Overture, Microsoft and OpenStreetMap
+footprints (ODbL 1.0) are read only with `--allow-odbl`. See
+[the height chain](#the-height-chain---heights) and [Licences](#licences).
 
 ## What the product holds
 
@@ -156,33 +162,93 @@ through its own projection (`ProjectionGrid`); idealised cases use the model
 plane (`CartesianGrid`, `block_raster`). Holes (NaN) count as neither
 building nor open ground.
 
+## The height chain (`--heights`)
+
+`--heights auto` (the default) builds one height raster from these sources,
+in this order. Each source fills only the pixels the ones before it left
+unknown, so a coastal or border domain gets lidar where it is published and
+the next source elsewhere:
+
+1. your own surface and terrain models (`--ndsm DSM,DTM[:SOURCE]`, one grid
+   per pair, for example from the USGS 3DEP point clouds, which are public
+   domain but have no national surface-model product);
+2. national lidar, `DSM - DTM` on a British National Grid lattice at
+   `--resolution`, but no finer than 1 m:
+   - Scotland: the Scottish Public Sector LiDAR, phases 1-6, read anonymously
+     from the AWS Open Data bucket `srsp-open-data` (Cloud-Optimized
+     GeoTIFFs, 50 cm or 1 m), newest phase first;
+   - England: the Environment Agency LIDAR Composite 1 m last-return DSM and
+     DTM, from the EA's public WCS;
+3. GEM-15 (`gem15-dsm - gem15-dtm`, 15 m), unless GEM-15's producer excludes
+   or offsets the area (Russia, China, Mongolia, Greenland, Antarctica, India
+   and a band around it);
+4. GHSL: GHS-BUILT-H R2023A net building height (2018) with GHS-BUILT-S
+   R2023A built surface (2020), 100 m, read anonymously from the AWS Open Data
+   bucket `jrc-ghsl`. Each 100 m cell's built surface becomes one centred
+   block of 10 m sub-pixels at the cell's height, so plan area fraction and
+   mean height are GHSL's. The walls and frontal areas are those of that one
+   block, a coarse stand-in.
+
+The lidar and GHSL reads are cached under `--cache` (`--offline` reads the
+cache only). Under `auto`, a source that cannot be read (offline and not
+cached, or the network) is skipped with a warning and a
+`height_chain_skipped` line in the receipt. `height_chain` in the receipt
+lists each source and the pixels it filled; the product credits only the
+sources that filled some.
+
+`--heights` can also name one source alone: `scotland-lidar`, `ea-lidar`,
+`gem15` (the product's heights before this chain existed), `ghsl`, or
+`none` (footprint attributes and storeys only; `--no-gem15` is the older
+spelling). `--heights 3dbag` reads the 3DBAG LoD 1.2 footprints of the
+Netherlands from its WFS (CC BY 4.0), with height = `b3_h_70p -
+b3_h_maaiveld` (roof 70th percentile above the building's ground). It is
+not part of `auto`, because its coverage stops at the Dutch border.
+
+Google Open Buildings v3 polygons and 2.5D Temporal heights (CC BY 4.0;
+woof takes the CC BY offer of this dual-licensed data) cover Africa, South
+and South-East Asia, Latin America and the Caribbean only, not Europe or
+the United States. woof does not fetch them yet; pass v3 polygons as a
+footprint file (`--footprints PATH:google-open-buildings`).
+
+On 50 m cells over Edinburgh's Old Town (a 12 x 12 domain, December 2026),
+the Scottish lidar gives a plan area fraction of 0.46 and a median cell
+height of 11.8 m. GEM-15 alone gives 0.73 and 7.9 m, because its 15 m pixels
+spread roofs over the streets. Over the Strand in London, EA lidar gives 0.44
+and 17.6 m, and GEM-15 gives 0.67 and 12.3 m. The lidar is a surface model, so
+trees of more than 200 m2 can pass the nDSM filter as buildings. Give
+footprints to keep them out.
+
 ## Building the product for a domain (`woof buildings`)
 
 ```bash
 woof buildings --namelist namelist.wps --domain 4 \
-    --footprints buildings.geojson:osm --output buildings_d04.nc
+    --footprints buildings.geojson:user --output buildings_d04.nc
 ```
 
 The command reads one domain of a WPS namelist (the innermost by default)
 and writes its product. `--footprints PATH[:SOURCE]` names a footprint file
-and its source (`osm`, `overture`, `microsoft`, `google-open-buildings`, or
-`user`); repeat it for more files. The footprints are read over the domain
+and its source (`osm`, `overture`, `microsoft`, `google-open-buildings`,
+`3dbag`, or `user`); repeat it for more files. `osm`, `overture` and
+`microsoft` are ODbL 1.0 and need `--allow-odbl`; without it the command
+refuses and names the attribution the product would carry. The footprints are read over the domain
 plus a two-cell halo and burned on one UTM lattice at a quarter of the grid
 spacing, but no coarser than 5 m (`--resolution`). A lattice of more than
 150 million pixels is refused; pass a coarser `--resolution` for a large
 domain, knowing that footprints much smaller than a pixel are lost or grown
-to it. GEM-15 is range-read under the same box into the high-resolution
-terrain cache (`--cache`, `--offline`):
+to it. The height chain (above) is read under the same box into the
+high-resolution terrain cache (`--cache`, `--offline`):
 
-- with footprints, GEM-15 only supplies the nDSM median for footprints that
-  have no `height` attribute; only footprints become buildings, so trees
-  and bridges in the nDSM do not;
+- with footprints, the chain only supplies the nDSM median for footprints
+  that have no `height` attribute; only footprints become buildings, so
+  trees and bridges in the nDSM do not;
 - without footprints, the filtered nDSM is the product (objects under
   `--min-area`, 200 m2 by default, are dropped); GEM-15 cells on either side
   of a UTM zone edge are resampled onto one 15 m lattice;
-- `--no-gem15` uses the footprints' own heights and storeys only.
+- `--heights none` (or `--no-gem15`) uses the footprints' own heights and
+  storeys only.
 
-**Overture Maps door (`--overture [RELEASE|latest]`).** The command fetches
+**Overture Maps door (`--overture [RELEASE|latest] --allow-odbl`).** Overture
+is ODbL 1.0, so the door needs `--allow-odbl`. The command fetches
 the Overture `buildings` theme, type `building`, for the domain plus a halo
 of four cells and about 100 m, and adds it as an `overture` footprint file
 (it combines with `--footprints`). It reads the public release
@@ -660,7 +726,7 @@ solid body holds to 0.01 m/s.
 
 ```bash
 woof buildings --hex-mesh grid.nc --hex-static static.nc \
-    --overture --output buildings_hex.nc
+    --overture --allow-odbl --output buildings_hex.nc
 ```
 
 `--hex-mesh` takes the grid the forecast reads and `--hex-static` its
@@ -883,7 +949,7 @@ nest and 21 GB with it.
 
 The same case was rerun with two changes:
 - the run covers both model hours (19-21 UTC);
-- the products come from `woof buildings --overture 2026-11-18.0`:
+- the products come from `woof buildings --overture 2026-11-18.0` (now with `--allow-odbl`):
   - 50 m domain: 493,000 footprints;
   - 25 m nest: 26,165 footprints;
   - GEM-15 fills the missing heights.
@@ -1115,17 +1181,26 @@ or give option 1 a product whose heights stay below the first level.
 
 ## Licences
 
-| source | licence | attribution woof records |
-|---|---|---|
-| GEM-15 v1 nDSM | CC-BY-4.0 | "This dataset is produced by Google." with the Batchu et al. (2026) citation |
-| Overture Maps buildings | ODbL-1.0 | "© OpenStreetMap contributors, Overture Maps Foundation" |
-| Microsoft GlobalMLBuildingFootprints | ODbL-1.0 | "Microsoft GlobalMLBuildingFootprints" |
-| Google Open Buildings | CC-BY-4.0 (v3 polygons also ODbL-1.0) | "Google Open Buildings" |
-| OpenStreetMap | ODbL-1.0 | "© OpenStreetMap contributors" |
+Licences were checked on the publishers' own pages on 31 December 2026. Every
+source in the default chain can be read without registration.
+
+| source | licence | default | attribution woof records |
+|---|---|---|---|
+| Scottish Public Sector LiDAR DSM/DTM | OGL-UK-3.0 (the publisher's AWS registry entry: all data OGL v3 except the phase 2 LAZ point clouds, which woof does not read) | yes | "Contains public sector information licensed under the Open Government Licence v3.0: Scottish Public Sector LiDAR, Crown copyright Scottish Government and partners" |
+| EA LIDAR Composite DSM/DTM 1 m | OGL-UK-3.0 | yes | "© Environment Agency copyright and/or database right 2022" |
+| GEM-15 v1 nDSM | CC-BY-4.0 | yes | "This dataset is produced by Google." with the Batchu et al. (2026) citation |
+| GHSL GHS-BUILT-H / GHS-BUILT-S R2023A | CC-BY-4.0 | yes | "GHSL, European Commission Joint Research Centre" with the Pesaresi and Politis (2023) citations |
+| 3DBAG | CC-BY-4.0 | `--heights 3dbag` | "© 3DBAG by tudelft3d and 3DGI" |
+| Google Open Buildings | CC-BY-4.0 (dual-licensed; woof takes CC BY) | user file | "Google Open Buildings" |
+| your own DSM/DTM (`--ndsm`, e.g. USGS 3DEP, public domain) | as supplied | user files | "as supplied by the user" |
+| Overture Maps buildings | ODbL-1.0 | `--allow-odbl` only | "© OpenStreetMap contributors, Overture Maps Foundation" |
+| Microsoft GlobalMLBuildingFootprints | ODbL-1.0 | `--allow-odbl` only | "Microsoft GlobalMLBuildingFootprints" |
+| OpenStreetMap | ODbL-1.0 | `--allow-odbl` only | "© OpenStreetMap contributors" |
 
 woof redistributes none of this data. A model input you derive from ODbL
 footprints is a Produced Work and must carry the attribution. A derived
-database you share publicly must itself be under ODbL.
+database you share publicly must itself be under ODbL. The product's
+`attribution` attribute and its receipt (`odbl_attribution`) carry the lines.
 
 ## Limitations
 - Resolved obstacles (`obstacle_opt = 1`) act on momentum only unless

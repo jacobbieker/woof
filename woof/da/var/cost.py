@@ -233,6 +233,10 @@ class SparseObsTerm:
 # --------------------------------------------------------------- U adapters
 
 
+def _on_device_array(a) -> bool:
+    return hasattr(a, "get") and not isinstance(a, np.ndarray)
+
+
 def _control_key(term) -> str:
     """The key a term's control block travels under in ``x`` and its adjoint (VarBC's ``varbc`` by default)."""
     return getattr(term, "control_key", "varbc")
@@ -470,9 +474,8 @@ class VarCost:
         self.err = [np.asarray(t.err, dtype=np.float64).astype(self.dtype) for t in self.terms]
         self.mask = [np.asarray(t.mask, dtype=bool) for t in self.terms]
         self._dev_grady = None
-        # (not with control blocks: the device route's H' U cv leaves out their TL, which vtoy adds)
-        if self.tier != "reference" and self.terms and not self._blocks \
-                and all(hasattr(t, "grady") for t in self.terms):
+        # (with control blocks too: each block's TL joins its term's, as vtoy's does)
+        if self.tier != "reference" and self.terms and all(hasattr(t, "grady") for t in self.terms):
             import cupy as cp
 
             self._dev_grady = [(cp.asarray(e), cp.asarray(m.astype(np.int32))) for e, m in zip(self.err, self.mask)]
@@ -533,7 +536,9 @@ class VarCost:
             gd = g if self.tier == "reference" or not isinstance(g, np.ndarray) else self._to_device(g)
             ad = t.ad(gd)
             if self._blocks and _control_key(t) in ad:
-                blocks[n] = np.asarray(_host(ad[_control_key(t)]), dtype=np.float64)
+                b = ad[_control_key(t)]
+                blocks[n] = b if self.tier != "reference" and _on_device_array(b) else \
+                    np.asarray(_host(b), dtype=np.float64)
             part = self._fields(ad)
             if xa is None:
                 xa = part
@@ -542,6 +547,15 @@ class VarCost:
                     self.ops.add_into(xa[k].reshape(-1), part[k].reshape(-1))
         if not self._blocks:
             return self.ops.asarray(self.u.adjoint(xa)["cv"])
+        if self.tier != "reference":
+            # the device tiers: U's part and the blocks stay on the device (the host route's casts)
+            import cupy as cp
+
+            parts = [self.ops.asarray(self.u.adjoint(xa)["cv"])]
+            for n, _, k in self._blocks:
+                b = blocks.get(n)
+                parts.append(self.ops.zeros(k) if b is None else self.ops.asarray(b))
+            return cp.concatenate(parts)
         cv_u = _host(self.u.adjoint(xa)["cv"])
         parts = [blocks.get(n, np.zeros(k)) for n, _, k in self._blocks]
         return self.ops.asarray(np.concatenate([np.asarray(cv_u, dtype=self.dtype)]
@@ -562,6 +576,20 @@ class VarCost:
     def _set_block_gradient(self, grad, adj, cv, sign: float):
         """Replace ``jb_factor * cv`` in each block of ``grad`` by ``grad Jp``: ``sign * adj + grad_jp(cv)``."""
         if not self._blocks:
+            return grad
+        if self.tier != "reference":
+            # on the device: only a term without a device grad Jp moves its block (k values) to the host
+            import cupy as cp
+
+            for n, o, k in self._blocks:
+                t = self.terms[n]
+                a = cp.asarray(adj[o:o + k]).astype(np.float64)
+                if hasattr(t, "jp_grad_device"):
+                    g = t.jp_grad_device(cv[o:o + k])
+                else:
+                    g = cp.asarray(np.asarray(t.jp_grad(np.asarray(_host(cv[o:o + k]), dtype=np.float64)),
+                                              dtype=np.float64))
+                grad[o:o + k] = (sign * a + g).astype(self.dtype)
             return grad
         host = np.array(_host(grad), dtype=self.dtype)
         for n, o, k in self._blocks:
@@ -684,9 +712,15 @@ class VarCost:
                 self.ops.axpy(f, cv[s], grad[s])  # grad_jo + jb_factor * cv (je_factor for alpha)
             return self._set_block_gradient(grad, adj, cv, 1.0)
         if self._dev_grady is not None:
-            # H' U cv, grady and H'^T without leaving the device (the host's words)
-            xa = self.u.apply(cv)["xa"]
-            gs = [t.grady(t.tl(xa), e, m) for t, (e, m) in zip(self.terms, self._dev_grady)]
+            # H' U cv (with each control block's TL), grady and H'^T without leaving the device (the host's words)
+            if not self._blocks:
+                xs = [self.u.apply(cv)["xa"]] * len(self.terms)
+            else:
+                xa = self.u.apply(cv[:self.cv_u])["xa"]
+                xs = [xa] * len(self.terms)
+                for n, o, k in self._blocks:
+                    xs[n] = dict(xa, **{_control_key(self.terms[n]): cv[o:o + k]})
+            gs = [t.grady(t.tl(x), e, m) for t, x, (e, m) in zip(self.terms, xs, self._dev_grady)]
             adj = self.vtoy_adj(gs)
         else:
             ys = self.vtoy(cv)
