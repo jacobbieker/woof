@@ -2023,10 +2023,11 @@ tools/ifs_gwd_oracle) are output words of the OpenIFS CY48R1.1
 single-column model and of its gravity-wave drag routines (github.com/ecmwf-ifs/openifs, tag
 openifs-48r1.1_20261116), built and run outside this tree; no OpenIFS
 source is copied, and the Meteo-France-owned DDH and FULLPOS parts are
-not used. OpenIFS's Apache-2.0 licence and NOTICE are retained in
-licenses/LICENSE-OpenIFS-Apache-2.0.txt and
-licenses/NOTICE-ECMWF-OpenIFS.txt for the IFS physics ports that grade
-against these fixtures.
+not used. woof/core/kernels/ifs_gwd.cu (with woof/core/ifs_gwd.py)
+transcribes OpenIFS's GWDRAG, GWSETUP, GWPROFIL and GWDRAG_WMS
+(arpifs/phys_ec, (C) ECMWF). OpenIFS's Apache-2.0 licence and NOTICE are
+retained in licenses/LICENSE-OpenIFS-Apache-2.0.txt and
+licenses/NOTICE-ECMWF-OpenIFS.txt for these ports.
 Independently written snow optics and layered snow/ice transfer
 ---------------------------------------------------------------
 Written from papers, not bitwise to WRF. New code uses Apache-2.0.
