@@ -260,6 +260,7 @@ def test_domain_build_carries_the_overture_receipt(tmp_path, monkeypatch):
     _, receipt = bd.build_domain_buildings(
         grid, out, gem15=False, cache_root=tmp_path / "c",
         overture="latest", overture_filesystem=pafs.LocalFileSystem(),
+        allow_odbl=True,
         overture_parts=False)
     assert receipt["overture"]["release"] == "2026-11-18.0"
     assert receipt["overture"]["n_footprints"] == 1
@@ -280,7 +281,8 @@ def test_cli_offline_overture_refuses_without_a_cache(tmp_path, capsys):
     _grid(tmp_path)
     rc = main(["buildings", "--namelist", str(tmp_path / "namelist.wps"),
                "--output", str(tmp_path / "o.nc"), "--no-gem15",
-               "--overture", "--offline", "--cache", str(tmp_path / "c")])
+               "--overture", "--allow-odbl", "--offline", "--cache",
+               str(tmp_path / "c")])
     assert rc == 2
     assert "--offline" in capsys.readouterr().err
 
@@ -380,13 +382,14 @@ def test_domain_build_with_parts(tmp_path, monkeypatch):
     fs = pafs.LocalFileSystem()
     plain = tmp_path / "plain.nc"
     bd.build_domain_buildings(grid, plain, gem15=False,
-                              cache_root=tmp_path / "c", overture="latest",
+                              cache_root=tmp_path / "c", overture="latest", allow_odbl=True,
                               overture_filesystem=fs, overture_parts=False)
     withp = tmp_path / "parts.nc"
     # Parts are on by default whenever Overture is fetched.
     _, receipt = bd.build_domain_buildings(
         grid, withp, gem15=False, cache_root=tmp_path / "c",
-        overture="latest", overture_filesystem=fs, tall_bins=True)
+        overture="latest", overture_filesystem=fs, tall_bins=True,
+        allow_odbl=True)
     a, c = b.read_product(plain), b.read_product(withp)
     assert np.nanmax(a.mean_height) == pytest.approx(30.0)
     assert np.nanmax(c.mean_height) > 100.0       # the tower reaches the cell

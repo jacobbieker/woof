@@ -8,16 +8,22 @@ and aggregates them onto the domain's own mass cells
 (:func:`woof.static.buildings.aggregate` through
 :class:`woof.static.buildings.ProjectionGrid`).
 
-Two ways to get building heights, chosen by what the caller gives:
+Building heights come from the height chain ``heights`` names
+(:mod:`woof.static.building_heights`; ``"auto"``, the default, is national
+lidar where published, then GEM-15, then GHSL, all non-ODbL), and are used
+in one of two ways, chosen by what the caller gives:
 
-* GEM-15 only: the nDSM (``dsm - dtm``) filtered by
+* heights only: the chain's nDSM (``dsm - dtm``) filtered by
   :func:`woof.static.buildings.ndsm_heights` (height window, minimum object
-  area), on GEM-15's own 15 m UTM lattice;
-* footprints (with or without GEM-15): the footprint polygons are burned on
+  area), on the chain's own lattice (a GEM-15 alone: its 15 m UTM lattice);
+* footprints (with or without heights): the footprint polygons are burned on
   one UTM lattice over the domain (``resolution_m``) with their own height,
-  else the GEM-15 nDSM median over their own pixels, else storeys x storey
+  else the chain's nDSM median over their own pixels, else storeys x storey
   height, else ``default_height_m``.  Trees and other non-buildings in the
   nDSM never become obstacles on this route: only footprints are burned.
+
+ODbL footprints (Overture, Microsoft, OpenStreetMap) are read only with
+``allow_odbl`` (``--allow-odbl``).
 
 Nothing here knows a place: the domain comes from the namelist and the
 footprints from files the caller names or from the Overture fetch.  Every contributing source's
@@ -27,13 +33,15 @@ from __future__ import annotations
 
 import argparse
 import math
+import sys
 from pathlib import Path
 from typing import Sequence
 
 import numpy as np
 
+from woof.static import building_heights as bh
 from woof.static.buildings import (BUILDING_SOURCES, HeightRaster,
-                                   ProjectionGrid, TALL_BIN_EDGES,
+                                   ProjectionGrid, TALL_BIN_EDGES, _mosaic,
                                    aggregate, gem15_building_rasters,
                                    rasterize_footprints, read_footprints,
                                    utm_raster, write_product)
@@ -82,6 +90,18 @@ def parse_footprint_spec(spec: str) -> tuple[Path, str]:
         raise ValueError(f"unknown footprint source {source!r} in {spec!r}; "
                          f"choose one of {sorted(BUILDING_SOURCES)}")
     return Path(spec), "user"
+
+
+def parse_ndsm_spec(spec: str) -> tuple[Path, Path, str]:
+    """``DSM,DTM`` or ``DSM,DTM:SOURCE`` (a :data:`BUILDING_SOURCES` key)."""
+    body, source = str(spec), "lidar-ndsm"
+    head, sep, tail = body.rpartition(":")
+    if sep and tail in BUILDING_SOURCES:
+        body, source = head, tail
+    parts = body.split(",")
+    if len(parts) != 2 or not all(parts):
+        raise ValueError(f"--ndsm {spec!r} is not DSM,DTM[:SOURCE]")
+    return Path(parts[0]), Path(parts[1]), source
 
 
 def _lonlat_crs(crs) -> bool:
@@ -205,7 +225,9 @@ def build_domain_buildings(grid, output, *, footprints: Sequence = (),
                            overture: str | None = None,
                            overture_filesystem=None,
                            overture_parts: bool | None = None,
-                           tall_bins: bool = False
+                           tall_bins: bool = False,
+                           heights: str | None = None,
+                           allow_odbl: bool = False, ndsm: Sequence = ()
                            ) -> tuple[Path, dict]:
     """Write the buildings product of one WRF domain (``grid``, a
     :class:`woof.static.projection.ProjectedGrid`) to ``output``.
@@ -229,6 +251,14 @@ def build_domain_buildings(grid, output, *, footprints: Sequence = (),
     keeps 20 m height bins from 300 to 600 m (:data:`TALL_BIN_EDGES`) so a
     crown or mast above 300 m is not averaged into one 300-400 m bin; off
     by default (the product keeps the default 47 bins).
+
+    ``heights`` names the height chain (:data:`woof.static.building_heights.
+    HEIGHT_CHOICES`; default ``"auto"``, or ``"none"`` when ``gem15`` is
+    False, which is kept as the older spelling of ``"none"``).  ``ndsm``
+    holds ``(dsm_path, dtm_path, source)`` user surface and terrain models
+    that come first in the chain.  ``allow_odbl`` must be True for any ODbL
+    footprints (``overture``, or ``footprints`` tagged ``overture``,
+    ``microsoft`` or ``osm``).
     """
     model = ProjectionGrid(grid)
     receipt = {"grid": dict(nx=model.nx, ny=model.ny, dx=model.dx, dy=model.dy)}
@@ -240,27 +270,74 @@ def build_domain_buildings(grid, output, *, footprints: Sequence = (),
                   default_height_m=default_height_m, min_area_m2=min_area_m2,
                   grid_note=grid_note, urlopen=urlopen, index=index,
                   overture=overture, overture_filesystem=overture_filesystem,
-                  overture_parts=overture_parts, tall_bins=tall_bins)
+                  overture_parts=overture_parts, tall_bins=tall_bins,
+                  heights=heights, allow_odbl=allow_odbl, ndsm=ndsm)
+
+
+def _resolve_heights(heights, gem15: bool) -> str:
+    if heights is None:
+        return "auto" if gem15 else "none"
+    if heights not in bh.HEIGHT_CHOICES:
+        raise ValueError(f"unknown heights {heights!r}; choose one of "
+                         f"{', '.join(bh.HEIGHT_CHOICES)}")
+    if not gem15 and heights != "none":
+        raise ValueError(f"gem15=False (--no-gem15) means heights='none'; "
+                         f"it conflicts with heights={heights!r}")
+    return heights
+
+
+def _warn(receipt, tier, exc) -> None:
+    receipt.setdefault("height_chain_skipped", {})[tier] = str(exc)
+    print(f"[static.buildings] {tier} not used: {exc}", file=sys.stderr,
+          flush=True)
+
+
+def _fill(base, extra, receipt, tier):
+    if extra is None:
+        return base
+    if base is None:
+        receipt.setdefault("height_chain", []).append(
+            dict(tier=tier, pixels=int(np.isfinite(extra.height).sum())))
+        return extra
+    merged, n = bh.fill_holes(base, extra)
+    receipt.setdefault("height_chain", []).append(dict(tier=tier, pixels=n))
+    return merged
+
+
+def _holes(raster) -> bool:
+    return raster is None or not bool(np.isfinite(raster.height).all())
 
 
 def _build(model, bbox, fetch_box, receipt, output, *, footprints, gem15,
            cache_root, offline, resolution_m, storey_height_m,
            default_height_m, min_area_m2, grid_note, urlopen, index,
            overture, overture_filesystem, overture_parts=None,
-           tall_bins=False, post=None):
+           tall_bins=False, post=None, heights=None, allow_odbl=False,
+           ndsm=()):
     """The model-independent part of a product build: heights from GEM-15
     and footprints over ``bbox`` (lon/lat), aggregated onto ``model``.
     ``fetch_box`` is the Overture request box (``bbox`` plus a halo);
     ``post`` may rewrite the aggregated morphology before it is written."""
     footprints = list(footprints)
+    heights = _resolve_heights(heights, gem15)
+    asked = {source for _, source in footprints}
+    if overture is not None:
+        asked.add("overture")
+    odbl = bh.require_odbl_opt_in(asked, allow_odbl)
+    if odbl:
+        receipt["odbl_attribution"] = odbl
+    receipt["heights"] = heights
     if overture_parts is None:
         overture_parts = overture is not None
     if overture_parts and overture is None:
         raise ValueError("overture_parts needs overture (a release id or "
                          "'latest')")
-    if not gem15 and not footprints and overture is None:
+    if heights == "none" and not footprints and overture is None \
+            and not ndsm:
         raise ValueError("nothing to build from: give footprint files "
-                         "(--footprints, --overture), or leave GEM-15 on")
+                         "(--footprints, --overture --allow-odbl), surface "
+                         "and terrain models (--ndsm), or a height source "
+                         "(--heights)")
     for name, value in (("storey_height_m", storey_height_m),
                         ("default_height_m", default_height_m)):
         if value is not None and not (math.isfinite(value) and value > 0):
@@ -287,8 +364,50 @@ def _build(model, bbox, fetch_box, receipt, output, *, footprints, gem15,
                 fetch_box, root / "overture", release=sidecar["release"],
                 offline=offline, filesystem=overture_filesystem, parts=True)
             receipt["overture_parts"] = part_side
+    if heights == "3dbag":
+        got, side = bh.fetch_3dbag(fetch_box, root, offline=offline)
+        footprints.append((got, "3dbag"))
+        receipt["3dbag"] = side
+    # Alone, the nDSM drops objects under min_area_m2; with footprints
+    # (which decide what is a building) it only supplies heights.
+    min_area = 0.0 if (footprints or overture is not None) else min_area_m2
+    base: HeightRaster | None = None
+    for dsm_path, dtm_path, source in ndsm:
+        if source not in BUILDING_SOURCES:
+            raise KeyError(f"unknown building source {source!r}")
+        if source in bh.ODBL_SOURCES:
+            raise ValueError(f"{source} is a footprint source, not a "
+                             "surface and terrain model")
+        rasters_u, recs = gem15_building_rasters(
+            [dsm_path], [dtm_path], source=source, min_area_m2=min_area)
+        receipt.setdefault("ndsm_files", []).extend(recs)
+        base = _fill(base, rasters_u[0], receipt, source)
+    auto = heights == "auto"
+    if heights in ("auto", "scotland-lidar", "ea-lidar") and _holes(base):
+        which = (("scotland-lidar", "ea-lidar") if auto else (heights,))
+        try:
+            lidar, rec = bh.national_lidar(
+                bbox, resolution_m, root, which=which, offline=offline,
+                min_area_m2=min_area, max_pixels=MAX_LATTICE_PIXELS)
+            if rec:
+                receipt["national_lidar"] = rec
+            base = _fill(base, lidar, receipt, "national-lidar")
+        except (OSError, bh.HeightSourceRefusal) as exc:
+            if not auto:
+                raise
+            _warn(receipt, "national-lidar", exc)
+        if not auto and base is None:
+            raise ValueError(f"{heights} publishes no data under this domain")
+    gem15_alone = heights == "gem15"
+    use_gem15 = gem15_alone or (auto and _holes(base))
+    if auto and use_gem15:
+        from woof.static.gem15 import fallback_reason
+        reason = fallback_reason(bbox, "gem15-dsm")
+        if reason:
+            _warn(receipt, "gem15", reason)
+            use_gem15 = False
     windows: list[HeightRaster] = []
-    if gem15:
+    if use_gem15:
         from woof.static import gem15 as g15
         fetched, gem = {}, {}
         for source_id in ("gem15-dsm", "gem15-dtm"):
@@ -301,17 +420,31 @@ def _build(model, bbox, fetch_box, receipt, output, *, footprints, gem15,
                 unpublished_squares=[
                     f"{lat}/{lon}" for lat, lon
                     in manifest.get("gem15_unpublished_squares", ())])
-        # Alone, the nDSM drops objects under min_area_m2; with footprints
-        # (which decide what is a building) it only supplies heights.
         windows, gem["ndsm"] = gem15_building_rasters(
             fetched["gem15-dsm"], fetched["gem15-dtm"],
             min_area_m2=0.0 if footprints else min_area_m2)
         receipt["gem15"] = gem
+    if not gem15_alone:
+        if windows:
+            base = _fill(base, _mosaic(_one_lattice(windows, bbox)), receipt,
+                         "gem15")
+        if heights == "ghsl" or (auto and _holes(base)):
+            try:
+                ghsl, rec = bh.fetch_ghsl(bbox, root, offline=offline,
+                                          max_pixels=MAX_LATTICE_PIXELS)
+                receipt["ghsl"] = rec
+                base = _fill(base, ghsl, receipt, "ghsl")
+            except (OSError, bh.HeightSourceRefusal) as exc:
+                if not auto or base is None:
+                    raise
+                _warn(receipt, "ghsl", exc)
+        windows = [base] if base is not None else []
     if not footprints:
         if not windows:
-            raise ValueError("GEM-15 publishes no data under this domain and "
-                             "no footprints were given")
-        rasters = _one_lattice(windows, bbox)
+            raise ValueError("no height source publishes data under this "
+                             "domain and no footprints were given")
+        rasters = (_one_lattice(windows, bbox) if gem15_alone
+                   else list(windows))
     else:
         like = utm_raster(bbox.lon_min, bbox.lat_min, bbox.lon_max,
                           bbox.lat_max, resolution_m)
@@ -331,12 +464,16 @@ def _build(model, bbox, fetch_box, receipt, output, *, footprints, gem15,
             fps, crs = _read_in_box(Path(path), source, bbox)
             medians = (_ndsm_medians_for(fps, crs, windows, resolution_m)
                        if windows else None)
+            ndsm_sources = tuple(sorted({s for w in windows
+                                         for s in w.sources})) or \
+                ("gem15-ndsm",)
             # The nDSM source joins only when a building whose height it
             # gave shows on the lattice (rasterize_footprints decides).
             burnt, burn = rasterize_footprints(
                 fps, crs, like, storey_height_m=storey_height_m,
                 default_height_m=default_height_m, ndsm_medians=medians,
-                parts=part_fps, parts_crs=part_crs)
+                ndsm_sources=ndsm_sources, parts=part_fps,
+                parts_crs=part_crs)
             rasters.append(burnt)
             files.append(dict(burn, file=Path(path).name, source=source,
                               crs=str(crs)))
@@ -393,7 +530,10 @@ def build_hex_buildings(mesh, output, *, bbox=None, halo_cells: float = 2.0,
                         overture: str | None = None,
                         overture_filesystem=None,
                         overture_parts: bool | None = None,
-                        tall_bins: bool = False) -> tuple[Path, dict]:
+                        tall_bins: bool = False,
+                        heights: str | None = None,
+                        allow_odbl: bool = False,
+                        ndsm: Sequence = ()) -> tuple[Path, dict]:
     """Write the ``(1, nCells)`` buildings product of a hex mesh to ``output``.
 
     ``mesh`` is a :class:`woof.hex.mesh.Mesh` (MPAS names in ``arrays``,
@@ -410,8 +550,9 @@ def build_hex_buildings(mesh, output, *, bbox=None, halo_cells: float = 2.0,
     anyway).  The product records the mesh's identity, so another mesh of the
     same size is refused at attach time.
 
-    ``overture_parts`` and ``tall_bins`` are those of
-    :func:`build_domain_buildings` (parts follow ``overture`` by default).
+    ``overture_parts``, ``tall_bins``, ``heights``, ``allow_odbl`` and
+    ``ndsm`` are those of :func:`build_domain_buildings` (parts follow
+    ``overture`` by default).
 
     ``bbox`` is a :class:`woof.static.highres_fetch.FootprintBBox`.
     """
@@ -490,7 +631,8 @@ def build_hex_buildings(mesh, output, *, bbox=None, halo_cells: float = 2.0,
                   grid_note=grid_note, urlopen=urlopen, index=index,
                   overture=overture, overture_filesystem=overture_filesystem,
                   overture_parts=overture_parts, tall_bins=tall_bins,
-                  post=place)
+                  post=place, heights=heights, allow_odbl=allow_odbl,
+                  ndsm=ndsm)
 
 
 def _arguments(parser) -> None:
@@ -529,10 +671,34 @@ def _arguments(parser) -> None:
     parser.add_argument("--overture", nargs="?", const="latest", default=None,
                         metavar="RELEASE",
                         help="fetch the Overture Maps buildings under the "
-                             "domain plus a halo (anonymous S3, ODbL 1.0) "
-                             "into --cache; RELEASE is a release id or "
-                             "latest (the default when given bare); "
-                             "combines with --footprints")
+                             "domain plus a halo (anonymous S3, ODbL 1.0; "
+                             "needs --allow-odbl) into --cache; RELEASE is "
+                             "a release id or latest (the default when "
+                             "given bare); combines with --footprints")
+    parser.add_argument("--allow-odbl", action="store_true",
+                        help="opt in to ODbL 1.0 footprints (--overture, or "
+                             "--footprints tagged overture, microsoft or "
+                             "osm): the product then carries their "
+                             "attribution, and a database derived from it "
+                             "that is shared publicly must itself be ODbL "
+                             "(default: refused)")
+    parser.add_argument("--heights", choices=bh.HEIGHT_CHOICES,
+                        default=None,
+                        help="building height source: auto (the default) "
+                             "is national lidar where published (Scotland, "
+                             "England; Open Government Licence), then "
+                             "GEM-15 (CC BY 4.0), then GHSL BUILT-H (CC BY "
+                             "4.0), each filling what the one before left "
+                             "unknown; or one of them alone; 3dbag reads "
+                             "the 3DBAG footprints with heights (the "
+                             "Netherlands, CC BY 4.0); none reads no "
+                             "heights")
+    parser.add_argument("--ndsm", action="append", default=[],
+                        metavar="DSM,DTM[:SOURCE]",
+                        help="your own surface and terrain model GeoTIFFs "
+                             "(one grid; e.g. from USGS 3DEP lidar), first "
+                             "in the height chain; SOURCE is a source key "
+                             "(default lidar-ndsm); repeat for more pairs")
     parser.add_argument("--overture-parts",
                         action=argparse.BooleanOptionalAction, default=None,
                         help="with --overture, also fetch Overture's "
@@ -547,15 +713,16 @@ def _arguments(parser) -> None:
                              "tower crowns and masts keep their own "
                              "heights (default off)")
     parser.add_argument("--no-gem15", action="store_true",
-                        help="do not read GEM-15: heights then come from "
-                             "the footprints' own attributes or storeys "
-                             "only")
+                        help="the older spelling of --heights none: "
+                             "heights then come from the footprints' own "
+                             "attributes or storeys only")
     parser.add_argument("--cache", type=Path, default=None, metavar="DIR",
-                        help="GEM-15 and Overture cache root (default: "
+                        help="height source and Overture cache root "
+                             "(default: "
                              "the high-resolution terrain cache)")
     parser.add_argument("--offline", action="store_true",
-                        help="read GEM-15 and Overture from the cache "
-                             "only")
+                        help="read height sources and Overture from the "
+                             "cache only")
     parser.add_argument("--resolution", type=float, default=None,
                         metavar="M",
                         help="footprint lattice spacing in metres "
@@ -611,14 +778,19 @@ def _run(args) -> int:
         return 2
     if (args.no_gem15 and args.overture is None
             and (args.offline or args.cache is not None)):
-        print("woof buildings: --cache and --offline only apply to GEM-15 "
-              "and Overture, and are ignored with --no-gem15 alone",
+        print("woof buildings: --cache and --offline only apply to height "
+              "sources and Overture, and are ignored with --no-gem15 alone",
               file=sys.stderr)
     try:
         footprints = [parse_footprint_spec(s) for s in args.footprints]
         for path, _ in footprints:
             if not path.is_file():
                 raise FileNotFoundError(f"footprint file {path} not found")
+        ndsm = [parse_ndsm_spec(s) for s in args.ndsm]
+        for dsm, dtm, _ in ndsm:
+            for path in (dsm, dtm):
+                if not path.is_file():
+                    raise FileNotFoundError(f"model file {path} not found")
         path, receipt = build_domain_buildings(
             grids[number - 1], args.output, footprints=footprints,
             gem15=not args.no_gem15, cache_root=args.cache,
@@ -627,6 +799,7 @@ def _run(args) -> int:
             default_height_m=args.default_height,
             min_area_m2=args.min_area, overture=args.overture,
             overture_parts=args.overture_parts, tall_bins=args.tall_bins,
+            heights=args.heights, allow_odbl=args.allow_odbl, ndsm=ndsm,
             grid_note=f"{args.namelist.name} d{number:02d}")
     except (ValueError, KeyError, OSError, HighresRefusal) as exc:
         # PreparationRefusal (a ValueError) carries its own remedy line.
@@ -662,6 +835,11 @@ def _run_hex(args) -> int:
         for path, _ in footprints:
             if not path.is_file():
                 raise FileNotFoundError(f"footprint file {path} not found")
+        ndsm = [parse_ndsm_spec(s) for s in args.ndsm]
+        for dsm, dtm, _ in ndsm:
+            for path in (dsm, dtm):
+                if not path.is_file():
+                    raise FileNotFoundError(f"model file {path} not found")
         path, receipt = build_hex_buildings(
             mesh, args.output, bbox=box, footprints=footprints,
             gem15=not args.no_gem15, cache_root=args.cache,
@@ -670,6 +848,7 @@ def _run_hex(args) -> int:
             default_height_m=args.default_height,
             min_area_m2=args.min_area, overture=args.overture,
             overture_parts=args.overture_parts, tall_bins=args.tall_bins,
+            heights=args.heights, allow_odbl=args.allow_odbl, ndsm=ndsm,
             grid_note=f"hex mesh {args.hex_mesh.name}")
     except (ValueError, KeyError, OSError, HighresRefusal) as exc:
         print(f"woof buildings: {exc}", file=sys.stderr)
@@ -686,10 +865,12 @@ def register_cli(subparsers) -> None:
     parser = subparsers.add_parser(
         "buildings", help="build the buildings product (resolved "
                           "obstacles, urban morphology) for one WRF domain "
-                          "or a hex mesh from GEM-15 and footprint files")
+                          "or a hex mesh from open height sources and "
+                          "footprint files")
     _arguments(parser)
     parser.set_defaults(func=_run)
 
 
 __all__ = ["build_domain_buildings", "build_hex_buildings", "domain_bbox",
-           "hex_obstacle_free_cells", "parse_footprint_spec", "register_cli"]
+           "hex_obstacle_free_cells", "parse_footprint_spec",
+           "parse_ndsm_spec", "register_cli"]

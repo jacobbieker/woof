@@ -7,6 +7,17 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof buildings` heights no longer default to GEM-15 alone. The default (`--heights auto`) reads only sources that
+  are not ODbL: national lidar where published (Scottish Public Sector LiDAR from the AWS Open Data bucket, and the
+  Environment Agency LIDAR Composite 1 m last-return DSM/DTM over England; both Open Government Licence v3.0), then
+  GEM-15 (CC BY 4.0), then GHSL GHS-BUILT-H/GHS-BUILT-S R2023A (CC BY 4.0). Each source fills only the pixels the one
+  before it left unknown. `--heights` takes one source alone (`gem15` gives the previous default), `--heights 3dbag`
+  reads the Netherlands' 3DBAG footprints with heights (CC BY 4.0), and `--ndsm DSM,DTM[:SOURCE]` adds your own
+  surface and terrain models (for example from USGS 3DEP) first. Overture, Microsoft and OSM footprints (ODbL 1.0) are
+  now read only with `--allow-odbl`; without it `woof buildings` refuses and names the attribution. Default building
+  products change where national lidar is published or GEM-15 has holes (over Edinburgh's Old Town at 50 m, the plan
+  area fraction goes from 0.73 to 0.46 and the median cell height from 7.9 m to 11.8 m). No model numerics change.
+
 - New correction `kf_convective_snow_ratio` (correct-mode FQ27, default on; off in exact mode). Kain-Fritsch
   (`cu_physics = 1`, `10`, `11`) makes frozen precipitation and, unless its downdraft melts it (cloud base below the
   melting level), it reaches the ground frozen in KF's own heat budget; WRF still hands it to Noah as rain, because
