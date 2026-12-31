@@ -1164,6 +1164,7 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     "run.obstacle_heat_opt", "run.obstacle_wall_temperature",
     "run.obstacle_roof_temperature",
     "run.obstacle_diffusion_opt",
+    "run.nest_loglaw_fill", "run.nest_loglaw_z0",
     # The gridded urban morphology (woof.core.urban_param): read when the
     # physics initialises the urban model, never by preparation, so one
     # prepared bundle serves a run with and without it.  The restart
@@ -1494,6 +1495,17 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     "run.inflow_perturbation_seed",
     "run.inflow_perturbation_amplitude_scale",
     "run.inflow_perturbation_faces",
+    # The nest child's box perturbation acts at forecast time alone.
+    "run.box_perturbation",
+    "run.box_perturbation_seed",
+    "run.box_perturbation_faces",
+    "run.box_perturbation_layers",
+    "run.box_perturbation_offset",
+    "run.box_perturbation_box_cells",
+    "run.box_perturbation_depth",
+    "run.box_perturbation_richardson",
+    "run.box_perturbation_theta_ref",
+    "run.box_perturbation_intensity",
     # THE ADAPTIVE CONTROLLER'S TARGETS AND CLAMPS, on the same argument
     # one step stronger than the tolerant table could carry.  Tolerance
     # forgives a field absent from an older header AT ITS DEFAULT; these
