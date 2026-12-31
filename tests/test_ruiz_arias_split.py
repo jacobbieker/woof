@@ -5,17 +5,16 @@ the other schemes outside RRTMG/FLG/CAM/Goddard right after the shortwave
 call (module_radiation_driver.F:2882-2914).  woof evaluates it in one place,
 woof.core.ruiz_arias, for BEP+BEM and for the driver: on every radiation
 call of Dudhia/GSFC (history publishes SWDDIR/SWDDIF/SWDDNI, as WRF writes
-them), and on an urban run only for the opt-in consumers: swint_opt = 1,
-tslist solar_diagnostics = 1 and [output] solar_sites.
+them), urban runs included: BEP+BEM reads the driver's split, as in WRF.
 
 * the split against WRF 4.8.1's own statements, cut unchanged and compiled
   with WRF's GNU flags (tools/ruiz_arias_wrf481_oracle);
 * BEP+BEM's split is the expression it was before (byte for byte);
 * the configuration door, the driver's opt-in rule, and the two output
   consumers' reads;
-* a Dudhia run publishes the split in history, an urban run keeps its own
-  split and history set, and one with swint_opt = 1 runs the fit on the
-  split.
+* a Dudhia run publishes the split in history, an urban run publishes it
+  too and BEP+BEM reads it, one with swint_opt = 1 runs the fit on the
+  split, and CLWRF's SWNORM statistics read its SWDDNI.
 """
 from __future__ import annotations
 
@@ -187,16 +186,14 @@ def test_the_split_runs_for_history_or_a_consumer_on_a_split_scheme():
     for ra_sw in (1, 2):
         assert _wanted(_driver(ra_sw), bare)
     assert not _wanted(_driver(4), bare)
-    # An urban run keeps the coupler's own split: only a consumer runs it.
+    # An urban run takes the driver's split too, as in WRF.
     for ra_sw in (1, 2):
         for urban in (1, 2, 3):
-            assert not _wanted(_driver(ra_sw), bare, sf_urban_physics=urban)
+            assert _wanted(_driver(ra_sw), bare, sf_urban_physics=urban)
             assert _wanted(_driver(ra_sw), bare, sf_urban_physics=urban,
                            swint_opt=1)
             assert _wanted(_driver(ra_sw), bare, sf_urban_physics=urban,
                            tslist="ts", max_ts_locs=2, solar_diagnostics=1)
-            assert not _wanted(_driver(ra_sw), bare, sf_urban_physics=urban,
-                               tslist="ts", max_ts_locs=2)
             sited = SimpleNamespace()
             interval_diagnostics.attach(sited, SimpleNamespace(name=DIAGNOSTIC_NAME))
             assert _wanted(_driver(ra_sw), sited, sf_urban_physics=urban)
@@ -248,13 +245,13 @@ def test_a_dudhia_run_publishes_the_split_in_history():
                                rtol=1e-6)
 
 
-def test_an_urban_dudhia_run_keeps_its_history_set():
+def test_an_urban_dudhia_run_publishes_the_split():
     from woof.core.physics_inventory import solar_split_history_expected
     from woof.core.ruiz_arias import split_history_default
     for urban in (1, 2, 3):
         cfg = SimpleNamespace(**{**vars(_cfg()), "sf_urban_physics": urban})
-        assert not split_history_default(cfg)
-        assert not solar_split_history_expected(cfg)
+        assert split_history_default(cfg)
+        assert solar_split_history_expected(cfg)
 
 
 @requires_gpu
@@ -276,18 +273,64 @@ def test_a_dudhia_swint_run_fits_the_split():
     assert (f["swddir_ref"] <= f["swdown_ref"]).all()
 
 
-def test_clwrf_sunshine_reads_the_split_only_for_a_consumer():
-    """SUNSHINE keeps the zero SWDDNI it read before Dudhia/GSFC history
-    published the split; an opt-in consumer feeds it the split, as before."""
-    from woof.core.climate_diagnostics import _history_only_split
-    bare = SimpleNamespace()
-    for ra_sw in (1, 2):
-        cfg = SimpleNamespace(**{**vars(_cfg()), "ra_sw_physics": ra_sw})
-        assert _history_only_split(_driver(ra_sw), bare, cfg)
-        cfg.swint_opt = 1
-        assert not _history_only_split(_driver(ra_sw), bare, cfg)
-        cfg.swint_opt, cfg.sf_urban_physics = 0, 2
-        assert not _history_only_split(_driver(ra_sw), bare, cfg)
-    cfg = SimpleNamespace(**{**vars(_cfg()), "ra_lw_physics": 4, "ra_sw_physics": 4})
-    assert not _history_only_split(_driver(4), bare, cfg)
-    assert not _history_only_split(SimpleNamespace(ra_sw_physics=1), bare, _cfg())
+def _urban_run(steps=4, **extra):
+    from tilestream import harness
+    from woof.config import validate_run_config
+    kw = dict(moist=True, mp_physics=1, ra_lw_physics=1, ra_sw_physics=1,
+              dt=10.0, radt_minutes=0.5, sf_sfclay_physics=1,
+              sf_surface_physics=2, bl_pbl_physics=8, sf_urban_physics=3,
+              dx=2000.0, dy=2000.0, ztop=8000.0)
+    kw.update(extra)
+    cfg = validate_run_config(harness.make_config(8, 8, 16, **kw))
+    geo = harness.neutral_geography(cfg, latitude_deg=40.0,
+                                    longitude_deg=-100.0, terrain_height=300.0)
+    ivgtyp = np.full((cfg.ny, cfg.nx), 10, np.int32)
+    if cfg.sf_urban_physics:
+        ivgtyp[:, :4] = 13
+    state, driver = harness.make_physics_state(
+        cfg, geography=geo, start_time=datetime(2024, 7, 1, 17, 0, 0),
+        ivgtyp=ivgtyp, isltyp=np.full((cfg.ny, cfg.nx), 8, np.int32))
+    harness.run_steps(state, cfg, steps)
+    return state, driver, cfg
+
+
+@requires_gpu
+@pytest.mark.parametrize("ra_sw", [1, 2])
+def test_bep_bem_reads_the_driver_split(ra_sw, monkeypatch):
+    """BEP+BEM under Dudhia/GSFC reads the radiation driver's split, as WRF's
+    bep_bem reads grid%swddir/swddif; the coupler's fallback never runs and
+    history carries SWDDIR, SWDDIF and SWDDNI."""
+    cp = pytest.importorskip("cupy")
+    from woof.core.urban_driver import UrbanCoupler
+    from woof.io.history_layout import physics_history_fields
+
+    def refuse(self, fields, *, ht):
+        raise AssertionError("the coupler split ran on a split scheme")
+    monkeypatch.setattr(UrbanCoupler, "split_shortwave", refuse)
+    state, driver, cfg = _urban_run(ra_sw_physics=ra_sw)
+    assert driver._swdd_from_split and driver._swdd_from_scheme
+    history = physics_history_fields(driver)
+    for name in ("swddir", "swddif", "swddni"):
+        assert history[name.upper()] is driver.fields[name]
+    f = {k: cp.asnumpy(driver.fields[k]) for k in ("swdown", "swddir", "swddif")}
+    assert (f["swddir"] > 0).any() and (f["swddif"] > 0).any()
+    np.testing.assert_allclose(f["swddir"] + f["swddif"], f["swdown"],
+                               rtol=1e-6)
+
+
+@requires_gpu
+@pytest.mark.parametrize("urban", [0, 3])
+def test_clwrf_swnorm_reads_the_split_swddni(urban):
+    """CLWRF's SWNORM statistics read the driver's SWDDNI, as HRRR's
+    module_diag_cl reads grid%swddni: for Dudhia that is the split, whether
+    or not an opt-in consumer of it is on."""
+    cp = pytest.importorskip("cupy")
+    import woof.core.climate_diagnostics as cd
+    assert not hasattr(cd, "_history_only_split")
+    state, driver, cfg = _urban_run(
+        sf_urban_physics=urban, bl_pbl_physics=8 if urban else 1,
+        output_diagnostics=1)
+    swddni = cp.asnumpy(driver.fields["swddni"])
+    high = cp.asnumpy(state.existing_scratch("swnormmax"))
+    assert (swddni > 0).all()
+    assert (high >= swddni).all() and (high > 0).all()

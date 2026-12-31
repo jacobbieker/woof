@@ -8077,12 +8077,16 @@ carries `SWDDIR`, `SWDDIF` and `SWDDNI` for both, as WRF writes them. It
 also feeds `swint_opt = 1` (its fit is anchored on `SWDDIR`), tslist
 `solar_diagnostics = 1`, and `[output] solar_sites`. Every other history
 field and every prognostic word is unchanged; restart and streamed output
-carry the three fields like RRTMG's. An urban run (`sf_urban_physics > 0`)
-keeps the urban coupler's own split, so BEP+BEM's words do not move; there
-the driver runs the split only for those consumers and history carries
-none of the three. CLWRF's `SUNSHINE` (`output_diagnostics = 1`) still
-reads a zero `SWDDNI` for Dudhia and GSFC unless one of those consumers is
-on. BEP+BEM uses the same expression (`woof/core/ruiz_arias.py`). Graded against WRF 4.8.1's own
+carry the three fields like RRTMG's. Urban runs (`sf_urban_physics > 0`)
+do the same, as WRF does: the driver computes the split once and BEP+BEM
+reads that `SWDDIR`/`SWDDIF` (`module_sf_noahdrv.F:1704` passes
+`grid%swddir`/`grid%swddif` to `bep_bem`); SLUCM and BEP read `SWDOWN`
+only. The urban coupler's own copy of the split now runs only where no
+radiation call split the shortwave (no shortwave scheme, or a scheme outside
+Dudhia/GSFC that hands over no beam). CLWRF's `SWNORM` statistics
+(`output_diagnostics = 1`, HRRR's `module_diag_cl.F`) read the split's
+`SWDDNI` on Dudhia and GSFC runs, as WRF's `grid%swddni` is the split there.
+The expression lives in `woof/core/ruiz_arias.py`. Graded against WRF 4.8.1's own
 statements, cut unchanged and built with WRF's GNU flags
 (`tools/ruiz_arias_wrf481_oracle`): within a few float32 spacings of
 `SWDOWN`, the backend's `exp`/`pow`/`asin` against glibc's. `swint_opt = 1` with
