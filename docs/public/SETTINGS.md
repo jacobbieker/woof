@@ -340,6 +340,7 @@ out; `woof domain` and the physics profiles write values of their own.
 | `noahmp_melt_reset_esat` | true | Noah-MP over melting snow: `true` computes the saturation vapour pressure again at the reset ground temperature. `false` is WRF's arithmetic, which `mode = "exact"` uses. |
 | `mynn_boulac_down_sign` | true | MYNN boundary layer: `true` corrects the sign of the last step of the downward mixing length. `false` is WRF's arithmetic, which `mode = "exact"` uses. |
 | `pbl_boulac_down_sign` | true | BouLac and k-epsilon boundary layers: `true` corrects the same sign. `false` is WRF's arithmetic, which `mode = "exact"` uses. |
+| `shinhong_bep_rural_drag` | true | Shin-Hong under BEP/BEP+BEM: `true` removes the scheme's whole first-level drag so the rural drag is applied once (FQ44). `false` is WRF 4.8's arithmetic, which `mode = "exact"` uses. |
 | `mynn_column_mass` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `mynn_fill_heat_once` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `cumulus_dry_mass_coupling` | true | [CONFIGURATION.md](CONFIGURATION.md) |
@@ -412,6 +413,7 @@ out; `woof domain` and the physics profiles write values of their own.
 | `fire_diurnal_profile` | "solar" | [FORK.md](FORK.md) |
 | `bio_emiss_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `bioemdt` | 0 | [FORK.md](FORK.md) |
+| `bio_emiss_input` | empty | [FORK.md](FORK.md) |
 | `conv_tr_wetscav` | 1 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `conv_tr_aqchem` | 1 | [FORK.md](FORK.md) |
 | `dust_schme` | 2 | [CONFIGURATION.md](CONFIGURATION.md) |
@@ -991,3 +993,23 @@ out; `woof domain` and the physics profiles write values of their own.
 | `gf_thin_layer_downdraft` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `temf_calm_exchange_floor` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `morrison_aero_vapour_limit` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `eclipse_dims_every_shortwave` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `kf_convective_snow_ratio` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_diffusion_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_indoor_temperature` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_wall_material` | "" | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_roof_material` | "" | [CONFIGURATION.md](CONFIGURATION.md) |
+| `nest_loglaw_fill` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `nest_loglaw_z0` | 0.1 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation` | "off" | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_seed` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_faces` | "all" | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_layers` | (3,) | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_offset` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_box_cells` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_depth` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_richardson` | 0.042 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_theta_ref` | 300 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_intensity` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `urban_scale_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `urban_scale_dx_m` | 500 | [CONFIGURATION.md](CONFIGURATION.md) |

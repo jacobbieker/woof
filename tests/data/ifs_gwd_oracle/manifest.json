@@ -1,0 +1,33 @@
+{
+ "inputs": {
+  "ap": "full-level pressure Pa",
+  "aph": "half-level pressure Pa (nlev+1)",
+  "gamma": "anisotropy",
+  "gaw": "grid-box area / (4 pi RA^2); GWDRAG_WMS's grid length 2 RA sqrt(pi gaw)",
+  "gelat": "latitude rad",
+  "geo": "full-level geopotential m2 s-2",
+  "hstd": "subgrid orography standard deviation m",
+  "precip": "surface precipitation kg m-2 s-1 (unused with NGAUSS = 2)",
+  "sig": "mean slope",
+  "stpre": "reference full-level pressure 0.5 (A+B p0 above + below), p0 = 101325 Pa (SUGWD's NGWDLIM and SUGWWMS's launch level read it)",
+  "t": "K",
+  "theta": "orientation rad",
+  "tstep": "model step (s); GWDRAG_WMS runs at gtphygwwms",
+  "u, v": "m s-1",
+  "vah, vbh": "half-level hybrid A (Pa) and B, top to surface"
+ },
+ "layout": "level arrays (nlev, ncol), index 0 the model top; column arrays (ncol,)",
+ "oracle": "OpenIFS CY48R1.1 GWDRAG (Lott-Miller subgrid orography) and GWDRAG_WMS (Warner-McIntyre-Scinocca non-orographic) from libarpifs.DP of tools/openifs_scm_oracle/build.sh (ecmwf-ifs/openifs 91bac08f, Apache-2.0), setup by SUGWD/SUGWWMS with their defaults, called by tools/ifs_gwd_oracle/run_ifs_gwd.F90",
+ "outputs": {
+  "fluxu, fluxv": "non-orographic momentum flux Pa (nlev+1)",
+  "gamma_out": "anisotropy as GWDRAG leaves it",
+  "nktopg, ngwdlim, ngwdtop, nlaunch, gtphygwwms": "setup",
+  "sobeta": "implicit SSO coefficient s-1 (VDF: du/dt = soteu - sobeta u)",
+  "soteu, sotev": "explicit SSO tendency m s-2",
+  "tenu, tenv": "non-orographic tendencies m s-2"
+ },
+ "sha256": {
+  "L137.npz": "bd002d58d4e4776d4cfa42efaaa6b7811cc066fcdc717ce2302951cd8d2e9e38",
+  "L69.npz": "9a998281f841a648c0cbad33569e4e6600dcd7da2279a18c77e6750cd84cf413"
+ }
+}

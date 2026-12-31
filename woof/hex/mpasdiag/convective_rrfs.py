@@ -1009,7 +1009,19 @@ class ConvectiveDiagnosticsModule:
             arrays.update(self._mesh)
             arrays['vorticity'] = d['vorticity']
         for name in names - column_names - {'areaCell'}:
-            arrays[name] = self._view(p, name)
+            try:
+                arrays[name] = self._view(p, name)
+            except KeyError:
+                if name != 'snowncv':
+                    raise
+                # A microphysics with no snow (Kessler) under a land surface that does not allocate it either
+                # (Registry packages mp_thompson_in;...;lsm_ruc_in;mp_tempo_in): no grid-scale snow falls, so
+                # snow_acc_nc takes only the convective rain below freezing.  THE BREAKAGE THIS PREVENTS: the
+                # RRFS hrrrv5 row with mp_kessler stopped at its first output write (KeyError
+                # diag_physics.snowncv); native reads an unallocated array there.
+                if getattr(self, '_no_snow', None) is None:
+                    self._no_snow = cp.zeros_like(self._view(p, 't2m'))
+                arrays[name] = self._no_snow
         if 'wind_z_agl_tail' in p:
             arrays['wind_z_agl_tail'] = cp.ascontiguousarray(p['wind_z_agl_tail'][:self.driver.n_solve])
         return arrays

@@ -32,7 +32,9 @@ path is the code that ran before. Scalars are not masked: advection through
 a blocked face vanishes with its velocity, but sub-grid diffusion across it
 does not, and buildings exchange no heat or moisture (documented
 limitations).  ``obstacle_opt = 2`` is all of the above plus chem rows kept
-out of the solid cells (:mod:`woof.core.obstacle_scalars`).
+out of the solid cells (:mod:`woof.core.obstacle_scalars`), and
+``obstacle_diffusion_opt = 1`` closes the sub-grid diffusion at the solid
+cells' faces (:mod:`woof.core.obstacle_diffusion`).
 """
 from __future__ import annotations
 
@@ -121,12 +123,18 @@ def _solid_cells(morph, z_w, cfg, ring):
     phi = np.zeros((nz, ny, nx))
     for k in range(nz):
         phi[k] = morph.solid_fraction(z_w[k], z_w[k + 1])
-    ring_y, ring_x = (ring, ring) if np.isscalar(ring) else ring
     keep = None
-    if ring_y > 0 or ring_x > 0:
-        keep = np.zeros((ny, nx), bool)
-        keep[ring_y:ny - ring_y, ring_x:nx - ring_x] = True
+    if isinstance(ring, np.ndarray):
+        # A split run's window: the domain's ring cropped to the window
+        # (:func:`window_keep`).
+        keep = ring
         phi *= keep[None]
+    else:
+        ring_y, ring_x = (ring, ring) if np.isscalar(ring) else ring
+        if ring_y > 0 or ring_x > 0:
+            keep = np.zeros((ny, nx), bool)
+            keep[ring_y:ny - ring_y, ring_x:nx - ring_x] = True
+            phi *= keep[None]
     phi = np.clip(phi, 0.0, 1.0)
     solid = (phi >= float(cfg.obstacle_solid_fraction)).astype(np.float64)
     return phi, solid, keep
@@ -137,7 +145,9 @@ def build_coefficients(morph, z_w, cfg, *, periodic_x: bool,
     """Host face coefficients from a morphology and level heights.
 
     ``ring`` cells next to the domain edges hold no obstacles: an int for
-    both axes or a ``(ring_y, ring_x)`` pair (0 on a periodic axis).
+    both axes or a ``(ring_y, ring_x)`` pair (0 on a periodic axis), or a
+    ``(ny, nx)`` bool mask of the kept columns (a split run's window,
+    :func:`window_keep`).
 
     Returns ``(faces_u, faces_v, faces_w, receipt)``; each faces tuple is
     ``(flat_index, a, b)`` over that component's own array, only for faces
@@ -248,6 +258,88 @@ def _boundary_ring(cfg) -> tuple[int, int]:
     return (2 if cfg.open_y else 0), (2 if cfg.open_x else 0)
 
 
+@dataclass(frozen=True)
+class ObstacleWindow:
+    """Where a split run's slab or tile array sits in its domain.
+
+    ``cj0``/``ci0`` is the domain cell at array index 0 (negative or past
+    the edge only on a periodic axis, which wraps), ``cny``/``cnx`` the
+    array's extents and ``ny``/``nx`` the domain's.
+    """
+
+    cj0: int
+    ci0: int
+    cny: int
+    cnx: int
+    ny: int
+    nx: int
+
+    def rows(self) -> np.ndarray:
+        return np.arange(self.cj0, self.cj0 + self.cny) % self.ny
+
+    def columns(self) -> np.ndarray:
+        return np.arange(self.ci0, self.ci0 + self.cnx) % self.nx
+
+
+def window_morphology(morph, window: ObstacleWindow):
+    """``morph`` (on the domain's grid) cropped to ``window``."""
+    import dataclasses
+    jj, ii = window.rows(), window.columns()
+    shape = tuple(morph.shape)
+    cropped = {}
+    for item in dataclasses.fields(morph):
+        value = getattr(morph, item.name)
+        if isinstance(value, np.ndarray) and value.shape[-2:] == shape:
+            cropped[item.name] = value[..., jj[:, None], ii[None, :]]
+    return dataclasses.replace(morph, **cropped)
+
+
+def window_keep(window: ObstacleWindow, ring) -> np.ndarray:
+    """The domain's kept (non-ring) columns, cropped to ``window``: a
+    building in the domain's ring is dropped, one at a window's seam is
+    kept."""
+    ring_y, ring_x = ring
+    jj, ii = window.rows(), window.columns()
+    rows = (jj >= ring_y) & (jj < window.ny - ring_y)
+    columns = (ii >= ring_x) & (ii < window.nx - ring_x)
+    return rows[:, None] & columns[None, :]
+
+
+#: The attach's outputs on a state, swapped per window by configure_window.
+_ATTACHED = ("_obstacles", "_obstacles_receipt", "_obstacle_heat",
+             "_obstacle_scalars", "_obstacle_diffusion", "_obstacle_facets")
+
+
+def configure_window(state, spec, cfg) -> None:
+    """Point a split run's slab or tile state at its window of the domain.
+
+    ``spec`` is the window's ``tilestream.spec.TileSpec``.  The lists of
+    the window the state served before are kept and come back when it
+    serves that window again (a streamed buffer serves several tiles); a
+    window not seen yet attaches at its first stage.  Off, nothing.
+    """
+    if not int(getattr(cfg, "obstacle_opt", 0) or 0):
+        return
+    window = ObstacleWindow(int(spec.cj0), int(spec.ci0), int(spec.cny),
+                            int(spec.cnx), int(spec.ny), int(spec.nx))
+    current = getattr(state, "_obstacle_window", None)
+    if current == window:
+        return
+    held = getattr(state, "_obstacle_windows", None)
+    if held is None:
+        held = state._obstacle_windows = {}
+    if (current is not None
+            and getattr(state, "_obstacles", False) is not False):
+        held[current] = tuple(getattr(state, name, None)
+                              for name in _ATTACHED)
+    state._obstacle_window = window
+    if window in held:
+        for name, value in zip(_ATTACHED, held[window]):
+            setattr(state, name, value)
+    else:
+        state._obstacles = False
+
+
 def attach(state, cfg, morph=None) -> ObstacleFaces | None:
     """Build and keep the domain's obstacle faces (``state._obstacles``).
 
@@ -260,6 +352,8 @@ def attach(state, cfg, morph=None) -> ObstacleFaces | None:
         state._obstacles = None
         state._obstacle_heat = None
         state._obstacle_scalars = None
+        state._obstacle_diffusion = None
+        state._obstacle_facets = None
         return None
     digest = None
     if morph is None:
@@ -283,10 +377,23 @@ def attach(state, cfg, morph=None) -> ObstacleFaces | None:
             f"with (sha256 {digest} != {expected})")
     periodic_x = not (cfg.open_x or cfg.specified or cfg.nested)
     periodic_y = not (cfg.open_y or cfg.specified or cfg.nested)
+    ring = _boundary_ring(cfg)
+    window = getattr(state, "_obstacle_window", None)
+    if window is not None:
+        # A split run's slab or tile (configure_window): the domain's
+        # product and boundary ring cropped to the window.  The window's
+        # array never wraps, so its outer faces clamp, as every other
+        # stencil does at a seam; only halo cells see that.
+        if tuple(morph.shape) != (window.ny, window.nx):
+            raise ValueError(f"buildings product is {morph.shape}, the "
+                             f"domain mass grid is {(window.ny, window.nx)}")
+        ring = window_keep(window, ring)
+        morph = window_morphology(morph, window)
+        periodic_x = periodic_y = False
     z_w = layer_heights(state)
     fu, fv, fw, receipt = build_coefficients(
         morph, z_w, cfg, periodic_x=periodic_x,
-        periodic_y=periodic_y, ring=_boundary_ring(cfg))
+        periodic_y=periodic_y, ring=ring)
     counts = (fu[0].size, fv[0].size, fw[0].size)
     # product_sha256 is the bytes of the product this domain loaded (None
     # for a morphology handed in memory); checkpoints bind it
@@ -295,26 +402,52 @@ def attach(state, cfg, morph=None) -> ObstacleFaces | None:
                    option=int(cfg.obstacle_opt), product_sha256=digest)
     state._obstacle_heat = None
     state._obstacle_scalars = None
+    state._obstacle_diffusion = None
+    state._obstacle_facets = None
     if sum(counts) == 0:
         state._obstacles = None
         state._obstacles_receipt = receipt
+        if int(getattr(cfg, "obstacle_heat_opt", 0)) == 2:
+            # Refuses records a checkpoint carried for facets this domain
+            # does not have.
+            from woof.core import obstacle_facets
+            obstacle_facets.attach(state, cfg, None)
         return None
     if int(cfg.obstacle_opt) == 2:
         # obstacle_opt = 2: chem rows kept out of the solid cells
         # (woof.core.obstacle_scalars), from the same solid mask.
         from woof.core import obstacle_scalars
-        _, solid, _ = _solid_cells(morph, z_w, cfg, _boundary_ring(cfg))
+        _, solid, _ = _solid_cells(morph, z_w, cfg, ring)
         walls = obstacle_scalars.attach(state, cfg, solid,
                                         periodic_x=periodic_x,
                                         periodic_y=periodic_y)
         receipt["scalars"] = walls.receipt
+    if getattr(cfg, "obstacle_diffusion_opt", 0):
+        # obstacle_diffusion_opt = 1: the LES closure's scalar fluxes closed
+        # at the solid cells' faces (woof.core.obstacle_diffusion).
+        from woof.core import obstacle_diffusion
+        _, solid, _ = _solid_cells(morph, z_w, cfg, ring)
+        closed = obstacle_diffusion.build(solid > 0, periodic_x=periodic_x,
+                                          periodic_y=periodic_y)
+        receipt["diffusion"] = closed.receipt
+        state._obstacle_diffusion = closed.upload()
     if getattr(cfg, "obstacle_heat_opt", 0):
         cells = build_heat_cells(
             morph, z_w, cfg, periodic_x=periodic_x, periodic_y=periodic_y,
-            ring=_boundary_ring(cfg))
+            ring=ring)
         receipt["heat"] = cells.receipt
         if cells.count:
             state._obstacle_heat = cells.upload()
+        if int(cfg.obstacle_heat_opt) == 2:
+            # obstacle_heat_opt = 2: the surfaces are facets with live
+            # temperatures (woof.core.obstacle_facets).
+            from woof.core import obstacle_facets
+            _, solid, _ = _solid_cells(morph, z_w, cfg, _boundary_ring(cfg))
+            facets = obstacle_facets.attach(
+                state, cfg, state._obstacle_heat, z_w=z_w, solid=solid,
+                periodic=(periodic_x, periodic_y))
+            if facets is not None:
+                receipt["facets"] = facets.receipt
     cat = lambda n: cp.asarray(np.concatenate([fu[n], fv[n], fw[n]]))
     faces = ObstacleFaces(face=cat(0), a=cat(1), b=cat(2), counts=counts,
                           receipt=receipt)
@@ -446,9 +579,11 @@ def _heat_module():
     return load_module_no_ftz("obstacle_heat", no_fmad=True)
 
 
-def apply_heat(state, cfg) -> None:
+def apply_heat(state, cfg, *, final: bool = False) -> None:
     """Add the obstacle surfaces' sensible heat to this RK stage's
-    ``rth_t`` (after the stage's advection; see the kernel's header)."""
+    ``rth_t`` (after the stage's advection; see the kernel's header).
+    ``final`` marks the step's last RK stage, after which
+    ``obstacle_heat_opt = 2`` steps its facets' slabs."""
     if not getattr(cfg, "obstacle_heat_opt", 0):
         return
     cells = getattr(state, "_obstacle_heat", False)
@@ -456,6 +591,10 @@ def apply_heat(state, cfg) -> None:
         attach(state, cfg)
         cells = state._obstacle_heat
     if cells is None:
+        return
+    if int(cfg.obstacle_heat_opt) == 2:
+        from woof.core import obstacle_facets
+        obstacle_facets.apply(state, cfg, cells, final=final)
         return
     nz, ny, nx = state.p.shape
     cell, ts, dzc = cells.device
@@ -491,6 +630,7 @@ def heat_flux_probe(kind, dz, z0, ua, va, pt, ps, da, dt):
 
 
 __all__ = ["HEAT_FACES", "HeatCells", "KARMAN", "OBSTACLE_OPTIONS",
-           "ObstacleFaces", "apply", "apply_heat", "attach",
-           "build_coefficients", "build_heat_cells", "heat_flux_probe",
-           "layer_heights"]
+           "ObstacleFaces", "ObstacleWindow", "apply", "apply_heat", "attach",
+           "build_coefficients", "build_heat_cells", "configure_window",
+           "heat_flux_probe", "layer_heights", "window_keep",
+           "window_morphology"]

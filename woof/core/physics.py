@@ -2581,8 +2581,7 @@ class PhysicsDriver:
     _swdd_from_scheme = False
     #: Whether the last radiation call's SWDDIR/SWDDIF/SWDDNI came from the
     #: driver's Ruiz-Arias split (woof.core.ruiz_arias): every call of a
-    #: split scheme, or on an urban run only for an opt-in consumer
-    #: (:meth:`PhysicsDriver._ruiz_arias_wanted`).
+    #: split scheme (:meth:`PhysicsDriver._ruiz_arias_wanted`).
     _swdd_from_split = False
 
     def __init__(self, state: DomainState, cfg: RunConfig,
@@ -3717,9 +3716,11 @@ class PhysicsDriver:
                 self.radiation_flux_diagnostics[index][...] = _checked_array(result.flux_diagnostics[name], (ny,nx), name)
         if "swddir" in self.fields:
             # BEP+BEM's direct/diffuse split.  A scheme that computes it
-            # hands it over; for any other the urban coupler applies the
-            # radiation driver's Ruiz-Arias split right after this call,
-            # on the same radiation-time sun (UrbanCoupler.update_solar).
+            # hands it over; Dudhia and GSFC take the driver's Ruiz-Arias
+            # split below, which BEP+BEM reads as in WRF.  For any other
+            # scheme the urban coupler applies the same expression after
+            # this call, on the held radiation-time sun
+            # (UrbanCoupler.split_shortwave).
             # A spectrum COMPOSITION carried no SWDDIR here before the
             # history request made it carry one, and its BEP+BEM runs took
             # the Ruiz-Arias split; they still do (swint_opt = 1 aside, which
@@ -3790,8 +3791,8 @@ class PhysicsDriver:
             # WRF 4.8.1 writes the split's SWDDIR/SWDDIF/SWDDNI to history
             # for Dudhia and GSFC; history publishes them on the producer
             # latch the native splits use, so restart and the streamed frame
-            # plan carry them the same way.  An urban run keeps its own split
-            # and its history set (woof.core.ruiz_arias.split_history_default).
+            # plan carry them the same way.  Urban runs too: BEP+BEM reads
+            # this split (woof.core.ruiz_arias.split_history_default).
             from woof.core.ruiz_arias import split_history_default
             if split_history_default(cfg):
                 self._swdd_from_scheme = True
@@ -3927,8 +3928,7 @@ class PhysicsDriver:
         (:data:`woof.core.ruiz_arias.RUIZ_ARIAS_SW_SCHEMES`): on every call
         when history publishes it
         (:func:`woof.core.ruiz_arias.split_history_default`), otherwise
-        (an urban run) only for an opt-in consumer
-        (:meth:`_ruiz_arias_consumer`).
+        only for an opt-in consumer (:meth:`_ruiz_arias_consumer`).
         """
         from woof.core.ruiz_arias import (RUIZ_ARIAS_SW_SCHEMES,
                                           split_history_default)
@@ -3945,6 +3945,10 @@ class PhysicsDriver:
         (``solar_diagnostics = 1``) or an ``[output] solar_sites`` window
         on this domain."""
         if int(getattr(cfg, "swint_opt", 0) or 0) == 1:
+            return True
+        if int(getattr(cfg, "obstacle_heat_opt", 0) or 0) == 2:
+            # The facet energy balance's beam and sky light
+            # (woof.core.obstacle_facets.update_sun).
             return True
         from woof.core import tslist
         if (tslist.enabled(cfg)
@@ -7201,7 +7205,15 @@ class PhysicsDriver:
             scu_mixing=cfg.shinhong_scu_mixing,
             ke_dissipation=cfg.shinhong_ke_dissipation,
             generation=cfg.shinhong_version,
-            topo=topo)
+            topo=topo,
+            # BEP/BEP+BEM's drag, heat and moisture sources (bl_shinhong.F90
+            # flag_bep arm, WRF 4.8.0 on), passed ONLY when an urban model
+            # produced them, so the non-BEP call is the historical one.
+            **({} if self.urban is None or self.urban.pbl_terms is None
+               else {"bep": self.urban.pbl_terms,
+                     "frc_urb2d": f["frc_urb2d"],
+                     "bep_rural_drag": _run_reads(
+                         cfg, "shinhong_bep_rural_drag")}))
         invalid = invalid_shinhong480_outputs(
             out, self.state.scratch(
                 (1,), "physics_validation_status").view(cp.uint32))
@@ -8624,6 +8636,10 @@ class PhysicsDriver:
             eclipse.update(state,cfg,self.radiation_callable)
         if eclipse is not None and not eclipse.ready():
             radiation_due = True  # Cold cache needs its first undimmed producer.
+        if radiation_due and getattr(self, "obstacle_sun_geography", None) is not None:
+            # The facets' sun follows the radiation call it reads
+            # (woof.core.obstacle_facets.update_sun).
+            self.obstacle_sun_call = float(state.elapsed_seconds)
         if radiation_due:
             if (self.cam_ozone is not None
                     and self.cam_ozone.mode == "root-climatology"):
@@ -8831,6 +8847,9 @@ class PhysicsDriver:
                     if radiation_due:
                         self.urban_coupler.update_solar(
                             now, solar_period_seconds(cfg, self.radt_seconds))
+                        # No radiation call split the shortwave (no
+                        # shortwave scheme, or one outside the split set):
+                        # the coupler applies the driver's expression.
                         if ("swddir" in self.fields
                                 and not self._swdd_from_scheme
                                 and not self._swdd_from_split):
@@ -9493,6 +9512,11 @@ def _attach_urban(driver: PhysicsDriver, state: DomainState,
     urban = init_urban_state(cfg, params, categories, f,
                              nz=int(state.p.shape[0]), frc_urb2d=frc_urb2d,
                              module=module, morphology=morphology)
+    if getattr(cfg, "urban_scale_opt", 0):
+        # One building map at every scale: no urban fraction where the
+        # resolved obstacles carry the column's buildings.
+        from woof.core.urban_scale import clear_canopy
+        clear_canopy(urban, cfg)
     if morphology is not None:
         # The bytes the state came from, for the checkpoint identity.
         urban.urban_param_sha256 = loaded.sha256
@@ -11415,6 +11439,18 @@ def initialize_physics(
         driver.wind_farm.sample(_prepare_atmosphere(state), f)
     if driver.tc_surface is not None and driver.tc_surface.waves is not None:
         driver.tc_surface.waves.bind(getattr(driver, "ocean", None))
+    if int(getattr(cfg, "obstacle_heat_opt", 0) or 0) == 2 and driver.ra_sw_physics:
+        # The facet energy balance's sun (woof.core.obstacle_facets.
+        # update_sun): WRF's solar geometry at the domain's centre column.
+        if radiation_start_time is None:
+            raise ValueError("obstacle_heat_opt = 2 with a shortwave scheme "
+                             "needs the simulation calendar epoch")
+        ny_, nx_ = state.p.shape[1:]
+        driver.obstacle_sun_geography = (
+            radiation_start_time,
+            np.asarray(radiation_latitude.get() if hasattr(radiation_latitude, "get") else radiation_latitude, np.float32).reshape(-1),
+            np.asarray(radiation_longitude.get() if hasattr(radiation_longitude, "get") else radiation_longitude, np.float32).reshape(-1),
+            (ny_ // 2) * nx_ + nx_ // 2)
     if cfg.mean_diag or cfg.diurnal_diag or cfg.solar_diagnostics:
         if radiation_start_time is None:
             raise ValueError("native RASM requires the simulation calendar epoch")

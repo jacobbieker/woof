@@ -13,7 +13,8 @@
       "sets": [
         "cams_aq",
         "radm2",
-        "radm2sorg"
+        "radm2sorg",
+        "cbmz_mosaic_4bin"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -25,7 +26,9 @@
         "emission.radm2",
         "photolysis.ftuv",
         "chem.radm2",
-        "convection.grell"
+        "convection.grell",
+        "emission.cbmz",
+        "chem.cbmz"
       ],
       "emissions": [],
       "boundary": [
@@ -78,7 +81,8 @@
         ],
         "photolysis.ftuv": [
           "radm2",
-          "radm2sorg"
+          "radm2sorg",
+          "cbmz_mosaic_4bin"
         ],
         "chem.radm2": [
           "radm2",
@@ -87,6 +91,18 @@
         "convection.grell": [
           "radm2",
           "radm2sorg"
+        ],
+        "drydep.wesely": [
+          "cams_aq",
+          "radm2",
+          "radm2sorg",
+          "cbmz_mosaic_4bin"
+        ],
+        "emission.cbmz": [
+          "cbmz_mosaic_4bin"
+        ],
+        "chem.cbmz": [
+          "cbmz_mosaic_4bin"
         ]
       }
     },
@@ -100,7 +116,8 @@
       "sets": [
         "cams_aq",
         "radm2",
-        "radm2sorg"
+        "radm2sorg",
+        "cbmz_mosaic_4bin"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -111,7 +128,9 @@
         "mixing.vertmx",
         "emission.radm2",
         "chem.radm2",
-        "convection.grell"
+        "convection.grell",
+        "emission.cbmz",
+        "chem.cbmz"
       ],
       "emissions": [
         {
@@ -191,6 +210,18 @@
         "convection.grell": [
           "radm2",
           "radm2sorg"
+        ],
+        "drydep.wesely": [
+          "cams_aq",
+          "radm2",
+          "radm2sorg",
+          "cbmz_mosaic_4bin"
+        ],
+        "emission.cbmz": [
+          "cbmz_mosaic_4bin"
+        ],
+        "chem.cbmz": [
+          "cbmz_mosaic_4bin"
         ]
       }
     },
@@ -204,7 +235,8 @@
       "sets": [
         "cams_aq",
         "radm2",
-        "radm2sorg"
+        "radm2sorg",
+        "cbmz_mosaic_4bin"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -217,7 +249,9 @@
         "emission.beis",
         "emission.megan",
         "chem.radm2",
-        "convection.grell"
+        "convection.grell",
+        "emission.cbmz",
+        "chem.cbmz"
       ],
       "emissions": [
         {
@@ -305,6 +339,18 @@
         "emission.beis": [
           "radm2",
           "radm2sorg"
+        ],
+        "drydep.wesely": [
+          "cams_aq",
+          "radm2",
+          "radm2sorg",
+          "cbmz_mosaic_4bin"
+        ],
+        "emission.cbmz": [
+          "cbmz_mosaic_4bin"
+        ],
+        "chem.cbmz": [
+          "cbmz_mosaic_4bin"
         ]
       }
     }

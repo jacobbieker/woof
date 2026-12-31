@@ -556,6 +556,8 @@ class RankedRun(multigpu.MultiGPUDomain):
                                                inventory_fn=self.inventory_fn, nz=self.nz)
                         from tilestream.sfire import configure_tile
                         configure_tile(tile, self.specs[rank])
+                        from woof.core.obstacles import configure_window
+                        configure_window(tile, self.specs[rank], cfg)
                         physics.set_carrier_scalars(tile, self._clock)
                     compute.synchronize()
                     t_gather = time.perf_counter() - t_gather
@@ -1723,6 +1725,8 @@ class RankedRun(multigpu.MultiGPUDomain):
             with cp.cuda.Device(dev), self.compute_streams[rank]:
                 from tilestream.sfire import configure_tile
                 configure_tile(self.tiles[rank], self.specs[rank])
+                from woof.core.obstacles import configure_window
+                configure_window(self.tiles[rank], self.specs[rank], self.cfg)
                 stream = self.compute_streams[rank]
                 start = _RankStepTiming.mark(stream) if self._step_timings is not None else None
                 gather.gather_tile(self._home, self.tiles[rank], self.specs[rank],

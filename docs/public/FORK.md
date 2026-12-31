@@ -1247,7 +1247,8 @@ alone. Set `GPUWM_WRF_EXACT=1` as well until this is fixed.
   `thompson_warm_rime_to_rain`,
   `gf_thin_layer_downdraft`,
   `temf_calm_exchange_floor`, `morrison_aero_vapour_limit`,
-  `eclipse_dims_every_shortwave` and `kf_convective_snow_ratio` (WRF route);
+  `eclipse_dims_every_shortwave`, `kf_convective_snow_ratio` and
+  `shinhong_bep_rural_drag` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1455,8 +1456,11 @@ alone. Set `GPUWM_WRF_EXACT=1` as well until this is fixed.
   that branch at every `dt`, and the hail-aware scheme's rime volume goes
   with the mass. The melt boost from the collected water's warmth
   (`:2787`) stays. Off (exact mode) it is WRF's, word for word (finding
-  FQ26). RCON (`mp_physics = 29`) carries the same branch and is not
-  corrected. The hex MPAS v8.4.2 suite route's Thompson (`mp_thompson`,
+  FQ26). RCON (`mp_physics = 29`) carries the same branch and is repaired
+  by its twin: RCON's closed water charges that rime its heat of fusion, so
+  the melting is balanced and default RCON results are unchanged. There the
+  key switches the twin: `--physics-correct-skip FQ26` (or the key set
+  false) leaves it out, as exact mode does. RCON is refused on Metal. The hex MPAS v8.4.2 suite route's Thompson (`mp_thompson`,
   `mp_thompson_aerosols`) takes the same correction under the same id.
 - `noahmp_dvic_defined_start`, `noahmp_dvic_capacity_base_floor` and
   `noahmp_dvic_i0_moisture_floor` (Noah-MP's dynamic VIC surface runoff,
@@ -1536,6 +1540,15 @@ alone. Set `GPUWM_WRF_EXACT=1` as well until this is fixed.
   (64 x 64 x 50) no output word moved.
   `morrison_aero_vapour_limit = false`, or exact mode, restores WRF's
   arithmetic (finding FQ25).
+- `shinhong_bep_rural_drag` (`bl_pbl_physics = 11` with
+  `sf_urban_physics = 2` or `3`, WRF route; finding FQ44). WRF 4.8's
+  Shin-Hong takes only the urban share out of its own first-level drag
+  under BEP (`bl_shinhong.F90:1560`), while the BEP couple has already put
+  the rural drag into `a_u_bep`/`a_v_bep`, so the rural drag is applied
+  twice on every column that is not wholly urban, as in WRF's YSU arm. The
+  option removes the scheme's whole drag, so it enters once. It matches a
+  one-token patch of the native 4.8.1 objects word for word; `false`, or
+  exact mode, is WRF's arithmetic.
 - `eclipse_dims_every_shortwave` (`ra_sw_physics = 3`, `7`, `14` or `99`
   with `ra_sw_eclipse = 1`, WRF route; finding FQ32). WRF 4.8.1's
   `radiation_driver` hands the eclipse obscuration to Dudhia, GSFC, New
@@ -1987,6 +2000,25 @@ in every launch, each column keeps the words of a launch at its own spacing.
 On a uniform mesh nothing changes. `shinhong_version =
 "wrf_461"` takes one `dx, dy`, so it is refused on a variable-resolution
 mesh. The WRF route is unchanged.
+Urban at 4.8.1: BEP and BEP+BEM need no port. `module_sf_bep.F`,
+`module_sf_bep_bem.F`, `module_sf_bem.F`, `module_bep_bem_helper.F`, MYJURB,
+`bl_ysu.F90`, and the Noah and Noah-MP BEP coupling blocks are unchanged
+from the 4.7.1 sources the urban oracles pin, and 4.8.1's
+`module_sf_urban.F` is 4.8.0's (the `urban_ucm_generation = "wrf_480"`
+pin), whose changes reach only the single-layer canopy. What 4.8.0 adds is
+Shin-Hong under BEP: `bl_shinhong.F90` takes the BEP terms (`flag_bep`) as
+YSU does. `sf_urban_physics = 2` or `3` with `bl_pbl_physics = 11` is now
+admitted at `shinhong_version = "wrf_481"` or `"wrf_480"`; `"wrf_461"`,
+which has no BEP arm, is refused. Exact mode is word-exact against the
+native WRF 4.8.1 objects on 144 BEP columns
+(`tools/shinhong480_oracle/build_bep.sh`, `bep_columns.py`). Like YSU,
+WRF's arm keeps the rural share of its own first-level drag while the BEP
+couple has already put that drag in `a_u_bep`, so it is applied twice.
+Correct-mode FQ44 (`shinhong_bep_rural_drag`) drops the factor, matching a
+one-token patch of the same objects word for word. No default run
+changes: the combination was refused before. WRF 4.8.1's MYNN takes no BEP
+terms, so BEP still refuses MYNN. SLUCM+BEM v2.0 (wrf-model/WRF PR 2452)
+is not merged upstream and is not ported.
 The 4.8.1 NTU change (mp_physics 56) is in. 4.8.1 replaces the scheme's
 own gamma routines with Fortran's `LOG_GAMMA` and `GAMMA` intrinsics and
 computes the radar reflectivity and effective radii inside the scheme.
@@ -2493,8 +2525,7 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   refused, as after any change to the physics seam;
 - an option matrix that runs generic-seam column options through a real
   hex forecast on CUDA and Metal. Every row runs, is refused by name
-  with its reason, or records its failure: CAM radiation is refused on
-  Metal, GFDL-Eta on the 149-level case (nominal eta), MAD-WRF
+  with its reason, or records its failure: GFDL-Eta on the 149-level case (nominal eta), MAD-WRF
   (species row) and any shortwave-only or radiation-off run with Noah-MP
   (no GLW source). On the 149-level case the CUDA rows for WSM3, WSM5,
   WSM7, WDM5, WDM7, BouLac, QNSE (PBL and surface layer), Multiscale
@@ -2521,8 +2552,19 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   80 or 128 levels or by the pre-sync Grell-Freitas. On CUDA, KF-CuP,
   mp38 (its hail set staged with `woof fetch-tables --schemes
   thompson38`), Eta and MAD-WRF run, and the RUC, `topo_wind=1` and
-  SLUCM entries are the summer file's. CAM radiation is still refused
-  on Metal by name. SLUCM stops at the first step on both backends with
+  SLUCM entries are the summer file's. CAM radiation (`ra_lw_physics`/`ra_sw_physics = 3`), refused on
+  Metal by name in that refresh, now runs there: the fast image's
+  absorption workers keep the column header in their workspace slot on
+  Metal (`woof/backend/metal/workarounds.py`, the same operations), and
+  a one-hour `arwen_mpas_column` forecast on x1.2562 with CAM runs on
+  Metal and on CUDA. In the default numerics its words through the
+  production radiation object are within 0.015 W/m2 and 0.015 K/day of
+  CUDA's words without multiply-add contraction (0.08 W/m2 with it).
+  Strict numerics stays refused on Metal by name: where liquid and ice
+  clouds share a column, its shortwave takes 40 to 65 W/m2 more at the
+  surface there than on CUDA, from the same cloud fraction and optical
+  depths (either cloud alone gives CUDA's words exactly).
+  SLUCM stops at the first step on both backends with
   WRF's own canopy error (see below). Slab and Pleim-Xiu, run on inits
   with their own soil levels (`option-matrix-summer-soil.json`), run
   their hour on both backends, ungraded because the baseline has no
@@ -3957,9 +3999,12 @@ licensed, the default build uses a version written from the published
 method. The exact routine is either an explicit opt-in (the PNNL files
 under `optional/wrfchem_pnnl`: Abdul-Razzak-Ghan `activate` and the
 `mixactivate` column driver, bitwise against WRF v4.7.1, and MOSAIC v1's
-aerosol box `mosaic` and its column step (section regridding, nucleation,
-coagulation), bitwise against WRF v4.8.1 on CUDA and Metal; not yet
-bound to a forecast; `WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
+aerosol box `mosaic`, its column step (section regridding, nucleation,
+coagulation) and its driver layer (set-up, chem-array mapping, dry
+deposition, aerosol emissions with sea salt), and CBM-Z's gas phase
+(RODAS3, anthropogenic gas emissions), bitwise against WRF v4.8.1 on CUDA
+and Metal, run in a forecast by `chem_opt = 7` (the `cbmz_mosaic_4bin`
+set, with Wesely and MOSAIC dry deposition and emiss_opt 4 emissions; sea salt and dust not yet); `WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
 your own WRF tree (`WOOF_WRF_SOURCE`). Not ported yet: WRF's own optics
 and the other `chem_opt` packages, which are refused by name. Plan and
 licence table:
@@ -5885,10 +5930,22 @@ OSM; GeoJSON or GeoParquet) into per-cell building statistics on the model
 grid. These are plan and frontal area indices, a height histogram, and
 WRF's NUDAPT `URB_PARAM` block. Each source's licence and attribution
 travel with the file. `woof buildings` builds the product for one
-domain of a WPS namelist. Footprints are read from local files, or
+domain of a WPS namelist. By default its heights come only from sources
+that are not ODbL (`--heights auto`): national lidar where published
+(Scottish Public Sector LiDAR and the Environment Agency LIDAR Composite,
+Open Government Licence v3.0), then GEM-15 (CC BY 4.0), then GHSL
+BUILT-H/BUILT-S (CC BY 4.0), each filling only what the one before left
+unknown; `--heights` picks one source alone, `--heights 3dbag` reads the
+Netherlands' 3DBAG footprints with heights (CC BY 4.0), and `--ndsm` adds
+your own surface and terrain models (for example from USGS 3DEP) first.
+Before December 2026 the default heights were GEM-15 alone
+(`--heights gem15`), so default products change where lidar is published
+or GEM-15 has holes. Footprints are read from local files, or
 fetched for the domain from the public Overture Maps release
 (`--overture`, anonymous S3, cached, ODbL-1.0 with per-record source
-licences recorded; `--offline` uses the cache only). `--overture` also
+licences recorded; `--offline` uses the cache only). Overture, Microsoft
+and OSM footprints are ODbL 1.0 and are read only with `--allow-odbl`,
+which puts their attribution in the product. `--overture` also
 fetches Overture's `building_part` rows (`--no-overture-parts` to skip),
 which carry the setbacks, crowns and spires that a podium-height building
 row lacks, and `--tall-bins` keeps 20 m height bins above 300 m (off by
@@ -5897,7 +5954,23 @@ default). With
 `URB_PARAM` (or a `geo_em`'s) as WRF 4.7.1's real.exe and
 `urban_var_init` do. This includes the SLUCM's NUDAPT arm, which matches
 WRF bit for bit. Files that cannot be matched are refused
-([docs/public/BUILDINGS.md](BUILDINGS.md)).
+([docs/public/BUILDINGS.md](BUILDINGS.md)). For grey-zone grids (about
+50-500 m), `woof buildings --split-resolved N --subgrid-output NC` (opt-in)
+splits the product building by building. Buildings at least N grid
+spacings across go to the obstacle product, and the rest go to a sub-grid
+product whose `URB_PARAM` the canopy scheme reads. Every building pixel
+lands in exactly one of the two. Both receipts carry a drag and heat
+budget (plan, wall and frontal area, and volume), and it must close: in
+an idealised 50-500 m ladder the frontal area is the same at every spacing
+and closes exactly. With nothing resolved, or everything, the split
+products are the unsplit product word for word. `urban_scale_opt` (per
+domain, opt-in) then gives each column's buildings to exactly one scheme.
+`1` is the per-domain rule: above `urban_scale_dx_m` (at most 500 m) the
+canopy scheme runs alone on `urban_param_file`. At or below it the
+obstacles run alone, with `FRC_URB2D = 0` where they have a building. `2`
+runs a split's two halves on one domain, with `FRC_URB2D = 0` where every
+building is resolved. Both limits equal the single-scheme runs word for
+word, on CUDA and Metal.
 
 ### Resolved buildings in LES (`obstacle_opt = 1`, opt-in)
 
@@ -5914,7 +5987,15 @@ resident). With `obstacle_heat_opt = 1` (WRF route) the facades and roofs
 exchange sensible heat at fixed temperatures through WRF BEP+BEM's
 `flux_wall` and `flux_flat`, word for word against a gfortran oracle. A
 canyon wall heated 10 K gives about 58 W/m2, a closed heat budget, and the
-published vortex response. The hex (MPAS) dycore takes the same option
+published vortex response. With `obstacle_diffusion_opt = 1` (WRF route,
+LES closure) the sub-grid scalar fluxes through the solid cells' faces are
+zero, so theta, moisture, TKE and chem no longer diffuse through walls. With
+`obstacle_heat_opt = 2` (WRF route, correct mode) the facades and roofs are
+facets with live temperatures: a four-layer slab per surface from a
+materials table, the Louis wall function, conduction to indoor air,
+direct and diffuse shortwave with ray-marched obstacle shadows and sky
+view factors, longwave to sky and ground through the same view factors,
+and checkpoint records keyed by face. The hex (MPAS) dycore takes the same option
 on both hex routes, WOOF-physics and the default MPAS suite (`woof hex
 forecast --obstacle-opt 1`, product
 from `woof buildings --hex-mesh`, global or limited-area), with the heat
@@ -6001,7 +6082,9 @@ no value goes negative.
 a partial-depth two-way nest, fine near
 the ground and coarser aloft, on WRF and (dynamics only, dry or moist,
 no column physics) on MPAS; and
-WRF's live vertical nesting (`vert_refine_method = 2`).  On WRF the band
+WRF's live vertical nesting (`vert_refine_method = 2`), with an opt-in
+log-law share of the parent's first layer at the child's lateral faces
+(`nest_loglaw_fill = 1`, [LES.md](LES.md)).  On WRF the band
 (`partial_nest = { k_top = ... }` on a child `[[domain]]`) runs on the
 idealized tree and on `woof go`'s real-data domain tree: map factors, the
 child's land surface rebuilt on its truncated column, radiation on an
@@ -6166,6 +6249,56 @@ the full-depth Kessler nest: +4.4% of the rain against +4.6% in the
 supercell, +10% against +10% in the second storm. Use Thompson in a band that
 must close the water budget of a deep storm. The parent's radar reflectivity
 under the band stays its own scheme's.
+
+### Box perturbation of LES nest faces (`box_perturbation`, opt-in)
+
+A one-way LES child is fed smooth parent air and must grow its own eddies
+while that air crosses it. `inflow_perturbation` seeds that with cell
+perturbations of theta on the relax rows of the inflow faces.
+`box_perturbation` is the other method: random theta forcing in boxes just
+inside every chosen face (DeLeon et al. 2018; Ma & Senocak 2023), as ERF's
+box perturbation (BSD-3; notice in NOTICE). It is a per-domain
+`[[domain]]` key on the WRF route, CUDA, Metal and CPU.
+
+- `box_perturbation = "source"` adds the box rates to the theta tendency on
+  every RK stage; `"direct"` adds rate x dt to theta at the start of every
+  child step. Both give each box its full amplitude once per refresh.
+  `"off"` (the default) builds nothing: results are byte-identical.
+- `box_perturbation_faces`: `"all"` (default), `"inflow"` (faces whose mean
+  normal wind enters, re-read at every refresh) or a list such as
+  `"west,south"`.
+- `box_perturbation_layers` and `box_perturbation_offset`: box rows inward
+  from each face, and cells between the face and the first row; one value,
+  or four for west, east, south, north. The offset defaults to the child's
+  `relax_zone`. West and east strips span the face; south and north stop at
+  them, so no corner cell is forced twice.
+- `box_perturbation_box_cells = [h, v]`: box size in cells (along, into and
+  up, h x h x v). Empty (default) sizes it from the depth: height about
+  depth / 8, length and width twice the height.
+- `box_perturbation_depth`: forced depth (m). 0 (default) reads the parent's
+  PBLH over the child footprint at each force, and needs a parent PBL
+  scheme; a positive depth works under any parent.
+- Amplitude, Ma & Senocak (2023) Eq. 8: `dtheta = Ri Um^2 / (g H / theta_ref)`
+  per box, with `Um` the box-mean wind, `H` the box height,
+  `Ri = box_perturbation_richardson` (0.042) and `theta_ref` (300 K).
+  `box_perturbation_intensity > 0` is the pseudo-gravity option: every box
+  gets `intensity x theta_ref` whatever its wind or size.
+- Each face refreshes after its boxes' mean wind crosses one box diagonal,
+  +/- 10 %. Each cell draws uniform [-1, 1) from Philox keyed on the seed,
+  domain, face and refresh count; the face's forcing sums to zero.
+- Not covered: the top face (ERF does not force it either), streamed or
+  split children (refused by name), hex. A run resumed from a checkpoint
+  redraws every face at the resume, so it is not bitwise the unbroken run.
+
+Fetch receipt (`tools/box_perturbation_fetch_receipt.py`: a dry CBL under an
+8 m/s westerly, 300 m YSU parent, 100 m LES child, two hours, `var(w)` at
+mid-CBL averaged over the last 30 minutes, parent PBLH 1.36 km; Metal run).
+D90 from the west face, by the inflow fetch meter's rule: no seeding 2.4 km,
+`inflow_perturbation` 1.9 km, `box_perturbation = "source"` 2.0 km,
+`"direct"` 2.1 km. At 1.5 km from the face `var(w)` is 0.75, 0.77, 0.87 and
+0.87 m^2/s^2. This parent already resolves some convection, so the unseeded
+fetch is short; the box modes put more energy near the face than the cell
+method and reach the plateau about as soon.
 
 ### Terrain drag on nests
 
@@ -8077,12 +8210,16 @@ carries `SWDDIR`, `SWDDIF` and `SWDDNI` for both, as WRF writes them. It
 also feeds `swint_opt = 1` (its fit is anchored on `SWDDIR`), tslist
 `solar_diagnostics = 1`, and `[output] solar_sites`. Every other history
 field and every prognostic word is unchanged; restart and streamed output
-carry the three fields like RRTMG's. An urban run (`sf_urban_physics > 0`)
-keeps the urban coupler's own split, so BEP+BEM's words do not move; there
-the driver runs the split only for those consumers and history carries
-none of the three. CLWRF's `SUNSHINE` (`output_diagnostics = 1`) still
-reads a zero `SWDDNI` for Dudhia and GSFC unless one of those consumers is
-on. BEP+BEM uses the same expression (`woof/core/ruiz_arias.py`). Graded against WRF 4.8.1's own
+carry the three fields like RRTMG's. Urban runs (`sf_urban_physics > 0`)
+do the same, as WRF does: the driver computes the split once and BEP+BEM
+reads that `SWDDIR`/`SWDDIF` (`module_sf_noahdrv.F:1704` passes
+`grid%swddir`/`grid%swddif` to `bep_bem`); SLUCM and BEP read `SWDOWN`
+only. The urban coupler's own copy of the split now runs only where no
+radiation call split the shortwave (no shortwave scheme, or a scheme outside
+Dudhia/GSFC that hands over no beam). CLWRF's `SWNORM` statistics
+(`output_diagnostics = 1`, HRRR's `module_diag_cl.F`) read the split's
+`SWDDNI` on Dudhia and GSFC runs, as WRF's `grid%swddni` is the split there.
+The expression lives in `woof/core/ruiz_arias.py`. Graded against WRF 4.8.1's own
 statements, cut unchanged and built with WRF's GNU flags
 (`tools/ruiz_arias_wrf481_oracle`): within a few float32 spacings of
 `SWDOWN`, the backend's `exp`/`pow`/`asin` against glibc's. `swint_opt = 1` with
@@ -8131,7 +8268,12 @@ others ([docs/public/HARDWARE.md](HARDWARE.md#packing-runs-onto-cards-woof-pack-
   January 2027. woof asks that host first and, during the parallel period,
   asks `nomads.ncep.noaa.gov` once more when the new one will not connect
   or answers 404. `WOOF_NOMADS_HOST` names another host. The pacing,
-  politeness caps and fetch ladders treat both names as one service.
+  politeness caps and fetch ladders treat both names as one service. The
+  Rust programs (`rw_fetch`, `rw_prepbufr` and the model URL tables) do the
+  same: they build NOMADS URLs on that host, pace both names as one service,
+  and ask the old host once when the new one will not connect or answers
+  404. On macOS the pacing lock now holds: it used to read every lock as
+  abandoned, because it looked for the holder in /proc, which macOS lacks.
 
 ## Licensing and opt-ins
 
@@ -8293,8 +8435,11 @@ carry none of the following. Each is off until selected:
 - X1's ocean init uses ETOPO 2022 (NOAA NCEI, doi:10.25921/fd45-gt74, public
   domain) and HYCOM GOFS 3.1 (credit the HYCOM consortium); both are fetched
   to a cache, never shipped.
-- Building footprints from Overture, Microsoft and OSM are ODbL-1.0; a
-  derived buildings file must carry their attribution.
+- Building footprints from Overture, Microsoft and OSM are ODbL-1.0 and
+  are read only with `woof buildings --allow-odbl`; a derived buildings
+  file must carry their attribution. The default building heights
+  (national lidar under OGL v3.0, GEM-15 and GHSL under CC BY 4.0) are
+  not ODbL.
 
 ## Install on a Mac
 

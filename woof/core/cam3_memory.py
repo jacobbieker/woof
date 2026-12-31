@@ -94,6 +94,25 @@ def worker_count(ncol, limit=DEFAULT_WORKERS):
     return ((-(-ncol // rounds) + BLOCK_THREADS - 1) // BLOCK_THREADS) * BLOCK_THREADS
 
 
+#: MLX sizes an array with int32, so the Metal facade refuses one allocation past this many elements.
+MLX_ALLOCATION_ELEMENTS = 2**31 - 1
+
+
+def metal_worker_limit(nz, limit=DEFAULT_WORKERS):
+    """The worker limit under which each per-worker CAM arena of one launch fits one MLX allocation.
+
+    Workers only change how many columns one launch carries; every column's words are its own.  At 64 x 512
+    columns of 36 levels the 8,192-worker workspace alone was 2.5 GB, past MLX's int32 element count.
+    """
+    column, _ = layout()
+    per_worker = max(expression_count(column['workspace_expression'], nz),
+                     expression_count(column['absorption_lanes_expression'], nz)
+                     * expression_count(column['absorption_workspace_expression'], nz),
+                     ((int(nz) + 1) ** 2 + int(nz) * 5 + 1) * 8)
+    fit = (MLX_ALLOCATION_ELEMENTS // per_worker) // BLOCK_THREADS * BLOCK_THREADS
+    return max(BLOCK_THREADS, min(int(limit), fit))
+
+
 def allocation_shapes(nz, ny, nx, limit=DEFAULT_WORKERS):
     """Resident storage and a conservative bound for simultaneous packing.
 

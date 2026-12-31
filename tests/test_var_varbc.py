@@ -428,3 +428,64 @@ def test_seviri_channels_are_wrfdas_numbers_in_varbc_files(tmp_path):
     back = vbc.read_varbc(tmp_path / "VARBC.out")[vbc.VARBC_IDS["seviri_m10"]]
     assert back.channel(vbc.varbc_channel("seviri_m10", 6)) is not None
     assert vbc.varbc_channel("abi_g16", 8) == 8
+
+
+# ------------------------------------------------------------------ the device block
+
+
+def _cp_or_skip():
+    from woof import backend
+    if backend.active() not in ("cuda", "mlx", "host"):
+        pytest.skip("needs a woof backend")
+    import cupy
+    return cupy
+
+
+def _u64(a):
+    a = a.get() if hasattr(a, "get") and not isinstance(a, np.ndarray) else a
+    return np.asarray(a, dtype=np.float64).view(np.uint64)
+
+
+@pytest.mark.parametrize("jp_form", ["wrfda", "wrfda_exact", "matrix"])
+def test_device_block_is_the_host_words(jp_form):
+    """VarBC's TL, AD and grad Jp with the block on the device: the host's words."""
+    cp = _cp_or_skip()
+    rng = np.random.default_rng(23)
+    shape = (12, 10, 9)
+    _, term = _varbc_term(rng, shape, jp_form=jp_form)
+    x = {"t": rng.standard_normal(shape), "q": rng.standard_normal(shape) * 1e-3}
+    v = rng.standard_normal(term.control_size)
+    y = rng.standard_normal(term.m)
+    xd = {k: cp.asarray(a) for k, a in x.items()}
+    host_tl = term.tl(dict(xd, varbc=v))                  # device fields, host block: the host's tl_add
+    assert isinstance(host_tl, np.ndarray)
+    dev_tl = term.tl(dict(xd, varbc=cp.asarray(v)))
+    assert not isinstance(dev_tl, np.ndarray)
+    assert np.array_equal(_u64(dev_tl), _u64(host_tl))
+    host_vb = term.ad(y)["varbc"]
+    dev_vb = term.ad(cp.asarray(y))["varbc"]
+    assert not isinstance(dev_vb, np.ndarray)
+    assert np.array_equal(_u64(dev_vb), _u64(host_vb))
+    assert np.array_equal(_u64(term.jp_grad_device(cp.asarray(v))), _u64(term.jp_grad(v)))
+
+
+@requires_gpu
+@pytest.mark.parametrize("jp_form", ["wrfda", "wrfda_exact", "matrix"])
+def test_oracle_device_route_with_varbc_is_the_reference_word_for_word(jp_form):
+    """A device tier's CG products with a VarBC block keep TL, grady, AD and the block on the device
+    (no host round trip of the control vector) and are the reference tier's words."""
+    b, xb, _ = case()
+    rng = np.random.default_rng(9)
+    _, term = _varbc_term(rng, xb["t"].shape, jp_form=jp_form)
+    ref = VarCost.reference(b, xb, [term])
+    dev = VarCost.device(b, xb, [term], "oracle")
+    assert dev._dev_grady is not None and dev._blocks
+    v = np.random.default_rng(2).standard_normal(ref.cv_size)
+    jr, gr = ref.value_and_gradient(v)
+    jd, gd = dev.value_and_gradient(dev.asarray(v))
+    assert (jd.total, jd.jo, jd.jp) == (jr.total, jr.jo, jr.jp)
+    assert np.array_equal(_u64(gd), _u64(gr))
+    assert np.array_equal(_u64(dev.calculate_gradj(dev.asarray(v))), _u64(ref.calculate_gradj(v)))
+    rr, rd = minimise_cg(ref, ntmax=12, eps=1e-12), minimise_cg(dev, ntmax=12, eps=1e-12)
+    assert (rd.j, rd.g, rd.step) == (rr.j, rr.g, rr.step)
+    assert np.array_equal(_u64(rd.xhat), _u64(rr.xhat))

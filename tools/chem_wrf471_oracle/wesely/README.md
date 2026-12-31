@@ -27,6 +27,12 @@ sha256 `063b72f5...`, is the same text).  For an LF tree, write
 and `fixtures/radm2/*` to `tests/data/oracles/chem/wesely_radm2`; the
 2026-11-11 rebuild reproduced every existing `case_*` file byte for byte.
 
+`run_wesely_cbmz.F90` (2026-12-31) runs the same columns with the CBMZ_MOSAIC_4BIN layout (chem_opt 7, the 53
+gases of registry.chem:3948 at chem indices 2:54); copy `fixtures/cbmz/*` to `tests/data/oracles/chem/wesely_cbmz`
+(tests/test_chem_wesely_cbmz_parity.py).  That build used pb's `noah-oracle:u2404` image (GNU Fortran 13.3.0, glibc
+2.39), the shared files copied from the source root when it has them (the image has no curl); it reproduced every
+`fixtures/radm2` file byte for byte.
+
 The public entry point is `build.sh WRF_SOURCE_ROOT BUILD_DIR`. The source root
 needs `chem/module_dep_simple.F`. The script fetches the two public v4.7.1
 support modules into the build directory and checks all three compiled WRF

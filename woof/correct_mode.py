@@ -259,7 +259,11 @@ FQ26 Thompson (mp_physics = 8, 28, 38) lets snow and graupel collect cloud
      WRF's own adaptive-step branch (:2836-2844, dt > 120 s) moves that
      water to rain; the key takes the branch at every dt, and the
      hail-aware scheme's rime volume goes with the mass
-     (``thompson_warm_rime_to_rain``).
+     (``thompson_warm_rime_to_rain``).  RCON (mp_physics = 29) carries the
+     same branch (module_mp_rcon.F:2879-2883) and is repaired by its twin:
+     RCON's closed water charges that rime its heat of fusion, so the melting
+     is balanced.  There the key switches the twin: on in correct mode,
+     left out where FQ26 is skipped, as in exact mode (woof.core.rcon).
 FQ27 Kain-Fritsch (cu_physics = 1, 10, 11) makes frozen precipitation in
      its updraft (module_cu_kfeta.F:1313-1316) and books its melting in the
      downdraft only where cloud base is below the melting level, LC < ML
@@ -908,8 +912,9 @@ CORRECTIONS: tuple[Correction, ...] = (
             "Thompson's snow and graupel collecting cloud water at or above "
             "0 C send it to rain, as WRF's dt > 120 s branch does, instead "
             "of frozen mass that then melts with Lf cooling it never "
-            "released"),
-        carriers=(("mp_physics", (8, 28, 38)),),
+            "released; RCON's own twin charges that rime its heat of "
+            "fusion instead"),
+        carriers=(("mp_physics", (8, 28, 29, 38)),),
     ),
     Correction(
         finding="FQ27",
@@ -990,6 +995,17 @@ CORRECTIONS: tuple[Correction, ...] = (
             "driver hands those schemes no obscuration and they radiate the "
             "full sun under the shadow"),
         carriers=(("ra_sw_physics", ECLIPSE_UNHOOKED_SW),),
+    ),
+    Correction(
+        finding="FQ44",
+        keys=("shinhong_bep_rural_drag",),
+        summary=(
+            "Shin-Hong under BEP/BEP+BEM removes the whole of its own "
+            "first-level drag, so the surface drag enters once, through the "
+            "BEP couple's a_u/a_v, which already hold the rural share; WRF "
+            "4.8's bl_shinhong.F90 removes only the urban share and applies "
+            "the rural drag twice on every column that is not wholly urban"),
+        carriers=(("bl_pbl_physics", (11,)),),
     ),
     Correction(
         finding="MY2",
@@ -1232,6 +1248,8 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     "mynn_boulac_down_sign": ("bl_pbl_physics", (5,)),
     # ML1's second key: the BouLac (8) and k-epsilon (17) length kernels.
     "pbl_boulac_down_sign": ("bl_pbl_physics", (8, 17)),
+    # FQ44: Shin-Hong's BEP arm (KEY_READ_WHEN: BEP/BEM on, a 4.8 generation).
+    "shinhong_bep_rural_drag": ("bl_pbl_physics", (11,)),
     # FQ1-FQ13, the fork's quirk ledger (woof.quirk_corrections).
     "gf_deep_rain_evaporation_booking": ("cu_physics", (3,)),
     "ysu_surface_heat_exner": ("bl_pbl_physics", (1,)),
@@ -1274,8 +1292,9 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     "nest_keeps_parent_ice": ("mp_physics", (1, 4)),
     # FQ23: the simple Guenther biogenics (bio_emiss_opt = 1, RADM2 sets).
     "bioemi_ket_added_once": ("bio_emiss_opt", (1,)),
-    # FQ26: the Thompson schemes FQ5 corrects (classic, aerosol, hail).
-    "thompson_warm_rime_to_rain": ("mp_physics", (8, 28, 38)),
+    # FQ26: the Thompson schemes FQ5 corrects (classic, aerosol, hail), and
+    # RCON, where the key switches RCON's own twin repair (woof.core.rcon).
+    "thompson_warm_rime_to_rain": ("mp_physics", (8, 28, 29, 38)),
     # FQ27: the KF family, under Noah (KEY_READ_WHEN).
     "kf_convective_snow_ratio": ("cu_physics", (1, 10, 11)),
     # FQ28: Noah-MP's DYNAMIC_VIC (read under opt_run = 8, KEY_READ_WHEN).
@@ -1559,6 +1578,17 @@ def _eclipse_read(values: Mapping) -> bool:
         return True
 
 
+def _shinhong_bep_read(values: Mapping) -> bool:
+    """FQ44 is read where Shin-Hong takes the BEP terms: sf_urban_physics 2
+    or 3 (woof.config admits that only at shinhong_version "wrf_480" or
+    "wrf_481"; the 4.6.1 scheme has no BEP arm)."""
+    view = _FieldView(values)
+    try:
+        return int(view.sf_urban_physics or 0) in (2, 3)
+    except (TypeError, ValueError):
+        return True
+
+
 #: Key -> predicate over the selection: a key read only where the predicate
 #: holds, inside its :data:`KEY_SCOPE` scheme.
 KEY_READ_WHEN = {"ysu_surface_heat_exner": _ysu_heat_read,
@@ -1571,7 +1601,8 @@ KEY_READ_WHEN = {"ysu_surface_heat_exner": _ysu_heat_read,
                  "pd_adv_west_courant": _pd_west_courant_read,
                  "eps_deng_w_factor": _eps_deng_read,
                  "rhs_ph_specified_x_fourth": _rhs_ph_x_fourth_read,
-                 "eclipse_dims_every_shortwave": _eclipse_read}
+                 "eclipse_dims_every_shortwave": _eclipse_read,
+                 "shinhong_bep_rural_drag": _shinhong_bep_read}
 
 
 def _selector_int(selector: str, values: Mapping) -> int:
@@ -1614,7 +1645,7 @@ SCOPE_SELECTORS: tuple[str, ...] = tuple(dict.fromkeys(
     + [twin[0] for twin in UPSTREAM_TWINS.values()] + ["thompson_version"]
     # the aggregate radiation selection stands for ra_lw_physics = -1
     + ["ra_physics"]
-    # FQ12's, FQ13's, FQ16's, FQ17's, FQ27's, FQ28's, FQ29's, FQ31's and FQ32's read
+    # FQ12's, FQ13's, FQ16's, FQ17's, FQ27's, FQ28's, FQ29's, FQ31's, FQ32's and FQ44's read
     # predicates (KEY_READ_WHEN)
     + list(_SEAM_FIELDS) + ["multi_perturb", "pert_deng", "moist", "opt_run", "sf_surface_physics",
                             "ra_sw_eclipse"]))

@@ -1163,6 +1163,13 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # the obstacles when the forecast starts, never read by preparation.
     "run.obstacle_heat_opt", "run.obstacle_wall_temperature",
     "run.obstacle_roof_temperature",
+    "run.obstacle_diffusion_opt",
+    "run.nest_loglaw_fill", "run.nest_loglaw_z0",
+    # The one-map urban scale rule: read when the physics initialises the
+    # urban model, never by preparation.
+    "run.urban_scale_opt", "run.urban_scale_dx_m",
+    "run.obstacle_indoor_temperature", "run.obstacle_wall_material",
+    "run.obstacle_roof_material",
     # The gridded urban morphology (woof.core.urban_param): read when the
     # physics initialises the urban model, never by preparation, so one
     # prepared bundle serves a run with and without it.  The restart
@@ -1199,6 +1206,8 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # The UoC dust model is read by the chem step's dust process only
     # (woof/core/chem_dust.py); preparation never reads it.
     "run.dust_schme",
+    # MOSAIC's N2O5 uptake switch is read by the chem step only (woof/core/chem_mosaic.py).
+    "run.n2o5_hetchem",
     # Snow light-absorbing particles (clean-snicar-lap) are read by the
     # Noah-MP radiation stage only; preparation never reads them.
     "run.snicar_lap_opt", "run.snicar_lap_table", "run.snicar_lap_series",
@@ -1342,7 +1351,7 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # The biogenic ket added once (FQ23): a step-time chem emission;
     # preparation never reads it.
     "run.bioemi_ket_added_once",
-    # Thompson's warm rime to rain (FQ26, mp_physics = 8, 28, 38 only, on in
+    # Thompson's warm rime to rain (FQ26, mp_physics = 8, 28, 29, 38 only, on in
     # correct mode): step-time; preparation never reads it.
     "run.thompson_warm_rime_to_rain",
     # KF's convective snow ratio for Noah (FQ27, cu_physics = 1, 10, 11 under
@@ -1366,6 +1375,9 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # The eclipse dimming of the shortwave schemes WRF hands no obscur
     # (FQ32): step-time radiation; preparation never reads it.
     "run.eclipse_dims_every_shortwave",
+    # Shin-Hong's rural drag under BEP (FQ44): step-time PBL physics;
+    # preparation never reads it.
+    "run.shinhong_bep_rural_drag",
     # cycling decides only what the first MYNN call keeps from the loaded
     # start; preparation computes nothing from it.
     "run.cycling",
@@ -1493,6 +1505,17 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     "run.inflow_perturbation_seed",
     "run.inflow_perturbation_amplitude_scale",
     "run.inflow_perturbation_faces",
+    # The nest child's box perturbation acts at forecast time alone.
+    "run.box_perturbation",
+    "run.box_perturbation_seed",
+    "run.box_perturbation_faces",
+    "run.box_perturbation_layers",
+    "run.box_perturbation_offset",
+    "run.box_perturbation_box_cells",
+    "run.box_perturbation_depth",
+    "run.box_perturbation_richardson",
+    "run.box_perturbation_theta_ref",
+    "run.box_perturbation_intensity",
     # THE ADAPTIVE CONTROLLER'S TARGETS AND CLAMPS, on the same argument
     # one step stronger than the tolerant table could carry.  Tolerance
     # forgives a field absent from an older header AT ITS DEFAULT; these

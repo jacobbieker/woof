@@ -2790,6 +2790,7 @@ tests/test_tslist_stations_written.py
 tests/test_udm_wrf481_oracle.py
 tests/test_urban_les_kessler_leaf.py
 tests/test_urban_param_runs.py
+tests/test_urban_scale.py
 tests/test_urban_ucm_coupled_twin.py
 tests/test_urban_ucm_nudapt_parity.py
 tests/test_var4d_fast_storage.py
@@ -2861,6 +2862,7 @@ tests/test_chem_wesely_wrf481_clock.py
 tests/test_cr_trig64.py
 tests/test_cumulus_cell_dx_gpu.py
 tests/test_eclipse_composed_radiation.py
+tests/test_eclipse_unhooked_shortwave.py
 tests/test_ensemble_branch_nest_gpu.py
 tests/test_ensemble_wind_components.py
 tests/test_gf_convtrans_diag.py
@@ -2890,6 +2892,7 @@ tests/test_hex_undriven_species_boundary.py
 tests/test_hex_var_window.py
 tests/test_hex_wrf_hydro_r2.py
 tests/test_kernel_pack_other_nvrtc.py
+tests/test_kf_convective_snow_ratio.py
 tests/test_lts_interface_damping_gpu.py
 tests/test_morrison_aero_vapour_limit_gpu.py
 tests/test_mpas_ocean_deriv_two_parity.py
@@ -2916,6 +2919,7 @@ tests/test_torch_gate_words.py
 tests/test_var_cloud_cv.py
 tests/test_var_radar.py
 tests/test_windfarm_fitch_cells_480.py
+tests/test_wrfchem_pnnl_mosaic_column_parity.py
 tests/test_wrfchem_pnnl_mosaic_parity.py
 tests/test_wrfsolar_eps_tke_bounds.py
 

@@ -7,6 +7,87 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Resolved obstacles, `obstacle_heat_opt = 2`: the facets exchange longwave with the sky (GLW) and the ground (TSK,
+  EMISS) through their view factors, the emission linearised implicitly; the walls a facet sees are taken at its
+  own temperature. An insulated slab settles at the radiative equilibrium to 1e-5 K. CUDA and Metal.
+- Resolved obstacles, `obstacle_heat_opt = 2`: the facets absorb shortwave. That is the radiation driver's direct
+  beam (SWDDIR, WRF's sun at the domain centre) on facets lit by a ray marched over the obstacle mask, plus the diffuse
+  SWDDIF times each facet's sky view factor and the ground's reflection times its ground view factor (512
+  cosine-weighted rays per facet at attach). Shadows match exact ray-box geometry; view factors match the analytic
+  cube and 2-D canyon. Off, nothing changes. CUDA and Metal.
+- Resolved obstacles run on split grids: `obstacle_opt = 1` or `2`, with `obstacle_heat_opt` and
+  `obstacle_diffusion_opt`, are no longer refused on `[devices]` (multi-card) or `[tiles]` (streamed) runs. Each
+  slab or tile builds its obstacle faces and masks from the domain's buildings product and boundary ring cropped to
+  its window, so a building across a seam is kept and one in the domain's boundary ring is dropped, as in the
+  one-card run. Split runs write the one-card words (1x2, 2x2 and 2x1 slabs and streamed tiles, on one card).
+  Without obstacles nothing changes. `obstacle_heat_opt = 2` (facets with live temperatures) stays refused by name
+  on split runs: no slab store or split checkpoint carries its facet state yet.
+- Resolved obstacles: new opt-in `obstacle_heat_opt = 2` (woof's own, WRF route, correct mode; exact mode and the
+  hex mesh refuse it by name) gives every resolved facade and roof a live temperature: a skin and a four-layer slab
+  per surface (`obstacle_wall_material`, `obstacle_roof_material`: concrete, brick, stone, asphalt, wood), the Louis
+  wall function on the air side, conduction to indoor air at `obstacle_indoor_temperature`, and checkpoint records
+  keyed by face. The slabs match the analytic slab and store exactly what their surfaces take; in the heated canyon
+  the air gains what the facets give up. Shortwave and longwave coupling follow. Off, nothing changes. CUDA and
+  Metal (new unit `kernels/obstacle_facets.cu`).
+- LES nests: `box_perturbation` (opt-in, per domain): random theta forcing in boxes inside every chosen face of a
+  nest child, after DeLeon et al. (2018) and Ma & Senocak (2023), as ERF's box perturbation (BSD-3). `"source"`
+  forces the theta tendency, `"direct"` theta itself; layers and offset per face, box size and depth from the parent
+  PBLH or set, buoyant amplitude (Eq. 8) or the pseudo-gravity option. WRF route, CUDA, Metal and CPU. Off (the
+  default) is byte-identical.
+- RCON (`mp_physics = 29`) is listed under correct-mode finding FQ26 (`thompson_warm_rime_to_rain`): it carries
+  Thompson's warm-rime branch and is repaired by its own twin, which charges cloud water rimed at or above 0 C its
+  heat of fusion. `--physics-correct-skip FQ26` (or the key set false) now leaves that twin out, as exact mode does.
+  Default and exact-mode RCON results are unchanged. RCON stays refused on Metal.
+- Resolved obstacles: new opt-in `obstacle_diffusion_opt = 1` (woof's own, default 0, per domain, WRF route) closes
+  the LES closure's sub-grid scalar fluxes (theta, moisture, TKE, chem) at every face of a solid obstacle cell,
+  horizontally and vertically, under `diff_opt = 2`, `km_opt = 2` or `3`, `bl_pbl_physics = 0`. Before, a
+  building's cells exchanged heat and moisture with the street by diffusion through the walls. In still air beside a
+  building 1 K warmer than the air, the open air's theta gain over 5 s falls from 245 to 223 K kg (the diffusion
+  share; the rest is the dynamics'). Off, or
+  with no solid cell, runs step to the same words. CUDA and Metal (new unit `kernels/obstacle_diffusion.cu`).
+- Nesting: new opt-in `nest_loglaw_fill = 1` (woof's own, default 0, set on a child with its own `eta_levels`). The
+  u and v the parent hands the child's lateral boundaries keep the flux the vertical interpolation put through the
+  child's layers inside the parent's first layer, and share it by each layer's mean of `ln(1 + z/z0)`
+  (`nest_loglaw_z0`, default 0.1 m), the method of ERF's `erf.cf_loglaw_fill` (BSD-3-Clause, NOTICE). Against an
+  exact log profile the child's first-cell error at the boundary falls from 4-39 % to 0.5-1.3 % (refinement 2 to 5,
+  z0 0.03 to 1 m). CUDA, Metal and host give the same words. Defaults are unchanged.
+- `urban_scale_opt` (per domain, opt-in): one building map at every scale. `1` is a per-domain rule: above
+  `urban_scale_dx_m` (default and maximum 500 m) a domain's buildings belong to the canopy scheme alone
+  (`urban_param_file`, no obstacles). At or below it they belong to the obstacles alone, and the canopy scheme gets
+  `FRC_URB2D = 0` on every column where the obstacle product has a building. `2` runs both halves of one
+  `woof buildings --split-resolved` pair on a domain, with `FRC_URB2D = 0` where every building is resolved and
+  the sub-grid morphology elsewhere. Pair ids and roles are checked. Both limits equal the single-scheme runs word
+  for word (`tests/test_urban_scale.py`, CUDA and Metal). Off, no new code runs.
+- `woof buildings --split-resolved N --subgrid-output NC` (opt-in): one building map for the grey zone. The
+  product is split building by building (edge-joined blocks of building pixels). Blocks at least N grid spacings
+  across go to `--output` (`obstacle_file`), and the rest go to `--subgrid-output` (`urban_param_file`). Each
+  building pixel lands in exactly one product. Both receipts carry the split and its drag and heat budget (plan,
+  wall and frontal area, and volume: whole, resolved, sub-grid and closure), and a budget that does not close is
+  refused. With nothing resolved, or everything, the products are the unsplit product word for word. Tests:
+  `tests/test_building_split.py` (closure, limits, connectivity, and a 50-500 m drag ladder). Without the flag
+  nothing changes.
+- `woof var`: a device tier's CG products keep the device route when a term has a VarBC control block. Before, any
+  block sent each iteration to the host: the TL and residual, the whole control vector in the adjoint, and the
+  whole gradient for the block's `grad Jp`. VarBC's TL (`da_varbc_tl`), adjoint (`da_varbc_adj`) and `grad Jp` (every
+  `jp_form`) now run as device kernels (`woof/da/var/radiance_device.py`). Each of the host's serial sums runs in one
+  thread, in the host's order, without contraction, so the words are the reference tier's. On the oracle tier, with
+  400,000 radiances, 80 VarBC controls and 999,000 U controls, a Hessian product took 942.5 ms and now takes 37.1 ms
+  on an RTX 3070. A CG iteration took 996.1 ms and now takes 63.7 ms. The 20-iteration `xhat` and `J` are the same
+  words as before. On Metal's unified memory the change is small: a CG iteration took 142.5 ms and now takes 132.1 ms.
+  Tests: `tests/test_var_varbc.py` (device block against the host, oracle against the reference for each `jp_form`).
+  No default result changes.
+
+- `woof buildings` heights no longer default to GEM-15 alone. The default (`--heights auto`) reads only sources that
+  are not ODbL: national lidar where published (Scottish Public Sector LiDAR from the AWS Open Data bucket, and the
+  Environment Agency LIDAR Composite 1 m last-return DSM/DTM over England; both Open Government Licence v3.0), then
+  GEM-15 (CC BY 4.0), then GHSL GHS-BUILT-H/GHS-BUILT-S R2023A (CC BY 4.0). Each source fills only the pixels the one
+  before it left unknown. `--heights` takes one source alone (`gem15` gives the previous default), `--heights 3dbag`
+  reads the Netherlands' 3DBAG footprints with heights (CC BY 4.0), and `--ndsm DSM,DTM[:SOURCE]` adds your own
+  surface and terrain models (for example from USGS 3DEP) first. Overture, Microsoft and OSM footprints (ODbL 1.0) are
+  now read only with `--allow-odbl`; without it `woof buildings` refuses and names the attribution. Default building
+  products change where national lidar is published or GEM-15 has holes (over Edinburgh's Old Town at 50 m, the plan
+  area fraction goes from 0.73 to 0.46 and the median cell height from 7.9 m to 11.8 m). No model numerics change.
+
 - New correction `kf_convective_snow_ratio` (correct-mode FQ27, default on; off in exact mode). Kain-Fritsch
   (`cu_physics = 1`, `10`, `11`) makes frozen precipitation and, unless its downdraft melts it (cloud base below the
   melting level), it reaches the ground frozen in KF's own heat budget; WRF still hands it to Noah as rain, because

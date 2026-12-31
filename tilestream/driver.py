@@ -2231,6 +2231,8 @@ class TiledRun:
                     inventory_fn=inventory_fn, nz=nz, global_keys=global_keys).nbytes
                 from tilestream.sfire import configure_tile
                 configure_tile(tiles[b], tspec)
+                from woof.core.obstacles import configure_window
+                configure_window(tiles[b], tspec, cfg)
                 if ring is not None and sched is None:
                     # Taken FRESH, after whatever step this buffer last served.
                     # PhysicsDriver replaces whole tendency bundles when their

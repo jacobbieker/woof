@@ -72,16 +72,39 @@ def tables(root, device):
     return owner,pointers
 
 
+#: Finding FQ26 (RunConfig.thompson_warm_rime_to_rain) on RCON: RCON's own
+#: repair of the same fault, the warm-rime heat of fusion under
+#: RCON_CLOSED_WATER, is FQ26's twin there.  Where a correcting run skips
+#: FQ26 this define leaves that repair out, so RCON's warm temperature
+#: tendency is WRF's, as in exact mode (tools/rcon_wrf471_oracle/translate.py).
+WARM_RIME_AS_WRF_DEFINES = (("RCON_WARM_RIME_AS_WRF", 1),)
+
+
+def warm_rime_as_wrf(cfg) -> bool:
+    """Whether ``cfg``'s RCON leaves its warm-rime heat repair out: repairs on
+    (correct mode) and FQ26 skipped.  In exact mode RCON_CLOSED_WATER is not
+    defined, so the define would change nothing and is not added."""
+    from woof.physics_repairs import repairs_on
+    from woof.quirk_corrections import run_reads
+    return repairs_on() and not run_reads(cfg, "thompson_warm_rime_to_rain")
+
+
 @module_cache(maxsize=None)
-def module(device, capacity):
+def module(device, capacity, warm_rime_as_wrf=False):
     from woof.core.kernels import load_module, load_module_int_defines
     from woof.core import column_workspace
-    return (load_module("rcon") if capacity == 64 else
-            load_module_int_defines("rcon", column_workspace.unit_defines("rcon", capacity)))
+    extra = WARM_RIME_AS_WRF_DEFINES if warm_rime_as_wrf else ()
+    if capacity == 64 and not extra:
+        return load_module("rcon")
+    defines = () if capacity == 64 else column_workspace.unit_defines("rcon", capacity)
+    return load_module_int_defines("rcon", defines + extra)
 
 
-def launch_driver(fields,dt,*,aer=1,wif=1,do_refl=False,do_radii=True,ke_diag=None,root=None):
-    """Complete native driver boundary; arrays are C-order (k,j,i), radii m."""
+def launch_driver(fields,dt,*,aer=1,wif=1,do_refl=False,do_radii=True,ke_diag=None,root=None,
+                  warm_rime_as_wrf=False):
+    """Complete native driver boundary; arrays are C-order (k,j,i), radii m.
+    ``warm_rime_as_wrf`` compiles RCON without its warm-rime heat repair
+    (:data:`WARM_RIME_AS_WRF_DEFINES`, FQ26 skipped)."""
     import cupy as cp
     if (refusal:=metal_refusal()) is not None:
         from woof.config import ConfigurationRefused
@@ -96,7 +119,7 @@ def launch_driver(fields,dt,*,aer=1,wif=1,do_refl=False,do_radii=True,ke_diag=No
     args=[fields.get(n) if fields.get(n) is not None else np.uint64(0) for n in VOLUME+SURFACE+DIAGNOSTIC]
     args.extend((np.int32(nz),np.int32(columns),np.float32(dt),np.int32(aer),np.int32(wif),
                  np.int32(do_refl),np.int32(do_radii),np.int32(ke_diag or nz),pointers))
-    kernel=module(device,capacity).get_function("rcon_step")
+    kernel=module(device,capacity,bool(warm_rime_as_wrf)).get_function("rcon_step")
     if column_workspace.uses_workspace(nz):
         column_workspace.launch(kernel,"rcon",nz,columns,args)
     else:
@@ -144,7 +167,8 @@ def apply(state, cfg, dt, *, refl_10cm_due=False):
         re_ice=state.scratch(shape,"rcon_re_ice"),
         re_snow=state.scratch(shape,"rcon_re_snow"))
     launch_driver(fields,dt,aer=cfg.aer_init_opt,wif=cfg.wif_input_opt,
-                  do_refl=refl_10cm_due,do_radii=True)
+                  do_refl=refl_10cm_due,do_radii=True,
+                  warm_rime_as_wrf=warm_rime_as_wrf(cfg))
     for target,source in ((state.effc,"re_cloud"),(state.effi,"re_ice"),(state.effs,"re_snow")):
         target[...] = fields[source]*np.float32(1.e6)
     from woof.core.afwa_diagnostics import capture_microphysics_theta

@@ -167,6 +167,9 @@ BASELINE_PINNED: dict[str, str] = {
     "rrtmgk_lw": "887e276ea96ee776f0a32a70e38e76ab1bba4e7bac70a4ea4e992dfdfb1b1ecf",
     "rrtmgk_prep": "2df3ca5b115cc58d9a68bfb914321db666c54d23a483838957ac79f75999b5b6",
     "rrtmgk_sw": "a56b6b3b2254967ca4a767dd99766df1c7bce186b35bc9a69fd3031ee7574ab0",
+    # IFS CY48R1.1 gravity-wave drag (GWDRAG, GWDRAG_WMS; opt-in): word for word against the OpenIFS
+    # objects on the tools/ifs_gwd_oracle columns (tests/test_ifs_gwd_port.py).
+    "ifs_gwd": "c385ba907a46006d367489b592b93ef078da72dca7975c4bec6741d392e5ae7a",
     # The GFS v17 group's translation units (experimental, opt-in suite gfs_v17; 3.0.8): each graded
     # against NOAA's Fortran, built unchanged, by the gfs_v17 end-to-end harness and its own tests.
     "gfs_mp_post": '1c4fca6c237414865680ebba1e369c4f07cc55ec7e70169954056babaca93cdc',
@@ -342,6 +345,17 @@ BASELINE_PINNED: dict[str, str] = {
     # (tests/test_hex_obstacle_heat.py: every face's word equals the probe's,
     # the air gains what the surfaces give); the WRF-route kernels unchanged.
     "obstacle_heat": "277cd39b1fedafd6ae9765b4db27c41151c644c8abd2bd3dbc95ca19b7c5eb0c",
+    # The opt-in obstacle diffusion closure (obstacle_diffusion_opt = 1,
+    # woof's own; composes smag2d.cu, which keeps its bytes): a new unit,
+    # open cells' words independent of the solid cells and an open column's
+    # words wrf_smag_vd_s's (tests/test_obstacle_diffusion.py); off, never
+    # loaded.
+    "obstacle_diffusion": "2d7e6823f499c6dcd70769dbd4cea84cb2466cab7597303913eec5e5a0b7d28c",
+    # The opt-in facet energy balance (obstacle_heat_opt = 2, woof's own;
+    # composes obstacle_heat.cu, which keeps its bytes): a new unit, against
+    # the analytic slab and the heated canyon's budget
+    # (tests/test_obstacle_facets.py); off, never loaded.
+    "obstacle_facets": "31ab445d2fe35668b7ef8a2561881372c5780547beb9e515580c2f14bbe163cc",
     # The opt-in blowing-snow sublimation (blowing_snow = "dery-yau", woof's
     # own, written from Dery & Yau 2001/2002): a new unit, against the float64
     # paper formulas (tests/test_blowing_snow.py); off, never loaded.
@@ -808,8 +822,14 @@ BASELINE_PINNED: dict[str, str] = {
     # 0 of 543,816 words different from the native 4.8.1 objects (the
     # corpus pairs each spacing with its own time step, so its launches do
     # not mix spacings; tests/test_shinhong_cell_dx_gpu.py mixes them).
+    # RE-PINNED by the BEP/BEP+BEM arm (shinhong480_column_bep, WRF 4.8.0's
+    # flag_bep, and correct-mode FQ44 under SH8_BEP_RURAL_DRAG): 0 words
+    # different from the native 4.8.1 objects on the 144 BEP columns of
+    # tools/shinhong480_oracle/bep_columns.py, stock and one-token-fixed
+    # (tests/test_shinhong480_bep_replay_gpu.py); the non-BEP entries
+    # compile the same statements and keep the 1,161-column corpus words.
     "shinhong_480":
-        'c163dd1dccf9903f96774b073a3ca29c682737e677f5f8e025069e3ed3bcd57f',
+        '57b1d34b0fc7282066aca1aceb9f4f29fc1f8b5e01e38a2db3a1f5052588c6ff',
     # c1563f187 fix(release-scan): the gate reads by content, and sees an escaped path
     # RE-PINNED 2026-09-24 by the WRF v4.6.1 real-column repairs.  What
     # moved is WRF's own rule in each case, cited to module_mp_thompson.F
@@ -1757,7 +1777,7 @@ BASELINE_PINNED: dict[str, str] = {
     'etanew': '0c4f7bd1f3f0e055b127ef730562798546a5cfaba1bef52cd091db8926f18dc3',
     'idealscmsfclay': '52bc878fab77015d31c79d1c1be7b0af3ee32b9885323f5d7214358c3ee927d6',
     # The experimental physics options (cloud_shadow_3d, pbl3d_opt, p3_wet_ice_refl), opt-in.
-    'cloud_shadow3d': '0ae7e611c9e5e5868db19fceeaa06acffde5a0e5a9d8f24178ea1605bc8d769b',
+    'cloud_shadow3d': '1a28a5015bb0865e075cd9b9ca695de7b9f44743329003c61ea8e09fc66d5cec',
     'pbl3d': '9f07fe893fc21a5f75b531edb42d0f9ac89d976b73ef6afbe512fa23e9eb5eb7',
     'p3_wet_ice': '968245aa500f168cf6b1061859f4e56ec5d134ff71db90597cce68ec3ed8846e',
     # r290 exact-chain intake: source identity, numerical gates separate.
@@ -2143,7 +2163,7 @@ PINNED_HEADERS = {
     # r290 exact-chain intake: source identity, numerical gates separate.
     # 24 Dec 2026: WB14 and WB15 as in thompson_column_generated.cuh, and the ground gets the cloud water of a lowest layer
     # that empties; behind defines a strict run does not set.
-    'rcon_generated.cuh': '15759e6327d2dfad0fd3df60fca591a5400dd4cff2e30792bd2f6d92b81761dd',
+    'rcon_generated.cuh': 'cbff80a5430a4920f489fe5154b4ad1ca1fa3b91fc7fe6adbe925082070f2ade',
     'rcon_math.cuh': 'addef84feb517485b080087a191922e8c6633a12a4610cc2e6a7217c7cb19831',
     # 3.0.18: the reflectivity gives rain at or below nrmin the scheme's own number; strict numerics keeps WRF's words.
     'udm_generated.cuh': 'f011e12f7a40c89730eecce9b20c8d3316e5e6cea8b61e67e660c64b2a1b4918',

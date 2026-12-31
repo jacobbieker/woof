@@ -73,6 +73,7 @@
     "noahmp_leaves.cu": "4a3b6ce94993ab1c7055de39880e1209b54527751dcda07f26aa4b4a612f3497",
     "sinhf_flt32.cuh": "cff7b61810ad14c46916c9dbd864f26565ccab1c932c1780c856e307aa831827",
     "kf_closed_heat.cuh": "231a22ca89532c60d641f82dfbdc64cbf0f0d7b7aacd33c19c01e4fce3d5dcfb",
+    "obstacle_heat.cu": "277cd39b1fedafd6ae9765b4db27c41151c644c8abd2bd3dbc95ca19b7c5eb0c",
     "smag2d.cu": "8a30892a83fda7a2cb9d35ab9f5c0beec214ab383dc732916feaca814d55e446",
     "uwshcu_column.cuh": "8f0eac6be579a08c69d0ea62fb73591742b431dad9c1bb39d1470b816ea066d4",
     "wdm_common.cuh": "ab6a27962bce9504e6c2afe63cd21789e404780e38b5472f749a67948c93eaad"
@@ -359,6 +360,14 @@
     "nwp_windows": [
       "glibc_flt32.cuh"
     ],
+    "obstacle_diffusion": [
+      "glibc_flt32.cuh",
+      "smag2d.cu"
+    ],
+    "obstacle_facets": [
+      "glibc_flt32.cuh",
+      "obstacle_heat.cu"
+    ],
     "obstacle_heat": [
       "glibc_flt32.cuh"
     ],
@@ -638,6 +647,8 @@
     "ntu": "a8104cfe67fb9a1e31ee50fda8026cc092a46648aba36ced95f9169f75ba3a8c",
     "nwp_hail": "56bf45eb03d991aa568fdda8791569a9b1204871096aa256b808faee0b34a713",
     "nwp_windows": "88a5d19774dc3977cd2ce8b7f90147c698d801e9b660472799776c68ca39aaf9",
+    "obstacle_diffusion": "2d7e6823f499c6dcd70769dbd4cea84cb2466cab7597303913eec5e5a0b7d28c",
+    "obstacle_facets": "31ab445d2fe35668b7ef8a2561881372c5780547beb9e515580c2f14bbe163cc",
     "obstacle_drag": "8d267bf826a42f2737397864eb190b3a6c1c34ad7f63d2e3c787698e32088598",
     "obstacle_heat": "277cd39b1fedafd6ae9765b4db27c41151c644c8abd2bd3dbc95ca19b7c5eb0c",
     "open_pd_fct": "89c843cadb85dbafc24bcbcd60bf60881ce924b5b7ba80f78d0fb46057d0d93e",
