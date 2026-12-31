@@ -5013,7 +5013,7 @@
    },
    {
     "file": "woof/core/kernels/obstacle_facets.cu",
-    "sha256": "c8a8ec8618b15c783336dff2d4f1aa5cd7ef5fa4dfb3db8d12e771c95ffb897f"
+    "sha256": "31ab445d2fe35668b7ef8a2561881372c5780547beb9e515580c2f14bbe163cc"
    },
    {
     "file": "woof/core/kernels/obstacle_heat.cu",
@@ -6867,7 +6867,7 @@
    },
    {
     "file": "woof/core/physics.py",
-    "sha256": "5d6bd6589c92db989a34c37ac29c73a7fd8ba11450f54c88d113ba6e4932375f"
+    "sha256": "9226bc69780d03d3663571421143d3f4e5f07962124bd726dae9ed37ab2f9c68"
    },
    {
     "file": "woof/core/physics_fast.py",
@@ -23847,7 +23847,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "832be603720dcbe31c1458a3fb681d2587fc05c7c0d4ecc6389d5a4cfe6adf44"
+   "source_sha256": "73aae77008758a5f3ed1751954e91abd88e01e374fcd310faf9506cb72aefd95"
   },
   "kernels:obstacle_heat": {
    "assessment": "static_diagnostic_only",

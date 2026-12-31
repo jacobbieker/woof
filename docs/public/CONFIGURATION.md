@@ -1503,7 +1503,8 @@ required). The two surface temperatures above are the slabs' start.
 roofs' material (`concrete`, the default, `brick`, `stone`, `asphalt` or
 `wood`). These three keys are refused without option 2. The facets absorb
 the radiation driver's direct and diffuse shortwave (SWDDIR, SWDDIF), with
-obstacle shadows and sky view factors. See
+obstacle shadows and sky view factors, and longwave from the sky (GLW) and
+the ground (TSK, EMISS). See
 [BUILDINGS.md](BUILDINGS.md).
 
 `obstacle_diffusion_opt` (default `0`, woof's own, per domain) closes the

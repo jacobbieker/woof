@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Resolved obstacles, `obstacle_heat_opt = 2`: the facets exchange longwave with the sky (GLW) and the ground (TSK,
+  EMISS) through their view factors, the emission linearised implicitly; the walls a facet sees are taken at its
+  own temperature. An insulated slab settles at the radiative equilibrium to 1e-5 K. CUDA and Metal.
 - Resolved obstacles, `obstacle_heat_opt = 2`: the facets absorb shortwave. That is the radiation driver's direct
   beam (SWDDIR, WRF's sun at the domain centre) on facets lit by a ray marched over the obstacle mask, plus the diffuse
   SWDDIF times each facet's sky view factor and the ground's reflection times its ground view factor (512
