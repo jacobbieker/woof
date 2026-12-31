@@ -4235,7 +4235,7 @@ class _Rewriter:
         for c in cursor.get_children():
             if c.kind not in (K.CXX_METHOD, K.FUNCTION_TEMPLATE) or not c.is_definition():
                 continue
-            qualified = sorted(held.get(self.spaces._pattern_usr(c), ()))
+            qualified = sorted(held.get(("generic", cursor.spelling, c.spelling), ()))
             if not qualified:
                 continue
             at = self._method_qualifier_at(c)

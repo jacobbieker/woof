@@ -1882,7 +1882,14 @@ class SpaceAnalysis:
         else:                                      # an operator call: object first
             space = self.space(obj, env, lvalue=True)
         if space in (DEVICE, CONSTANT, THREADGROUP):
-            self.this_spaces.setdefault(self._pattern_usr(ref), set()).add(space)
+            self.this_spaces.setdefault(self.this_key(ref), set()).add(space)
+
+    def this_key(self, method):
+        """this_spaces' key for a method: its pattern's USR, or for a space-generic struct's
+        (whose methods are not collected) the struct's and the method's names."""
+        if self._generic_method(method):
+            return ("generic", method.semantic_parent.spelling.split("<", 1)[0], method.spelling)
+        return self._pattern_usr(method)
 
     def _generic_object_held(self, node) -> bool:
         """A space-generic struct's method called on an object a plain struct holds or a reference
@@ -1992,7 +1999,7 @@ class SpaceAnalysis:
         if node.referenced is None:
             # a dependent member call: the space of its object for the method it names, or for each
             # method that fits (`d.present()` on a template's `const D& d`)
-            for method in ([info] if info is not None else self._member_fitting(node)):
+            for method in self._member_fitting(node) or ([info] if info is not None else []):
                 self._record_this_space(node, env, method.cursor)
         if info is None and len(overloads) > 1 \
                 and all(ind == "ref" for o in overloads for _, _, ind in o.slots):
