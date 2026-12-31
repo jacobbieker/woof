@@ -6102,6 +6102,7 @@ version = "0.3.10"
 dependencies = [
  "chrono",
  "flate2",
+ "libc",
  "openjp2",
  "png 0.17.16",
  "rayon",

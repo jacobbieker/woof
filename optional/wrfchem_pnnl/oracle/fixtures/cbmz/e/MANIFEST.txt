@@ -1,0 +1,7 @@
+runtime i4 2 103 28
+chem_in f4 3 20 98 28
+col f4 3 20 22 28
+fpar f4 2 4 28
+ipar i4 2 5 28
+emis_ant f4 3 9 37 28
+chem_out f4 3 20 98 28

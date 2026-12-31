@@ -22,7 +22,9 @@ TRANSCRIBERS = ["tools/chem_sorgam/transcribe_sorgam.py", "tools/chem_ftuv/trans
                 "optional/wrfchem_pnnl/tools/transcribe_activate.py"]
 #: transcribers pinned to WRF v4.8.1 (WOOF_WRF481_SOURCE)
 TRANSCRIBERS_481 = ["optional/wrfchem_pnnl/tools/transcribe_mosaic.py",
-                    "optional/wrfchem_pnnl/tools/transcribe_mosaic_column.py"]
+                    "optional/wrfchem_pnnl/tools/transcribe_mosaic_column.py",
+                    "optional/wrfchem_pnnl/tools/transcribe_mosaic_driver.py",
+                    "optional/wrfchem_pnnl/tools/transcribe_cbmz.py"]
 
 
 @pytest.mark.parametrize("tool", TRANSCRIBERS)

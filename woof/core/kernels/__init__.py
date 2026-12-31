@@ -497,6 +497,10 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     # metrics formed once (smag2d_vd_s_multi.cu); composes smag2d.cu the
     # same way.
     "smag2d_vd_s_multi": ("glibc_flt32.cuh", "smag2d.cu"),
+    # The opt-in obstacle diffusion closure (obstacle_diffusion_opt = 1,
+    # woof's own): the scalar flux zeroing and wrf_smag_vd_s with closed
+    # w faces (obstacle_diffusion.cu); composes smag2d.cu the same way.
+    "obstacle_diffusion": ("glibc_flt32.cuh", "smag2d.cu"),
     "myjsfc": ("glibc_flt32.cuh", "flt32_expf_fma.cuh"),
     "mynn_surface": ("mynn_libm.cuh", "surface_subnormal.cuh"),
     "sfclay": ("glibc_flt32.cuh", "sfclay_classic.cuh"),
@@ -1486,7 +1490,7 @@ def module_options(name: str) -> tuple[str, ...]:
 _DIFFUSION_MODULES = frozenset(("smag2d", "sfs_output", "km5", "km5_hex", "km5_geometry", "diffusion", "diff_opt1", "diff6", "diff6_seam",
                                 "smag2d_theta_m",
                                 "smag2d_uv_faces", "smag2d_tke_faces", "smag2d_wfaces",
-                                "smag2d_vd_s_multi"))
+                                "smag2d_vd_s_multi", "obstacle_diffusion"))
 
 DIFFUSION_OPTIONS = ("-std=c++17", "--fmad=false", "--ftz=false",
                      "--prec-div=true", "--prec-sqrt=true",
