@@ -266,7 +266,7 @@ def repair_shinhong_passenger_outputs(
     counts: dict[str, int] = {}
     for name, floor in (("tke", SHINHONG_TKE_FLOOR), ("el", 0.0)):
         value = out[name]
-        xp = cp.get_array_module(value)
+        xp = np if cp is None else cp.get_array_module(value)
         bad = ~xp.isfinite(value)
         repaired = int(bad.sum())
         if repaired:
