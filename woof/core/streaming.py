@@ -5323,17 +5323,16 @@ def attach(state, cfg, decision: StreamingDecision, *, tile_state_factory,
             "whose polar-cap source is held on the driver's columns and is not "
             "carried by the tile store, so it cannot run streamed yet.  Run this "
             "domain resident ([tiles] mode = 'off'), or set spacewx_epp_opt = 0.")
-    if int(getattr(cfg, "obstacle_opt", 0) or 0):
-        # Named breakage: woof.core.obstacles.attach builds the faces from
-        # the full-domain buildings product against the stepped state's
-        # grid, and a tile steps a halo window of the domain (a different
-        # shape, and the domain's boundary ring is not the window's).
+    # obstacle_opt (woof.core.obstacles) runs streamed: each tile builds its
+    # faces from the domain's buildings product and boundary ring cropped to
+    # its window (configure_window), and a buffer keeps each tile's lists.
+    if int(getattr(cfg, "obstacle_heat_opt", 0) or 0) == 2:
         raise StreamingRefused(
-            f"grid_id = {int(getattr(cfg, 'grid_id', 0))} sets obstacle_opt "
-            "= 1, whose faces are built from the full-domain buildings "
-            "product and a tile steps a window of the domain, so it cannot "
-            "run streamed.  Run this domain resident ([tiles] mode = "
-            "'off'), or set obstacle_opt = 0.")
+            f"grid_id = {int(getattr(cfg, 'grid_id', 0))} sets obstacle_heat_opt "
+            "= 2, whose facet temperatures are prognostic state held per face "
+            "(woof.core.obstacle_facets) that the tile store does not carry, so "
+            "it cannot run streamed yet.  Run this domain resident ([tiles] mode "
+            "= 'off'), or use obstacle_heat_opt = 0 or 1.")
     for key, reads in (
             ("cloud_shadow_3d", "the ray to the sun crosses up to a hundred "
              "kilometres of neighbouring columns at a low sun"),

@@ -29,19 +29,33 @@ def test_other_chemistry_keeps_named_refusal(sets):
         validate_ranked_physics(cfg)
 
 
-def test_obstacle_opt_is_refused_on_ranks_by_name():
+def test_obstacle_opt_runs_on_ranks():
+    # Split runs crop the domain's obstacle masks to each slab's window
+    # (woof.core.obstacles.configure_window); tests/test_ranked_obstacles_gpu.py
+    # holds the split words to the resident ones.
     cfg = replace(_smoke_run(), chem_sets='', grid_id=4, obstacle_opt=1)
-    with pytest.raises(DevicesRefused, match=r'grid_id = 4 sets obstacle_opt = 1.*resident'):
+    validate_ranked_physics(cfg)
+
+
+def test_facet_heat_is_refused_split_by_name():
+    from woof.core import streaming
+    cfg = replace(_smoke_run(), chem_sets='', grid_id=4, obstacle_opt=1, obstacle_heat_opt=2)
+    with pytest.raises(DevicesRefused, match=r'grid_id = 4 sets obstacle_heat_opt = 2.*resident'):
         validate_ranked_physics(cfg)
-    validate_ranked_physics(replace(cfg, obstacle_opt=0))
+    with pytest.raises(streaming.StreamingRefused, match=r'obstacle_heat_opt = 2.*resident'):
+        streaming.attach(None, SimpleNamespace(grid_id=4, obstacle_opt=1, obstacle_heat_opt=2),
+                         None, tile_state_factory=None)
 
 
-def test_obstacle_opt_is_refused_streamed_by_name():
+def test_obstacle_opt_is_not_refused_streamed():
     from woof.core import streaming
     cfg = SimpleNamespace(grid_id=4, obstacle_opt=1)
-    with pytest.raises(streaming.StreamingRefused,
-                       match=r'grid_id = 4 sets obstacle_opt = 1.*resident'):
+    try:
         streaming.attach(None, cfg, None, tile_state_factory=None)
+    except streaming.StreamingRefused as exc:
+        assert 'obstacle' not in str(exc)
+    except Exception:
+        pass
 
 
 def test_ranked_smoke_passes_physics_admission():
