@@ -7,6 +7,20 @@ from __future__ import annotations
 from woof.quirk_corrections import RESUME_KEPT_KEYS, run_scheme_active
 
 
+def _ran_with(key, stored, run):
+    """Whether the run recorded in ``stored`` had correction ``key`` on.  A record without the key ran it off, except
+    where the scheme carried the correction before the key existed (correct_mode.KEY_ABSENT_ON): there it ran on, and
+    a resume has nothing to keep off.  ``run`` says the scheme where the record does not."""
+    if key in stored:
+        return bool(stored[key])
+    from woof.correct_mode import KEY_ABSENT_ON, absent_value
+    if key not in KEY_ABSENT_ON:
+        return False
+    selectors = {name: stored[name] if name in stored else getattr(run, name, None)
+                 for name in ("ra_physics", "ra_sw_physics", "cu_physics")}
+    return absent_value(key, selectors)
+
+
 def _without_newer_corrections(run, stored, written, said, told=None):
     """``run`` with each correction its checkpoint's echo ``stored`` lacks off."""
     from dataclasses import replace
@@ -14,7 +28,7 @@ def _without_newer_corrections(run, stored, written, said, told=None):
     from woof.config import ConfigurationRefused
     from woof.explain import warn
     for key in RESUME_KEPT_KEYS:
-        if stored.get(key, False) or not getattr(run, key) or not run_scheme_active(key, run):
+        if _ran_with(key, stored, run) or not getattr(run, key) or not run_scheme_active(key, run):
             continue
         if key in written:
             raise ConfigurationRefused(
@@ -66,7 +80,7 @@ def keep_checkpoint_corrections(experiment, restart):
                     above = by_id[above].parent_id
                 runs = [(held[gid], by_id[gid].run) for gid in dict.fromkeys(order + list(by_id)) if gid in held]
                 stored[dc.grid_id] = {key: next(
-                    (config.get(key, False) for config, run in runs
+                    (_ran_with(key, config, run) for config, run in runs
                      if getattr(run, key) and run_scheme_active(key, run)), True)
                     for key in RESUME_KEPT_KEYS}
     except (OSError, ValueError, KeyError, TypeError):
