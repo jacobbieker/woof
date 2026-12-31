@@ -99,7 +99,7 @@ def test_a_regional_mesh_builds_over_its_interior_and_keeps_the_rings_free(tmp_p
     patch, ring, centre = _patch()
     fp = _footprints(tmp_path, patch, ring)
     out = tmp_path / "hex.nc"
-    path, receipt = bd.build_hex_buildings(patch, out, footprints=[(fp, "osm")], gem15=False)
+    path, receipt = bd.build_hex_buildings(patch, out, footprints=[(fp, "osm")], gem15=False, allow_odbl=True)
     morph = b.read_product(path)
     n = patch.arrays["areaCell"].size
     assert morph.shape == (1, n)
@@ -124,12 +124,12 @@ def test_a_global_mesh_needs_a_box_and_a_box_restricts_the_build(tmp_path):
     patch.arrays["bdyMaskCell"][:] = 0
     fp = _footprints(tmp_path, patch, ring, extra_rings=(0, 3))
     with pytest.raises(ValueError, match="needs a lon/lat box"):
-        bd.build_hex_buildings(patch, tmp_path / "g.nc", footprints=[(fp, "osm")], gem15=False)
+        bd.build_hex_buildings(patch, tmp_path / "g.nc", footprints=[(fp, "osm")], gem15=False, allow_odbl=True)
     a = patch.arrays
     cell = int(np.flatnonzero(ring == 0)[0])
     lat, lon = np.degrees(a["latCell"][cell]), np.degrees(a["lonCell"][cell])
     box = FootprintBBox(lat - 0.0008, lat + 0.0008, lon - 0.001, lon + 0.001)
-    path, receipt = bd.build_hex_buildings(patch, tmp_path / "g.nc", bbox=box, footprints=[(fp, "osm")],
+    path, receipt = bd.build_hex_buildings(patch, tmp_path / "g.nc", bbox=box, footprints=[(fp, "osm")], allow_odbl=True,
                                            gem15=False)
     morph = b.read_product(path)
     assert not receipt["grid"]["regional"] and receipt["grid"]["cells_buildable"] < a["areaCell"].size
@@ -145,7 +145,7 @@ def test_the_cli_builds_a_hex_product_and_refuses_what_it_cannot(tmp_path, capsy
     fp = _footprints(tmp_path, patch, ring)
     out = tmp_path / "hex.nc"
     code = main(["buildings", "--hex-mesh", str(mesh), "--output", str(out),
-                 "--footprints", f"{fp}:osm", "--no-gem15"])
+                 "--footprints", f"{fp}:osm", "--no-gem15", "--allow-odbl"])
     assert code == 0
     morph = b.read_product(out)
     assert morph.shape == (1, patch.arrays["areaCell"].size) and morph.lambda_p.max() > 0
@@ -162,7 +162,7 @@ def test_the_cli_builds_a_hex_product_and_refuses_what_it_cannot(tmp_path, capsy
     unit = _patch()[0]
     unit.attrs["sphere_radius"] = 1.0
     assert main(["buildings", "--hex-mesh", str(_write_mesh(tmp_path / "unit.nc", unit)),
-                 "--output", str(out), "--no-gem15", "--footprints", f"{fp}:osm"]) == 2
+                 "--output", str(out), "--no-gem15", "--footprints", f"{fp}:osm", "--allow-odbl"]) == 2
     assert "Earth-scaled static" in capsys.readouterr().err
 
 
@@ -192,7 +192,7 @@ def test_a_regional_product_attaches_through_the_padded_column(tmp_path):
     patch, ring, _ = _patch()
     n = patch.arrays["areaCell"].size
     fp = _footprints(tmp_path, patch, ring)
-    path, _ = bd.build_hex_buildings(patch, tmp_path / "hex.nc", footprints=[(fp, "osm")], gem15=False)
+    path, _ = bd.build_hex_buildings(patch, tmp_path / "hex.nc", footprints=[(fp, "osm")], gem15=False, allow_odbl=True)
     morph = b.read_product(path)
     host = _host(patch, n, pad=1)
     host.mesh_identity = morph.receipt["mesh_identity"]
@@ -222,12 +222,12 @@ def test_overture_building_parts_follow_overture_on_the_hex_door_too(tmp_path, m
         return fp, {"release": "2026-01-01.0", "parts": parts}
 
     monkeypatch.setattr(overture, "fetch_overture_buildings", fake)
-    kw = dict(footprints=[], gem15=False, overture="latest", cache_root=tmp_path / "cache")
+    kw = dict(footprints=[], gem15=False, overture="latest", allow_odbl=True, cache_root=tmp_path / "cache")
     _, receipt = bd.build_hex_buildings(patch, tmp_path / "a.nc", **kw)
     assert calls == [("latest", False), ("2026-01-01.0", True)] and "overture_parts" in receipt
     calls.clear()
     _, receipt = bd.build_hex_buildings(patch, tmp_path / "b.nc", overture_parts=False, **kw)
     assert calls == [("latest", False)] and "overture_parts" not in receipt
     with pytest.raises(ValueError, match="overture_parts needs overture"):
-        bd.build_hex_buildings(patch, tmp_path / "c.nc", footprints=[(fp, "osm")], gem15=False,
+        bd.build_hex_buildings(patch, tmp_path / "c.nc", footprints=[(fp, "osm")], gem15=False, allow_odbl=True,
                                overture_parts=True)

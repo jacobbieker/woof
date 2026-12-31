@@ -113,6 +113,9 @@ tests/test_lake_contract.py
 # ships in this repository, so a skip here is coverage that left.
 tests/test_own_folders.py
 
+# The macOS job's label rule, read from the committed workflow file.
+tests/test_macos_ci_label.py
+
 # --- DECLARED-SKIPPING-BEGIN -------------------------------------------------
 # Release-source checks need an external Git executable to construct real repositories.
 tests/test_verify_release_build_tree.py  needs Git on PATH; it checks real tracked and untracked build state.
@@ -413,6 +416,7 @@ tests/test_metal_strict_inline_policy.py  needs libclang (the pixi environment m
 tests/test_wrf_hydro_lastobs_diversions.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it (967687481).
 tests/test_wrfchem_pnnl_mosaic_parity.py  needs the WRF-Chem PNNL opt-in (WOOF_ENABLE_WRFCHEM_PNNL=1 and the Battelle/PNNL-terms source under optional/wrfchem_pnnl, which no default build or wheel carries); a leg that opts in runs it (20efd2ecb).
 tests/test_wrfchem_pnnl_beis_parity.py  needs the WRF-Chem PNNL opt-in (WOOF_ENABLE_WRFCHEM_PNNL=1 and the BEIS port under optional/wrfchem_pnnl, which no default build or wheel carries); a leg that opts in runs it against the opt-in's committed oracle fixtures.
+tests/test_wrfchem_pnnl_mosaic_column_parity.py  needs the WRF-Chem PNNL opt-in (WOOF_ENABLE_WRFCHEM_PNNL=1 and the Battelle/PNNL-terms source under optional/wrfchem_pnnl, which no default build or wheel carries); a leg that opts in runs it against the opt-in's committed oracle fixtures.
 
 # Its fixtures are written by the module itself; its emitted-mass and step tests are card tests.
 tests/test_chem_inventory_frames.py  needs a CUDA device for its emitted-mass and step tests; the GPU shards run it (tools/battery/gpu_shard_files.txt).

@@ -576,6 +576,14 @@ class _Control:
         self.jp_form = jp_form
         self.good = good
         self.offsets = offsets
+        self._dev = None
+
+    def device(self):
+        """This block on the GPU (:class:`woof.da.var.radiance_device.DeviceVarBC`), built once."""
+        if self._dev is None:
+            from woof.da.var.radiance_device import DeviceVarBC
+            self._dev = DeviceVarBC(self)
+        return self._dev
 
     def _param(self, entry, v):
         bc = entry["bc"]
