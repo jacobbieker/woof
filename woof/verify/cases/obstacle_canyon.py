@@ -432,7 +432,7 @@ def facet_storage(state) -> np.ndarray:
 def run_facets(*, minutes: float = 1.0, heat: str = "leeward",
                delta_t: float = 10.0, rows: int = 4,
                material: str = "concrete", indoor: float = 300.0,
-               sun: dict | None = None) -> dict:
+               sun: dict | None = None, longwave: dict | None = None) -> dict:
     """The heated canyon under the facet energy balance (obstacle_heat_opt
     = 2): every facet starts at the air beside it, the ``heat`` ones
     ``delta_t`` K warmer, and the slabs then evolve.  Returns the budgets:
@@ -443,7 +443,8 @@ def run_facets(*, minutes: float = 1.0, heat: str = "leeward",
     heat gain over the heat the facets' outside surfaces gave up; with
     ``wall_flux_w_m2`` the heated facets' mean flux into the air over the
     run and ``skin_drop_k`` their mean skin cooling.  ``sun`` prescribes the
-    shortwave (``Facets.sun_override``); ``absorbed_sw_j`` is then the heat
+    shortwave (``Facets.sun_override``) and ``longwave`` the longwave
+    (``Facets.lw_override``); ``absorbed_sw_j`` is then the heat
     the facets absorbed, and ``lit_fraction`` the share of facets in the
     beam at the end."""
     import dataclasses
@@ -462,6 +463,7 @@ def run_facets(*, minutes: float = 1.0, heat: str = "leeward",
     exner = facet_start(state, heat, delta_t)
     facets = state._obstacle_facets
     facets.sun_override = sun
+    facets.lw_override = longwave
     absorbed = 0.0
     n_cell, n_slot = np.nonzero(facets.slot_face >= 0)
     face = facets.slot_face[n_cell, n_slot]

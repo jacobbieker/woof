@@ -5994,7 +5994,8 @@ zero, so theta, moisture, TKE and chem no longer diffuse through walls. With
 facets with live temperatures: a four-layer slab per surface from a
 materials table, the Louis wall function, conduction to indoor air,
 direct and diffuse shortwave with ray-marched obstacle shadows and sky
-view factors, and checkpoint records keyed by face. The hex (MPAS) dycore takes the same option
+view factors, longwave to sky and ground through the same view factors,
+and checkpoint records keyed by face. The hex (MPAS) dycore takes the same option
 on both hex routes, WOOF-physics and the default MPAS suite (`woof hex
 forecast --obstacle-opt 1`, product
 from `woof buildings --hex-mesh`, global or limited-area), with the heat

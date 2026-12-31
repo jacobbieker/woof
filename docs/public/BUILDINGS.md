@@ -716,8 +716,16 @@ the facets no shortwave. A scheme that hands over sunlight but no split is
 refused by name at the first period. The shortwave is recomputed from the
 held fields and the call's time, so a resume needs no extra record.
 
-The longwave term is in the step (`lw_in`) but stays off until the
-longwave coupling lands.
+**Longwave.** Every step each facet receives
+
+`F_sky GLW + F_ground (eps_g sigma T_g^4 + (1 - eps_g) GLW)`
+
+from the radiation driver's GLW and the land surface's TSK and EMISS at its
+column, through the same view factors. It emits `eps sigma T_s^4` over the
+same share `F_sky + F_ground` of its hemisphere. The walls it sees are taken
+at its own temperature, so that exchange nets to zero. The emission is
+linearised implicitly in the step. A run without a longwave scheme gives
+the facets no longwave.
 
 The facets are checkpointed as records keyed by face, `(global mass-cell
 index) * 5 + slot` (slots x-, x+, y-, y+, roof), sorted by key, in the
@@ -761,6 +769,12 @@ one per facet.
 - The driver's sun (Edinburgh, 21 June, 16:05 UTC) lights the south- and
   west-facing walls and not the others. It reads SWDDIR and SWDDIF once
   per radiation period.
+- Longwave: an insulated brick slab with 350 W m-2 from a sky and ground
+  that fill 0.6 of its hemisphere settles at `(L / (sigma 0.6))^(1/4)` =
+  318.48 K, to 1e-5 K. Each facet's incoming longwave matches the formula
+  above, prescribed and from the driver's fields.
+- The canyon under sun and sky, with the shortwave and longwave above: the
+  slabs' heat change matches their surface fluxes to 1e-4.
 - With no buildings the run steps to the words of the run without
   obstacles. A checkpoint continues to the words of the unbroken run, the
   facet records included, and records split over two column windows (each
