@@ -2143,7 +2143,7 @@ PINNED_HEADERS = {
     # r290 exact-chain intake: source identity, numerical gates separate.
     # 24 Dec 2026: WB14 and WB15 as in thompson_column_generated.cuh, and the ground gets the cloud water of a lowest layer
     # that empties; behind defines a strict run does not set.
-    'rcon_generated.cuh': '15759e6327d2dfad0fd3df60fca591a5400dd4cff2e30792bd2f6d92b81761dd',
+    'rcon_generated.cuh': 'cbff80a5430a4920f489fe5154b4ad1ca1fa3b91fc7fe6adbe925082070f2ade',
     'rcon_math.cuh': 'addef84feb517485b080087a191922e8c6633a12a4610cc2e6a7217c7cb19831',
     # 3.0.18: the reflectivity gives rain at or below nrmin the scheme's own number; strict numerics keeps WRF's words.
     'udm_generated.cuh': 'f011e12f7a40c89730eecce9b20c8d3316e5e6cea8b61e67e660c64b2a1b4918',
