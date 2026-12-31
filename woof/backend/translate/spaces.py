@@ -127,6 +127,18 @@ def _null_literal(e) -> bool:
     return False
 
 
+def _empty_braces(e) -> bool:
+    """An argument spelled ``{}``, or braces holding only numbers (RRFS NSSL's
+    ``nssl_array<float, 1>(arena, {lo}, {hi})`` NsslIndices): a struct built
+    over no data."""
+    if [t.spelling for t in e.get_tokens()] == ["{", "}"]:
+        return True
+    while e.kind.name in ("UNEXPOSED_EXPR", "CALL_EXPR") and len(list(e.get_children())) == 1:
+        e = next(e.get_children())
+    return e.kind.name == "INIT_LIST_EXPR" and all(
+        c.type.get_canonical().kind.name in _SCALAR_KINDS for c in e.get_children())
+
+
 def _copied_local(e):
     """The local variable a by-value argument copies (through the implicit
     copy construction and casts), or None."""
@@ -392,6 +404,8 @@ class SpaceAnalysis:
         self.field_spaces: dict = {}
         #: reference member key -> spaces its constructors bind it to
         self.ref_field_spaces: dict = {}
+        #: field_key of a plain struct's space-generic member -> spaces of the data stored in it
+        self.gfield_spaces: dict = {}
         #: instance -> field_key -> the spaces the instance's walk stores in the field (see run)
         self.field_stores: dict = {}
         #: the instances run() assumes for functions no kernel reaches
@@ -1484,6 +1498,14 @@ class SpaceAnalysis:
                 return
         while lhs.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR") and len(list(lhs.get_children())) == 1:
             lhs = next(lhs.get_children())
+        field = self.generic_field(lhs) if lhs.kind == K.MEMBER_REF_EXPR else None
+        if field is not None:
+            # `s.g = e` (or `g = e` in s's method) on a plain struct's space-generic member
+            # (RRFS NSSL's `ido = nssl_array<int, 1>(arena, ...)`): the member's data space
+            space = self.gspace(rhs, env)
+            if space not in (None, NULL):
+                self.gfield_spaces.setdefault(field_key(field), set()).add(space)
+            return
         if lhs.kind != K.DECL_REF_EXPR or lhs.referenced is None or lhs.referenced.kind.name != "VAR_DECL" \
                 or not self.generic_name(lhs.referenced.type):
             return
@@ -1503,6 +1525,27 @@ class SpaceAnalysis:
         env.setdefault(usr, space)
         self.var_spaces.setdefault(usr, set()).add(space)
         self.inst_var_spaces.setdefault(self._instance, {}).setdefault(usr, set()).add(space)
+
+    def generic_field(self, e):
+        """The FIELD_DECL ``e`` names when it is a space-generic member of a struct
+        that is not itself space-generic, else None."""
+        d = e if e.kind.name == "FIELD_DECL" else e.referenced
+        if d is None or d.kind.name != "FIELD_DECL" or not self.generic_name(d.type):
+            return None
+        owner = d.semantic_parent
+        if owner is None or owner.spelling.split("<", 1)[0] in self.generic:
+            return None             # inside a generic struct: the owner's __WS
+        return d
+
+    def generic_field_space(self, field, at=None):
+        """The data space of a plain struct's space-generic member: the one space
+        stored in it anywhere in the unit (the probe's record seeds the pass), else
+        device -- as a plain struct's pointer field is."""
+        held = self.gfield_spaces.get(field_key(field), set()) - {NULL}
+        if len(held) > 1:
+            self.rw.refuse(at if at is not None else field,
+                           f"member {field.spelling!r} is given data in {' and '.join(sorted(held))} memory")
+        return next(iter(held), DEVICE)
 
     def _method_return_gspace(self, method):
         """The one data space a method's ``return S(...)`` statements give a space-generic value."""
@@ -1643,6 +1686,11 @@ class SpaceAnalysis:
                     if sp is not None:
                         return DEVICE if sp == NULL else sp
                 return None
+            if kind == "MEMBER_REF_EXPR" and (field := self.generic_field(e)) is not None:
+                # a plain struct's space-generic member, explicit or through the implicit
+                # this (RRFS NSSL's NsslState::ido, carved out of the column's arena):
+                # the one space its declaration carries
+                return self.generic_field_space(field, e)
             if kind == "MEMBER_REF_EXPR" and kids:
                 e = kids[0]
                 continue
@@ -1846,6 +1894,10 @@ class SpaceAnalysis:
                     if d is not None and d.get_usr() not in env and self._declared_dataless(d):
                         s = NULL
                         dataless[len(spaces)] = d
+                if s is None and index < len(args) and _empty_braces(args[index]):
+                    # `{}` handed for a space-generic struct: it wraps no data, as nullptr
+                    # (RRFS NSSL's absent optional arrays, f_nssl_collect_level(..., {}, ...))
+                    s = NULL
                 if s is None:
                     self.rw.refuse(args[index] if index < len(args) else node,
                                    f"cannot tell which address space the data of the argument for "
@@ -1912,7 +1964,7 @@ class SpaceAnalysis:
                 env[d.get_usr()] = s
                 self.var_spaces.setdefault(d.get_usr(), set()).add(s)
                 self.inst_var_spaces.setdefault(self._instance, {}).setdefault(d.get_usr(), set()).add(s)
-            elif _null_literal(args[index]):
+            elif _null_literal(args[index]) or _empty_braces(args[index]):
                 # ... and nullptr is named as that struct, or a call that passes it would
                 # match every instance (TEMPO's rain_fallspeed(..., nullptr, nullptr)
                 # beside rain_fallspeed(..., &substeps, &ktop))

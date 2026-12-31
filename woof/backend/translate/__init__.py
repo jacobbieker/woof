@@ -752,6 +752,8 @@ class _Rewriter:
         # passes it on, so a method analysed earlier returns references into it
         # (woof.ad's regional ColScalarPtr, built over a cell's own value)
         self.spaces.field_spaces.update(self._seeded_fields)
+        # ... and so is a plain struct's space-generic member read before the walk reaches its store
+        self.spaces.gfield_spaces.update(self._seeded_gfields)
         self.spaces.collect(top)
         self.spaces.run(self._kernel_cursors)
         self.eliminate_gotos()
@@ -1015,6 +1017,7 @@ class _Rewriter:
         self.generic_structs = set()
         self._reference_field_seed = {}
         self._seeded_fields = {}
+        self._seeded_gfields = {}
         # A field that names its space outright (``annotate("woof_space:...")``, _field_space) keeps it:
         # its struct is not made generic (GFL's Metal lowering moves every local a lane pointer can
         # reach into device memory, but the probe still sees the constructors' unbound parameters).
@@ -1051,6 +1054,7 @@ class _Rewriter:
         # A reference member's binding is recorded where its constructor runs, which the real pass may
         # reach after a function that reads through the member: the probe's whole-unit record seeds it.
         self._reference_field_seed = {key: set(spaces) for key, spaces in probe.ref_field_spaces.items()}
+        self._seeded_gfields = {key: set(spaces) for key, spaces in probe.gfield_spaces.items()}
         return generic
 
     def _space_named_fields(self, top) -> set:
@@ -4568,6 +4572,13 @@ class _Rewriter:
                     seen.add(c.extent.start.offset)
                     space = self._field_space(c)
                     self.edits.insert(c.extent.start.offset, f"{space} ", rank=-20_000)
+            elif c.kind == K.FIELD_DECL and self.spaces is not None and self.spaces.generic_field(c) is not None:
+                # a space-generic member of a plain struct (RRFS NSSL's `NsslArray<int, 1> ido{};`
+                # in NsslState): its type names the space of the data stored in it
+                at = self.generic_type_close(list(c.get_tokens()), self.spaces.generic_name(c.type))
+                if at is None:
+                    self.refuse(c, f"cannot place the address space of member {c.spelling!r}")
+                self.edits.insert(at, f", {self.SPACE_INDEX[self.spaces.generic_field_space(c)]}", rank=-20_000)
             elif c.kind == K.CXX_METHOD and self.spaces is not None and self.spaces.generic_name(c.result_type) \
                     and c.is_definition():
                 # a plain struct's method making a space-generic value (MPAS Thompson's
@@ -6317,6 +6328,9 @@ def flatten_inheritance(text: str, unit: str) -> str:
         return d
 
     bases = {}   # base definition usr -> base cursor
+    derived = {}  # derived definition usr -> its base's definition
+    own_fields = {}  # derived definition usr -> its own FIELD_DECLs
+    arguments = {}  # derived definition usr -> {base template parameter: argument}
     for d in tu.cursor.walk_preorder():
         if d.kind not in (K.STRUCT_DECL, K.CLASS_DECL, K.CLASS_TEMPLATE) or not main(d) or not d.is_definition():
             continue
@@ -6334,6 +6348,8 @@ def flatten_inheritance(text: str, unit: str) -> str:
             raise TranslationError(f"{unit}: line {d.location.line}: base of {d.spelling!r} is not in the unit")
         base_def = definition(base) or base
         bases[base_def.get_usr()] = base_def
+        derived[d.get_usr()] = base_def
+        own_fields[d.get_usr()] = [c for c in d.get_children() if c.kind == K.FIELD_DECL]
         # the base's members, its template parameters replaced by the arguments
         spec_tokens = [t.spelling for t in spec.get_tokens()]
         args = []
@@ -6354,6 +6370,7 @@ def flatten_inheritance(text: str, unit: str) -> str:
             args.append(" ".join(cur))
         params = [c.spelling for c in base_def.get_children()
                   if c.kind in (K.TEMPLATE_TYPE_PARAMETER, K.TEMPLATE_NON_TYPE_PARAMETER)]
+        arguments[d.get_usr()] = dict(zip(params, args))
         # members only: constructors and destructors are not inherited in C++
         # (copied, a base constructor would parse as a deduction guide)
         parts, seen_starts = [], set()
@@ -6455,6 +6472,7 @@ def flatten_inheritance(text: str, unit: str) -> str:
         edits.insert(brace.extent.end.offset, f"\n    /* members of {base_def.spelling} */ {members}\n", 0)
     if not bases:
         return text
+    _flatten_base_expressions(tu, data, edits, unit, derived, own_fields)
     # parameters bound to a base by reference become deduced template types
     counter = 0
     for fn in tu.cursor.walk_preorder():
@@ -6488,6 +6506,92 @@ def flatten_inheritance(text: str, unit: str) -> str:
             else:
                 edits.insert(fn.extent.start.offset, f"template <{head}> ", 0)
     return edits.apply()
+
+
+def _flatten_base_expressions(tu, data, edits, unit, derived, own_fields):
+    """The two expressions :func:`flatten_inheritance` leaves without a base: a
+    derived aggregate's braced base clause and a derived object copied into a
+    base (slicing).
+
+    ``D d{{}, a}`` -- the first clause initialises the base -- becomes
+    ``D d{.m = a}``, every clause designated by its member (the base's members
+    now lead D, in order), so a member the braces leave out still takes its
+    default member initialiser, which may read other members.
+    ``b = d`` and ``B b = d`` (a base's copy assignment or construction from a
+    derived lvalue) read D's leading members as the base:
+    ``*reinterpret_cast<const B*>(&(d))``, the words the derived-to-base copy
+    read.  (RRFS NSSL's ``NsslColumn column{{}, arena}`` and
+    ``*reinterpret_cast<NsslState*>(parameters) = column``.)"""
+    import clang.cindex as ci
+    K = ci.CursorKind
+
+    def src(c):
+        return data[c.extent.start.offset:c.extent.end.offset].decode()
+
+    def record(t):
+        decl = t.get_canonical().get_declaration()
+        if decl is None or decl.kind == K.NO_DECL_FOUND:
+            return None
+        return decl.get_definition() or decl
+
+    def usr(t):
+        decl = record(t)
+        return decl.get_usr() if decl is not None else None
+
+    def is_base_of(t, d_usr):
+        decl = record(t)
+        if decl is None:
+            return False
+        base = derived[d_usr]
+        template = getattr(decl, "specialized_template", None)
+        return decl.get_usr() == base.get_usr() or (template is not None and template.get_usr() == base.get_usr())
+
+    def designated(fields, given, line):
+        """``.member = clause`` for each given clause, refusing an elided brace."""
+        if len(given) > len(fields) or any(
+                f.type.get_canonical().kind.name in ("CONSTANTARRAY", "RECORD") and g.kind != K.INIT_LIST_EXPR
+                and usr(g.type) != usr(f.type) for f, g in zip(fields, given)):
+            raise TranslationError(f"{unit}: line {line}: a derived aggregate's initialiser elides braces; "
+                                   "spell each member's braces")
+        return [f".{f.spelling} = {src(g)}" for f, g in zip(fields, given)]
+
+    for il in tu.cursor.walk_preorder():
+        if il.kind != K.INIT_LIST_EXPR or il.location.file is None or il.location.file.name != "unit.cpp":
+            continue
+        d_usr = usr(il.type)
+        if d_usr not in derived:
+            continue
+        kids = list(il.get_children())
+        if not kids or not is_base_of(kids[0].type, d_usr):
+            continue                      # no clause, or the base's braces elided: positional already
+        clause = kids[0]
+        if clause.kind != K.INIT_LIST_EXPR:
+            raise TranslationError(f"{unit}: line {clause.location.line}: a derived aggregate's base is "
+                                   "initialised from an object; the translator flattens only a braced base clause")
+        line = il.location.line
+        base_fields = [m for m in derived[d_usr].get_children() if m.kind == K.FIELD_DECL]
+        clauses = (designated(base_fields, list(clause.get_children()), line)
+                   + designated(own_fields[d_usr], kids[1:], line))
+        edits.replace(il.extent.start.offset, il.extent.end.offset, "{" + ", ".join(clauses) + "}")
+
+    for call in tu.cursor.walk_preorder():
+        if call.kind != K.CALL_EXPR or call.location.file is None or call.location.file.name != "unit.cpp":
+            continue
+        for cast in call.get_children():
+            inner = list(cast.get_children())
+            if cast.kind != K.UNEXPOSED_EXPR or len(inner) != 1:
+                continue
+            inner = inner[0]
+            d_usr = usr(inner.type)
+            if (d_usr not in derived or not is_base_of(cast.type, d_usr)
+                    or (inner.extent.start.offset, inner.extent.end.offset)
+                    != (cast.extent.start.offset, cast.extent.end.offset)):
+                continue
+            name = cast.type.get_canonical().spelling.removeprefix("const ")
+            if call.spelling not in ("operator=", record(cast.type).spelling):
+                continue                  # a base reference parameter: deduced below
+            edits.replace(inner.extent.start.offset, inner.extent.end.offset,
+                          f"(*reinterpret_cast<const {name}*>(&({src(inner)})))")
 
 
 #: Environment override for the translation cache directory ("off": none).
