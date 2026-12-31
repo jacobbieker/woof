@@ -7,6 +7,36 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof buildings --split-resolved N --subgrid-output NC` (opt-in): one building map for the grey zone. The
+  product is split building by building (edge-joined blocks of building pixels). Blocks at least N grid spacings
+  across go to `--output` (`obstacle_file`), and the rest go to `--subgrid-output` (`urban_param_file`). Each
+  building pixel lands in exactly one product. Both receipts carry the split and its drag and heat budget (plan,
+  wall and frontal area, and volume: whole, resolved, sub-grid and closure), and a budget that does not close is
+  refused. With nothing resolved, or everything, the products are the unsplit product word for word. Tests:
+  `tests/test_building_split.py` (closure, limits, connectivity, and a 50-500 m drag ladder). Without the flag
+  nothing changes.
+- `woof var`: a device tier's CG products keep the device route when a term has a VarBC control block. Before, any
+  block sent each iteration to the host: the TL and residual, the whole control vector in the adjoint, and the
+  whole gradient for the block's `grad Jp`. VarBC's TL (`da_varbc_tl`), adjoint (`da_varbc_adj`) and `grad Jp` (every
+  `jp_form`) now run as device kernels (`woof/da/var/radiance_device.py`). Each of the host's serial sums runs in one
+  thread, in the host's order, without contraction, so the words are the reference tier's. On the oracle tier, with
+  400,000 radiances, 80 VarBC controls and 999,000 U controls, a Hessian product took 942.5 ms and now takes 37.1 ms
+  on an RTX 3070. A CG iteration took 996.1 ms and now takes 63.7 ms. The 20-iteration `xhat` and `J` are the same
+  words as before. On Metal's unified memory the change is small: a CG iteration took 142.5 ms and now takes 132.1 ms.
+  Tests: `tests/test_var_varbc.py` (device block against the host, oracle against the reference for each `jp_form`).
+  No default result changes.
+
+- `woof buildings` heights no longer default to GEM-15 alone. The default (`--heights auto`) reads only sources that
+  are not ODbL: national lidar where published (Scottish Public Sector LiDAR from the AWS Open Data bucket, and the
+  Environment Agency LIDAR Composite 1 m last-return DSM/DTM over England; both Open Government Licence v3.0), then
+  GEM-15 (CC BY 4.0), then GHSL GHS-BUILT-H/GHS-BUILT-S R2023A (CC BY 4.0). Each source fills only the pixels the one
+  before it left unknown. `--heights` takes one source alone (`gem15` gives the previous default), `--heights 3dbag`
+  reads the Netherlands' 3DBAG footprints with heights (CC BY 4.0), and `--ndsm DSM,DTM[:SOURCE]` adds your own
+  surface and terrain models (for example from USGS 3DEP) first. Overture, Microsoft and OSM footprints (ODbL 1.0) are
+  now read only with `--allow-odbl`; without it `woof buildings` refuses and names the attribution. Default building
+  products change where national lidar is published or GEM-15 has holes (over Edinburgh's Old Town at 50 m, the plan
+  area fraction goes from 0.73 to 0.46 and the median cell height from 7.9 m to 11.8 m). No model numerics change.
+
 - New correction `kf_convective_snow_ratio` (correct-mode FQ27, default on; off in exact mode). Kain-Fritsch
   (`cu_physics = 1`, `10`, `11`) makes frozen precipitation and, unless its downdraft melts it (cloud base below the
   melting level), it reaches the ground frozen in KF's own heat budget; WRF still hands it to Noah as rain, because
