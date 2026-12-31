@@ -1,0 +1,98 @@
+! Oracle driver for the IFS gravity-wave drag schemes WOOF ports (tools/ifs_gwd_oracle/README.md).
+! Links OpenIFS CY48R1.1's own objects (libarpifs.DP of tools/openifs_scm_oracle/build.sh) and calls,
+! as CALLPAR does: SETUP_CONSTANTS, SUGWD and SUGWWMS (their defaults: empty NAMSCEN/NAMGWD/NAMGWWMS),
+! then GWDRAG (Lott-Miller subgrid orography, the coefficients VDF applies) and GWDRAG_WMS
+! (Warner-McIntyre-Scinocca non-orographic) on every column of the input.
+!
+!   run_ifs_gwd <in.bin> <out.bin> <namelist>
+! in.bin (stream, native): int32 ncol, klev; real64 vah(klev+1), vbh(klev+1), stpre(klev),
+!   tstep; then per column field, Fortran order (ncol, nlev): aph(ncol,0:klev), ap, geo, t, u,
+!   v (ncol,klev); hstd, gamma, theta, sig, gelat, gaw, precip (ncol).
+! out.bin: int32 nktopg, ngwdlim, ngwdtop, nlaunch; real64 gtphygwwms, then soteu, sotev,
+!   sobeta (ncol,klev), gamma (ncol, as GWDRAG leaves it), tenu, tenv (ncol,klev),
+!   fluxu, fluxv (ncol,klev+1).
+PROGRAM RUN_IFS_GWD
+USE PARKIND1 , ONLY : JPIM, JPRB
+USE YOMHOOK  , ONLY : LHOOK
+USE YOMCST   , ONLY : SETUP_CONSTANTS
+USE YOMDYNCORE, ONLY : RPLRADI, RCORIOI, RPLRG, RPLDARE, LAPE
+USE YOMSTA   , ONLY : TSTA
+USE YOMDIMV  , ONLY : TDIMV
+USE YOMRIP   , ONLY : TRIP
+USE YOMCT0   , ONLY : NCONF
+USE YOEPHY   , ONLY : TEPHY
+USE YOEPHLI  , ONLY : TEPHLI
+USE YOEGWD   , ONLY : TEGWD
+USE YOEGWWMS , ONLY : TEGWWMS
+IMPLICIT NONE
+TYPE(TSTA) :: YSTA
+TYPE(TDIMV) :: YDIMV
+TYPE(TRIP) :: YRIP
+TYPE(TEPHY) :: YEPHY
+TYPE(TEPHLI) :: YEPHLI
+TYPE(TEGWD) :: YEGWD
+TYPE(TEGWWMS) :: YEGWWMS
+INTEGER(KIND=JPIM) :: NCOL, KLEV, IU
+REAL(KIND=JPRB) :: ZTSTEP
+REAL(KIND=JPRB), ALLOCATABLE :: VAH(:), VBH(:), APH(:,:), AP(:,:), GEO(:,:), T(:,:), U(:,:), V(:,:)
+REAL(KIND=JPRB), ALLOCATABLE :: HSTD(:), GAM(:), THETA(:), SIG(:), GELAT(:), GAW(:), PRECIP(:)
+REAL(KIND=JPRB), ALLOCATABLE :: SOTEU(:,:), SOTEV(:,:), SOBETA(:,:), TENU(:,:), TENV(:,:), FLUXU(:,:), FLUXV(:,:)
+CHARACTER(LEN=1024) :: CIN, COUT, CNAM
+
+#include "sugwd.intfb.h"
+#include "sugwwms.intfb.h"
+#include "gwdrag.intfb.h"
+#include "gwdrag_wms.intfb.h"
+
+CALL GET_COMMAND_ARGUMENT(1, CIN)
+CALL GET_COMMAND_ARGUMENT(2, COUT)
+CALL GET_COMMAND_ARGUMENT(3, CNAM)
+LHOOK = .FALSE.
+! SUDYNCORE's values for the real Earth (no namelist overrides).
+RPLRADI = 1.0_JPRB
+RCORIOI = 1.0_JPRB
+RPLRG = 1.0_JPRB
+RPLDARE = 1.0_JPRB
+LAPE = .FALSE.
+! SETUP_CONSTANTS, SUGWD and SUGWWMS read NAMSCEN, NAMGWD and NAMGWWMS from unit NULNAM (4):
+! empty groups keep every default.
+OPEN(4, FILE=TRIM(CNAM), STATUS='OLD', FORM='FORMATTED')
+CALL SETUP_CONSTANTS(6, 0)
+
+OPEN(NEWUNIT=IU, FILE=TRIM(CIN), ACCESS='STREAM', FORM='UNFORMATTED', STATUS='OLD')
+READ(IU) NCOL, KLEV
+ALLOCATE(VAH(KLEV+1), VBH(KLEV+1), YSTA%STPRE(KLEV), YSTA%STPREH(0:KLEV), YSTA%STPHI(KLEV), YSTA%STTEM(KLEV))
+ALLOCATE(APH(NCOL,0:KLEV), AP(NCOL,KLEV), GEO(NCOL,KLEV), T(NCOL,KLEV), U(NCOL,KLEV), V(NCOL,KLEV))
+ALLOCATE(HSTD(NCOL), GAM(NCOL), THETA(NCOL), SIG(NCOL), GELAT(NCOL), GAW(NCOL), PRECIP(NCOL))
+READ(IU) VAH, VBH, YSTA%STPRE, ZTSTEP
+READ(IU) APH, AP, GEO, T, U, V
+READ(IU) HSTD, GAM, THETA, SIG, GELAT, GAW, PRECIP
+CLOSE(IU)
+! LGINDL is off, so GWDRAG_WMS never reads these; set them so nothing is undefined.
+YSTA%STPREH(0:KLEV) = VAH(1:KLEV+1) + VBH(1:KLEV+1) * 101325.0_JPRB
+YSTA%STPHI = 0.0_JPRB
+YSTA%STTEM = 0.0_JPRB
+
+YDIMV%NFLEVG = KLEV
+YRIP%TSTEP = ZTSTEP
+NCONF = 1
+YEPHY%LEPHYS = .TRUE.
+YEPHLI%LPHYLIN = .FALSE.
+YEPHLI%RLPDRAG = 0.0_JPRB
+CALL SUGWD(YSTA, YEGWD, YEPHY, 6, KLEV, VAH, VBH)
+CALL SUGWWMS(YSTA, YDIMV, YEGWWMS, YRIP, 1279)
+CLOSE(4)
+
+ALLOCATE(SOTEU(NCOL,KLEV), SOTEV(NCOL,KLEV), SOBETA(NCOL,KLEV), TENU(NCOL,KLEV), TENV(NCOL,KLEV))
+ALLOCATE(FLUXU(NCOL,KLEV+1), FLUXV(NCOL,KLEV+1))
+CALL GWDRAG(YEPHLI, YEGWD, 1, NCOL, NCOL, KLEV, APH, AP, GEO, T, U, V, HSTD, GAM, THETA, SIG, &
+ & SOTEU, SOTEV, SOBETA)
+CALL GWDRAG_WMS(YSTA, YEGWD, YEGWWMS, 1, NCOL, NCOL, KLEV, 1, YEGWWMS%GTPHYGWWMS, T, U, V, AP, APH, GEO, &
+ & GELAT, GAW, PRECIP, TENU, TENV, FLUXU, FLUXV)
+
+OPEN(NEWUNIT=IU, FILE=TRIM(COUT), ACCESS='STREAM', FORM='UNFORMATTED', STATUS='REPLACE')
+WRITE(IU) YEGWD%NKTOPG, YEGWD%NGWDLIM, YEGWD%NGWDTOP, YEGWWMS%NLAUNCH
+WRITE(IU) YEGWWMS%GTPHYGWWMS
+WRITE(IU) SOTEU, SOTEV, SOBETA, GAM, TENU, TENV, FLUXU, FLUXV
+CLOSE(IU)
+END PROGRAM RUN_IFS_GWD
