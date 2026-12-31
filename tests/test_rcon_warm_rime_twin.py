@@ -60,14 +60,34 @@ def test_the_twin_is_the_one_statement_the_define_removes():
     assert "#define RCON_WARM_RIME_AS_WRF 1" in module_source_int_defines("rcon", WARM_RIME_AS_WRF_DEFINES)
 
 
+def warm_rime_columns(monkeypatch, **options):
+    """One 18 s RCON call on the built columns with cloud water, snow and graupel together above 0 C (the warm rime
+    FQ26 is about): every array it leaves, in float64."""
+    import cupy as cp
+    from test_microphysics_fast_columns_gpu import start
+    from woof.core import microphysics
+    state, cfg, held = start(29, **options)
+    warm = (state.thp + 300.0) * (state.p / 1e5) ** (287.0 / 1004.0) > 275.0
+    for name, value in (("qc", 1e-3), ("qs", 5e-4), ("qg", 5e-4)):
+        getattr(state, name)[...] = cp.where(warm, cp.float32(value), getattr(state, name))
+    microphysics.apply(state, cfg, 18.0)
+    return {name: cp.asnumpy(getattr(state, name)).astype(np.float64) for name in held}
+
+
 @requires_gpu
 def test_on_cuda_the_skip_changes_only_rcons_warm_rime_heat(monkeypatch):
-    """Default (correct mode) against FQ26 skipped, one 18 s call on the built columns: the skip leaves the heat of
-    fusion out, so the warm rimed levels are colder and nothing else moves in the call's own masses."""
-    from test_microphysics_fast_columns_gpu import _rcon_table, run
+    """Default (correct mode) against FQ26 skipped: the skip leaves the heat of fusion out, so the warm rimed levels
+    are colder."""
+    from fast_form_columns import forget_compiled
+    from test_microphysics_fast_columns_gpu import _rcon_table
+    from woof import numerics
     _rcon_table()
-    on = run(monkeypatch, 29, {})
-    skipped = run(monkeypatch, 29, {}, thompson_warm_rime_to_rain=False)
+    # the repairs compile outside strict numerics only (the suite's conftest runs strict)
+    monkeypatch.setenv("GPUWM_NUMERICS", "fast")
+    monkeypatch.setattr(numerics, "_mode", "fast")
+    forget_compiled()
+    on = warm_rime_columns(monkeypatch)
+    skipped = warm_rime_columns(monkeypatch, thompson_warm_rime_to_rain=False)
     differ = on["thp"] != skipped["thp"]
     assert differ.any(), "no warm rime in the columns"
     assert (skipped["thp"][differ] < on["thp"][differ]).mean() > 0.9
