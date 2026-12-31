@@ -388,6 +388,11 @@ def test_new_fields_are_reviewed_defaults_appended_last():
         assert names.pop() == name
         field = RunConfig.__dataclass_fields__[name]
         assert field.kw_only and field.default == NEST_LOGLAW_RUN_DEFAULTS[name]
+    # The opt-in obstacle diffusion closure (woof.core.obstacle_diffusion),
+    # appended last, off.
+    assert names.pop() == "obstacle_diffusion_opt"
+    assert RunConfig.__dataclass_fields__["obstacle_diffusion_opt"].default == 0
+    assert RunConfig.__dataclass_fields__["obstacle_diffusion_opt"].kw_only
     # KF's convective snow ratio for Noah (finding FQ27), appended.
     assert names.pop() == "kf_convective_snow_ratio"
     assert RunConfig.__dataclass_fields__["kf_convective_snow_ratio"].default is _cm32.CORRECT_KEYS_DEFAULT
@@ -1359,6 +1364,8 @@ def _check_frozen_defaults(actual):
     # The opt-in nest-edge log-law share, off.
     for field, value in __import__("woof.config", fromlist=["x"]).NEST_LOGLAW_RUN_DEFAULTS.items():
         assert actual.pop(field) == value, field
+    # The opt-in obstacle diffusion closure, off.
+    assert actual.pop("obstacle_diffusion_opt") == 0
     # KF's convective snow ratio for Noah (FQ27).
     assert actual.pop("kf_convective_snow_ratio") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # The eclipse dimming of the shortwave WRF leaves undimmed (FQ32).

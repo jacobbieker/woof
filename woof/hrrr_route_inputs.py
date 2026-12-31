@@ -2053,6 +2053,8 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
         "woof/core/obstacles.py build_heat_cells, the facade temperature"),
     "obstacle_roof_temperature": (
         "woof/core/obstacles.py build_heat_cells, the roof temperature"),
+    "obstacle_diffusion_opt": (
+        "woof/core/obstacle_diffusion.py, the closed sub-grid scalar faces"),
     "nest_loglaw_fill": (
         "woof/core/nest_vertical.py LogLawShare, the nest-edge log-law share"),
     "nest_loglaw_z0": (

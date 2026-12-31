@@ -664,6 +664,9 @@ STATE_INFRA_ATTRS = frozenset({
     # obstacle_opt = 2's solid-cell chem return lists (same attach, same
     # product binding; index lists only, no prognostic state).
     "_obstacle_scalars",
+    # obstacle_diffusion_opt = 1's closed-face lists and solid mask (same
+    # attach, same product binding; no prognostic state).
+    "_obstacle_diffusion",
     # chem vertmx's zero exch_h under the LES closure (woof.core.chem_vertmx,
     # WRF's never-written exch_h): a constant, rebuilt on first use.
     "_vertmx_les_exch_h",
@@ -3907,9 +3910,11 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # default is what every earlier header ran, so each is echoed only when
     # it differs; obstacle_opt = 1 always echoes with its file.
     from woof.config import (NEST_LOGLAW_RUN_DEFAULTS,
+                             OBSTACLE_DIFFUSION_RUN_DEFAULTS,
                              OBSTACLE_HEAT_RUN_DEFAULTS, OBSTACLE_RUN_DEFAULTS)
     for key, default in (*OBSTACLE_RUN_DEFAULTS.items(),
                          *OBSTACLE_HEAT_RUN_DEFAULTS.items(),
+                         *OBSTACLE_DIFFUSION_RUN_DEFAULTS.items(),
                          *NEST_LOGLAW_RUN_DEFAULTS.items()):
         if values.get(key, default) == default:
             values.pop(key, None)
@@ -6471,6 +6476,7 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'obstacle_heat_opt': 0,
     'obstacle_wall_temperature': 0.0,
     'obstacle_roof_temperature': 0.0,
+    'obstacle_diffusion_opt': 0,
     'nest_loglaw_fill': 0,
     'nest_loglaw_z0': 0.1,
     'solar_tsi_opt': 0,
@@ -7366,6 +7372,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "obstacle_heat_opt": 0,
                           "obstacle_wall_temperature": 0.0,
                           "obstacle_roof_temperature": 0.0,
+                          "obstacle_diffusion_opt": 0,
                           "nest_loglaw_fill": 0, "nest_loglaw_z0": 0.1,
                           "solar_tsi_opt": 0, "solar_tsi_source": "",
                           "solar_tsi_mode": "absolute",
