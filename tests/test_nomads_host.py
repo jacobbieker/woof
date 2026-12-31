@@ -142,3 +142,49 @@ def test_other_hosts_never_fall_back():
     with pytest.raises(URLError):
         governor.paced_urlopen("https://example.org/x", opener=opener)
     assert len(seen) == 1
+
+
+@pytest.mark.parametrize("value", [
+    "https://nomads.hpc.noaa.gov", "nomads.hpc.noaa.gov/", "nomads.hpc.noaa.gov/pub",
+    "http://x", "a b", "host:", "host:port", "-bad.example"])
+def test_the_setting_must_be_a_bare_host(monkeypatch, value):
+    monkeypatch.setenv(governor.NOMADS_HOST_ENV, value)
+    with pytest.raises(governor.NomadsHostError):
+        governor.nomads_host()
+
+
+@pytest.mark.parametrize("value", ["mirror.example.org", "mirror.example.org:8443", "localhost"])
+def test_a_bare_host_is_accepted(monkeypatch, value):
+    monkeypatch.setenv(governor.NOMADS_HOST_ENV, value)
+    assert governor.nomads_host() == value
+
+
+def test_both_hosts_failing_asks_exactly_twice():
+    opener, seen = _opener({NEW: _not_found, OLD: _not_found})
+    with pytest.raises(HTTPError):
+        governor.paced_urlopen(Request(f"https://{NEW}{PATH}"), opener=opener)
+    assert seen == [f"https://{NEW}{PATH}", f"https://{OLD}{PATH}"]
+
+
+def test_the_served_url_is_recorded():
+    opener, _ = _opener({})
+    assert governor.paced_urlopen(f"https://{NEW}{PATH}", opener=opener).served_url == f"https://{NEW}{PATH}"
+    opener, _ = _opener({NEW: _refused})
+    assert governor.paced_urlopen(f"https://{NEW}{PATH}", opener=opener).served_url == f"https://{OLD}{PATH}"
+
+
+def test_the_retry_spends_the_remaining_wait_budget(monkeypatch):
+    budgets = []
+
+    def once(request, **kwargs):
+        budgets.append(kwargs["max_wait_s"])
+        url = request if isinstance(request, str) else request.full_url
+        if NEW in url:
+            raise _not_found(url)
+        return _Answer(url)
+
+    clock = iter([100.0, 104.0])
+    monkeypatch.setattr(governor.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(governor, "_paced_urlopen_once", once)
+    governor.paced_urlopen(f"https://{NEW}{PATH}", max_wait_s=10.0)
+    assert budgets == [10.0, pytest.approx(6.0)]

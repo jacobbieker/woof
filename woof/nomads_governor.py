@@ -51,6 +51,7 @@ the Rust client leaves them alone.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -66,10 +67,29 @@ LEGACY_NOMADS_HOST = "nomads.ncep.noaa.gov"
 NOMADS_HOST_ENV = "WOOF_NOMADS_HOST"
 
 
-def nomads_host() -> str:
-    """The NOMADS host requests go to: ``WOOF_NOMADS_HOST``, else the new one."""
+class NomadsHostError(ValueError):
+    """``WOOF_NOMADS_HOST`` is not a bare host name."""
 
-    return os.environ.get(NOMADS_HOST_ENV, "").strip() or NEW_NOMADS_HOST
+
+_HOST_PATTERN = re.compile(
+    r"[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*(:[0-9]{1,5})?")
+
+
+def nomads_host() -> str:
+    """The NOMADS host requests go to: ``WOOF_NOMADS_HOST``, else the new one.
+
+    The setting is a bare host name, optionally with ``:port``.  A scheme,
+    a path or a trailing slash raises :class:`NomadsHostError`.
+    """
+
+    value = os.environ.get(NOMADS_HOST_ENV, "").strip()
+    if not value:
+        return NEW_NOMADS_HOST
+    if _HOST_PATTERN.fullmatch(value) is None:
+        raise NomadsHostError(
+            f"{NOMADS_HOST_ENV}={value!r} is not a bare host name; give e.g. "
+            f"{NEW_NOMADS_HOST} or {NEW_NOMADS_HOST}:443, with no scheme, path or trailing slash")
+    return value
 
 
 #: The default host, for importers that need a constant.  The governor
@@ -593,8 +613,11 @@ def paced_urlopen(request: Request | str, *, timeout: float | None = None,
     kwargs = dict(timeout=timeout, opener=opener, sleeper=sleeper,
                   max_wait_s=max_wait_s)
     url = request if isinstance(request, str) else request.full_url
+    started = time.monotonic()
     try:
-        return _paced_urlopen_once(request, **kwargs)
+        response = _paced_urlopen_once(request, **kwargs)
+        response.served_url = url
+        return response
     except BaseException as error:
         old = legacy_url(url)
         if old is None or not _falls_back(error):
@@ -605,7 +628,12 @@ def paced_urlopen(request: Request | str, *, timeout: float | None = None,
         else:
             retry = Request(old, data=request.data, headers=dict(request.header_items()),
                             method=request.get_method())
-        return _paced_urlopen_once(retry, **kwargs)
+        if max_wait_s is not None:
+            # The retry spends what is left of the caller's wait budget.
+            kwargs["max_wait_s"] = max(0.0, max_wait_s - (time.monotonic() - started))
+        response = _paced_urlopen_once(retry, **kwargs)
+        response.served_url = old
+        return response
 
 
 def _paced_urlopen_once(request: Request | str, *, timeout: float | None = None,
@@ -696,6 +724,7 @@ __all__ = [
     "LOCK_STALE_AFTER_MS",
     "MIN_INTERVAL_ENV",
     "LEGACY_NOMADS_HOST",
+    "NomadsHostError",
     "NEW_NOMADS_HOST",
     "NOMADS_HOST",
     "NOMADS_HOST_ENV",
