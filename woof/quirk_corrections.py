@@ -195,10 +195,11 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "its common block and again in its CRIMECH block",
         active=lambda get: int(get("bio_emiss_opt") or 0) == 1),
     QuirkCorrection(
-        "thompson_warm_rime_to_rain", "wrf", False, True, "mp_physics = 8, 28 or 38",
+        "thompson_warm_rime_to_rain", "wrf", False, True, "mp_physics = 8, 28, 29 or 38",
         "Thompson's snow and graupel collecting cloud water at or above 0 C send it to rain (WRF's dt > 120 s "
-        "branch at every dt) instead of frozen mass that melts with Lf cooling it never released",
-        active=lambda get: int(get("mp_physics")) in (8, 28, 38)),
+        "branch at every dt) instead of frozen mass that melts with Lf cooling it never released; RCON "
+        "(mp_physics = 29) repairs the same fault with its own twin, the heat of fusion of that rime",
+        active=lambda get: int(get("mp_physics")) in (8, 28, 29, 38)),
     QuirkCorrection(
         "kf_convective_snow_ratio", "wrf", False, True, "cu_physics = 1, 10 or 11 with sf_surface_physics = 2",
         "Kain-Fritsch's frozen convective precipitation reaches Noah as snow: Noah's snow ratio is the frozen share "

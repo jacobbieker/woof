@@ -3388,7 +3388,9 @@ class RunConfig:
     # adaptive-step branch (:2836-2844, dt > 120 s) moves that water to rain
     # instead.  True takes that branch at every dt (and the hail-aware
     # scheme's rime volume goes with the mass); False is WRF's arithmetic
-    # word for word.  Read where mp_physics = 8, 28 or 38.  Correct-mode
+    # word for word.  Read where mp_physics = 8, 28 or 38, and by RCON
+    # (mp_physics = 29), where it switches RCON's own twin repair, the heat
+    # of fusion of that rime (woof.core.rcon).  Correct-mode
     # finding FQ26: on by default, off in physics.mode = 'exact'.
     thompson_warm_rime_to_rain: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
@@ -3489,6 +3491,25 @@ class RunConfig:
     # 'exact'.
     kf_convective_snow_ratio: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    # Appended last (keyword-only).  Sub-grid diffusion closed at the
+    # resolved obstacles' faces (woof.core.obstacle_diffusion, woof's own
+    # option, off by default).  obstacle_opt = 1 or 2 blocks momentum at a
+    # facade or roof but leaves the LES closure's scalar fluxes open there,
+    # so theta, moisture, TKE and chem still diffuse through the walls.
+    # 1 zeroes those fluxes (horizontal and vertical) on every face of a
+    # solid cell.  Needs obstacle_opt = 1 or 2 under the PBL-off LES
+    # closure (diff_opt = 2, km_opt = 2 or 3, bl_pbl_physics = 0).
+    obstacle_diffusion_opt: int = _config_field(default=0, kw_only=True)
+    # Appended last (keyword-only).  The log-law share at a nest's lateral
+    # faces (woof.core.nest_vertical.LogLawShare, woof's own option, off by
+    # default).  On a child with its own eta ladder (vert_refine_method =
+    # 2), the parent's first layer is interpolated onto the child's finer
+    # layers with a shape that does not know the ground; 1 keeps the flux
+    # the interpolation put through those layers and shares it by each
+    # layer's mean of ln(1 + z/nest_loglaw_z0) (m), at the lateral
+    # boundaries of u and v.  Read on the child.
+    nest_loglaw_fill: int = _config_field(default=0, kw_only=True)
+    nest_loglaw_z0: float = _config_field(default=0.1, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -10205,6 +10226,39 @@ OBSTACLE_HEAT_RUN_DEFAULTS = {
     "obstacle_heat_opt": 0, "obstacle_wall_temperature": 0.0,
     "obstacle_roof_temperature": 0.0}
 
+#: The obstacle diffusion closure key at its default (appended last, off).
+OBSTACLE_DIFFUSION_RUN_DEFAULTS = {"obstacle_diffusion_opt": 0}
+
+#: The nest-edge log-law share keys at their defaults (appended last, off).
+NEST_LOGLAW_RUN_DEFAULTS = {"nest_loglaw_fill": 0, "nest_loglaw_z0": 0.1}
+
+
+def _validate_nest_loglaw(cfg: RunConfig) -> None:
+    """The opt-in nest-edge log-law share's refusals
+    (woof.core.nest_vertical.LogLawShare)."""
+    option = cfg.nest_loglaw_fill
+    if type(option) is not int or option not in (0, 1):
+        raise ConfigurationRefused(
+            "nest_loglaw_fill must be 0 (off) or 1 (the parent's first layer "
+            f"shared by the log law at the lateral faces), got {option!r}")
+    z0 = cfg.nest_loglaw_z0
+    if (isinstance(z0, bool) or not isinstance(z0, (int, float))
+            or not math.isfinite(z0) or z0 <= 0.0):
+        raise ConfigurationRefused(
+            f"nest_loglaw_z0 must be a number > 0 m, got {z0!r}")
+    if not option:
+        if z0 != NEST_LOGLAW_RUN_DEFAULTS["nest_loglaw_z0"]:
+            raise ConfigurationRefused(
+                "nest_loglaw_z0 is set but nest_loglaw_fill = 0: the "
+                "roughness would be silently ignored; set nest_loglaw_fill "
+                "= 1 or drop it")
+        return
+    if not cfg.nested:
+        raise ConfigurationRefused(
+            "nest_loglaw_fill = 1 acts at a nest's lateral faces, but this "
+            "domain is not nested")
+
+
 #: A prescribed obstacle surface temperature must lie in this range (K).
 OBSTACLE_SURFACE_TEMPERATURE_K = (150.0, 400.0)
 
@@ -10244,9 +10298,40 @@ def _validate_obstacle_heat(cfg: RunConfig) -> None:
                 f"K, got {value!r}")
 
 
+def _validate_obstacle_diffusion(cfg: RunConfig) -> None:
+    """The opt-in obstacle diffusion closure's refusals
+    (woof.core.obstacle_diffusion)."""
+    option = cfg.obstacle_diffusion_opt
+    if type(option) is not int or option not in (0, 1):
+        raise ConfigurationRefused(
+            "obstacle_diffusion_opt must be 0 (off) or 1 (sub-grid diffusion "
+            f"closed at the solid cells' faces), got {option!r}")
+    if not option:
+        return
+    if cfg.obstacle_opt not in (1, 2):
+        raise ConfigurationRefused(
+            "obstacle_diffusion_opt = 1 closes sub-grid diffusion at the "
+            "resolved obstacles' faces, which needs obstacle_opt = 1 or 2")
+    if not (cfg.diff_opt == 2 and cfg.km_opt in (2, 3)
+            and cfg.bl_pbl_physics == 0):
+        raise ConfigurationRefused(
+            "obstacle_diffusion_opt = 1 closes the LES closure's fluxes "
+            "(diff_opt = 2, km_opt = 2 or 3, bl_pbl_physics = 0); this "
+            f"domain runs diff_opt = {cfg.diff_opt}, km_opt = {cfg.km_opt}, "
+            f"bl_pbl_physics = {cfg.bl_pbl_physics}, whose mixing it does "
+            "not reach")
+    from woof.wrf_exact import ENABLED as wrf_exact
+    if wrf_exact and cfg.use_theta_m:
+        raise ConfigurationRefused(
+            "obstacle_diffusion_opt = 1 is not wired into the strict "
+            "moist-theta mixing order (a GPUWM_WRF_EXACT build with "
+            "use_theta_m = 1)")
+
+
 def _validate_obstacles(cfg: RunConfig) -> None:
     """The opt-in resolved obstacles' refusals (woof.core.obstacles)."""
     _validate_obstacle_heat(cfg)
+    _validate_obstacle_diffusion(cfg)
     option = cfg.obstacle_opt
     if type(option) is not int or option not in (0, 1, 2):
         raise ConfigurationRefused(
@@ -11668,6 +11753,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             "RAP/HRRR branch's logarithmic profile): the two write different "
             "2 m values, so an unknown name cannot select either.")
     _validate_obstacles(cfg)
+    _validate_nest_loglaw(cfg)
     if type(cfg.gf_deep_rain_evaporation_booking) is not bool:
         raise ConfigurationRefused(
             "gf_deep_rain_evaporation_booking must be true or false")

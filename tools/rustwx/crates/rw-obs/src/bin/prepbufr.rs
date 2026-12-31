@@ -231,7 +231,7 @@ fn cmd_fetch(options: &Options) -> Result<String, Box<dyn Error>> {
     let template = options
         .url_template
         .clone()
-        .unwrap_or_else(|| if options.early { EARLY_URL_TEMPLATE } else { DEFAULT_URL_TEMPLATE }.to_string());
+        .unwrap_or_else(|| rw_http::retarget_nomads(if options.early { EARLY_URL_TEMPLATE } else { DEFAULT_URL_TEMPLATE }));
     if !template.contains("{YYYYMMDD}") || !template.contains("{HH}") {
         return Err(err(format!("--url-template {template:?} lacks {{YYYYMMDD}} or {{HH}}, so it names no hour")));
     }

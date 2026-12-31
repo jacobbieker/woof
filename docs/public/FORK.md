@@ -1455,8 +1455,11 @@ alone. Set `GPUWM_WRF_EXACT=1` as well until this is fixed.
   that branch at every `dt`, and the hail-aware scheme's rime volume goes
   with the mass. The melt boost from the collected water's warmth
   (`:2787`) stays. Off (exact mode) it is WRF's, word for word (finding
-  FQ26). RCON (`mp_physics = 29`) carries the same branch and is not
-  corrected. The hex MPAS v8.4.2 suite route's Thompson (`mp_thompson`,
+  FQ26). RCON (`mp_physics = 29`) carries the same branch and is repaired
+  by its twin: RCON's closed water charges that rime its heat of fusion, so
+  the melting is balanced and default RCON results are unchanged. There the
+  key switches the twin: `--physics-correct-skip FQ26` (or the key set
+  false) leaves it out, as exact mode does. RCON is refused on Metal. The hex MPAS v8.4.2 suite route's Thompson (`mp_thompson`,
   `mp_thompson_aerosols`) takes the same correction under the same id.
 - `noahmp_dvic_defined_start`, `noahmp_dvic_capacity_base_floor` and
   `noahmp_dvic_i0_moisture_floor` (Noah-MP's dynamic VIC surface runoff,
@@ -5938,7 +5941,9 @@ resident). With `obstacle_heat_opt = 1` (WRF route) the facades and roofs
 exchange sensible heat at fixed temperatures through WRF BEP+BEM's
 `flux_wall` and `flux_flat`, word for word against a gfortran oracle. A
 canyon wall heated 10 K gives about 58 W/m2, a closed heat budget, and the
-published vortex response. The hex (MPAS) dycore takes the same option
+published vortex response. With `obstacle_diffusion_opt = 1` (WRF route,
+LES closure) the sub-grid scalar fluxes through the solid cells' faces are
+zero, so theta, moisture, TKE and chem no longer diffuse through walls. The hex (MPAS) dycore takes the same option
 on both hex routes, WOOF-physics and the default MPAS suite (`woof hex
 forecast --obstacle-opt 1`, product
 from `woof buildings --hex-mesh`, global or limited-area), with the heat
@@ -6025,7 +6030,9 @@ no value goes negative.
 a partial-depth two-way nest, fine near
 the ground and coarser aloft, on WRF and (dynamics only, dry or moist,
 no column physics) on MPAS; and
-WRF's live vertical nesting (`vert_refine_method = 2`).  On WRF the band
+WRF's live vertical nesting (`vert_refine_method = 2`), with an opt-in
+log-law share of the parent's first layer at the child's lateral faces
+(`nest_loglaw_fill = 1`, [LES.md](LES.md)).  On WRF the band
 (`partial_nest = { k_top = ... }` on a child `[[domain]]`) runs on the
 idealized tree and on `woof go`'s real-data domain tree: map factors, the
 child's land surface rebuilt on its truncated column, radiation on an
@@ -8159,7 +8166,12 @@ others ([docs/public/HARDWARE.md](HARDWARE.md#packing-runs-onto-cards-woof-pack-
   January 2027. woof asks that host first and, during the parallel period,
   asks `nomads.ncep.noaa.gov` once more when the new one will not connect
   or answers 404. `WOOF_NOMADS_HOST` names another host. The pacing,
-  politeness caps and fetch ladders treat both names as one service.
+  politeness caps and fetch ladders treat both names as one service. The
+  Rust programs (`rw_fetch`, `rw_prepbufr` and the model URL tables) do the
+  same: they build NOMADS URLs on that host, pace both names as one service,
+  and ask the old host once when the new one will not connect or answers
+  404. On macOS the pacing lock now holds: it used to read every lock as
+  abandoned, because it looked for the holder in /proc, which macOS lacks.
 
 ## Licensing and opt-ins
 

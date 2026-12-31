@@ -944,6 +944,9 @@ out; `woof domain` and the physics profiles write values of their own.
 | `obstacle_heat_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `obstacle_wall_temperature` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `obstacle_roof_temperature` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_diffusion_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `nest_loglaw_fill` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `nest_loglaw_z0` | 0.1 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `mu_relax_generation` | "wrf_481" | [CLI-OPTIONS.md](CLI-OPTIONS.md) |
 | `diffusion_generation` | "wrf_481" | [FORK.md](FORK.md) |
 | `boulac_generation` | "wrf_481" | [FORK.md](FORK.md) |
