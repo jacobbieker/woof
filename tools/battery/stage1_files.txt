@@ -5488,3 +5488,8 @@ tests/test_metal_woof_data.py
 tests/test_nomads_host.py
 tests/test_building_heights.py
 tests/test_building_split.py
+tests/test_ifs_gwd_oracle_fixtures.py
+tests/test_openifs_scm_oracle_fixtures.py
+
+tests/test_chem_gas_profile_cbmz_parity.py
+tests/test_ifs_sso.py
