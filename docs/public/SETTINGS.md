@@ -945,7 +945,6 @@ out; `woof domain` and the physics profiles write values of their own.
 | `obstacle_heat_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `obstacle_wall_temperature` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `obstacle_roof_temperature` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
-| `obstacle_diffusion_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `mu_relax_generation` | "wrf_481" | [CLI-OPTIONS.md](CLI-OPTIONS.md) |
 | `diffusion_generation` | "wrf_481" | [FORK.md](FORK.md) |
 | `boulac_generation` | "wrf_481" | [FORK.md](FORK.md) |
@@ -995,6 +994,7 @@ out; `woof domain` and the physics profiles write values of their own.
 | `morrison_aero_vapour_limit` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `eclipse_dims_every_shortwave` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `kf_convective_snow_ratio` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_diffusion_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `box_perturbation` | "off" | [CONFIGURATION.md](CONFIGURATION.md) |
 | `box_perturbation_seed` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `box_perturbation_faces` | "all" | [CONFIGURATION.md](CONFIGURATION.md) |
