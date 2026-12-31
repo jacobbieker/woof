@@ -3510,6 +3510,48 @@ class RunConfig:
     # boundaries of u and v.  Read on the child.
     nest_loglaw_fill: int = _config_field(default=0, kw_only=True)
     nest_loglaw_z0: float = _config_field(default=0.1, kw_only=True)
+    # --- LES-nest box perturbation (per-domain, TOML-only, opt-in).
+    #
+    # Boxes of random theta forcing inside every selected face of a nest
+    # child, after DeLeon et al. (2018) and Ma & Senocak (2023), as ERF's
+    # box perturbation (BSD-3; woof/core/box_perturbation.py).  "source"
+    # adds the box rate to the theta tendency on every RK stage; "direct"
+    # adds rate * dt to theta at the start of every child step.  "off"
+    # (the default) builds nothing and the trajectory is byte-identical.
+    box_perturbation: str = _config_field(default="off", kw_only=True)
+    # Philox seed of every per-cell draw.
+    box_perturbation_seed: int = _config_field(default=0, kw_only=True)
+    # "all" four faces, "inflow" (faces whose mean normal wind enters,
+    # re-read at each refresh), or a comma list of west,east,south,north.
+    box_perturbation_faces: str = _config_field(default="all", kw_only=True)
+    # Box layers inward from each face: one value for every face, or four
+    # (west, east, south, north).
+    box_perturbation_layers: tuple[int, ...] = _config_field(
+        default=(3,), kw_only=True)
+    # Cells between each face and its first box layer: () is the child's
+    # relax_zone on every face, else one value or four (w, e, s, n).
+    box_perturbation_offset: tuple[int, ...] = _config_field(
+        default=(), kw_only=True)
+    # Box size in cells, (horizontal, vertical).  () sizes the boxes from
+    # the perturbed depth: height ~ depth / 8, length and width ~ 2 x
+    # height (Ma & Senocak 2023).
+    box_perturbation_box_cells: tuple[int, ...] = _config_field(
+        default=(), kw_only=True)
+    # Perturbed depth above ground (m).  0.0 reads the parent's PBLH over
+    # the child footprint, so the parent must run a PBL scheme.
+    box_perturbation_depth: float = _config_field(default=0.0, kw_only=True)
+    # Perturbation Richardson number of Ma & Senocak (2023) Eq. 8.
+    box_perturbation_richardson: float = _config_field(
+        default=0.042, kw_only=True)
+    # Reference potential temperature (K): beta = 1 / theta_ref.
+    box_perturbation_theta_ref: float = _config_field(
+        default=300.0, kw_only=True)
+    # 0.0 uses real gravity in Eq. 8 (buoyant boxes).  A positive value is
+    # the pseudo-gravity option: g' is chosen so the box amplitude is
+    # intensity * theta_ref whatever the box size or wind (mechanical
+    # tripping).
+    box_perturbation_intensity: float = _config_field(
+        default=0.0, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -12800,6 +12842,8 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             "inflow_perturbation_faces must be 'inflow' (the mechanism) "
             "or 'outflow' (the registered AC-P3.4 mutation control), "
             f"got {cfg.inflow_perturbation_faces!r}.")
+    from woof.core.box_perturbation import validate as _validate_box_perturbation
+    _validate_box_perturbation(cfg)
     # PLAN REVIEW, LAST: every scheme this configuration selects must be
     # nameable by the checkpoint writer.  It runs after the per-selector
     # value checks above so that an out-of-schema id is refused by its own

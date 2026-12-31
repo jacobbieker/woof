@@ -829,6 +829,10 @@ STATE_INFRA_ATTRS = frozenset({
     # so any checkpoint written inside a window, and the final trajectory
     # digest of every IAU run on the tree route, raised RestartManifestError.
     "_iau_forcing",
+    # Box perturbation of a nest child (woof.core.box_perturbation): the
+    # coupler rebuilds and reattaches it at the first force of a resumed
+    # run, which refreshes every face there.
+    "_box_perturbation",
     # --nn (woof.nn.wrf_seat): the launch attaches the seat from its --nn
     # file at every start and resume.  INFRA: it carries no state across a
     # step (a tap only records; an applying seat recomputes its increment
@@ -3884,6 +3888,11 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # every earlier header ran.
     if values.get("kf_convective_snow_ratio", False) is False:
         values.pop("kf_convective_snow_ratio", None)
+    # The LES-nest box perturbation: absent while off, which every earlier
+    # header ran.
+    if values.get("box_perturbation", "off") == "off":
+        for key in [k for k in values if k.startswith("box_perturbation")]:
+            values.pop(key)
     # DYNAMIC_VIC's defined YD start (FQ28): absent while off, which every
     # earlier header ran.
     if values.get("noahmp_dvic_defined_start", False) is False:
@@ -7128,6 +7137,11 @@ def _require_config_match(stored_config: dict, cfg, path, *,
             # the controller ON against such a header still refuses below
             # (the flag itself is compared), as does any non-default value.
             continue
+        if (stored is absent and key.startswith("box_perturbation")
+                and live == LATE_DEFAULT_RUN_FIELDS.get(key, absent)):
+            # The LES-nest box perturbation off: headers leave it out
+            # (_drop_default_off_run_keys), as every earlier header did.
+            continue
         if key in ("sst_update", "tmn_update"):
             stored = 0 if stored is absent else stored
             live = 0 if live is absent else live
@@ -8336,6 +8350,16 @@ LATE_DEFAULT_RUN_FIELDS = {"photdt": 0.0, "so2so4_qc_threshold": 0.0,
                            "bio_emiss_input": "",
                            "conv_tr_wetscav": 1, "conv_tr_aqchem": 1,
                            "dust_schme": 2, "fire_crown": 0, "fire_crown_cbh": 0.0,
+                           # The LES-nest box perturbation, off.
+                           "box_perturbation": "off", "box_perturbation_seed": 0,
+                           "box_perturbation_faces": "all",
+                           "box_perturbation_layers": [3],
+                           "box_perturbation_offset": [],
+                           "box_perturbation_box_cells": [],
+                           "box_perturbation_depth": 0.0,
+                           "box_perturbation_richardson": 0.042,
+                           "box_perturbation_theta_ref": 300.0,
+                           "box_perturbation_intensity": 0.0,
                            "n2o5_hetchem": 0}
 
 

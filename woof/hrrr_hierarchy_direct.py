@@ -191,6 +191,17 @@ _DOMAIN_PREPARATION_OVERRIDES = frozenset({
     # until now only one of the two did.
     "inflow_perturbation", "inflow_perturbation_seed",
     "inflow_perturbation_amplitude_scale", "inflow_perturbation_faces",
+    # The box perturbation of a nest child: forecast-side, like the above.
+    "box_perturbation",
+    "box_perturbation_seed",
+    "box_perturbation_faces",
+    "box_perturbation_layers",
+    "box_perturbation_offset",
+    "box_perturbation_box_cells",
+    "box_perturbation_depth",
+    "box_perturbation_richardson",
+    "box_perturbation_theta_ref",
+    "box_perturbation_intensity",
 }) | frozenset(
     # Every run field the prepared-cache comparison already rules
     # preparation-inert, read from that one table instead of copied into
