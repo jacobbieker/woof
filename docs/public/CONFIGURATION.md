@@ -522,7 +522,11 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     spdt  pert_mynn  pert_mynn_qv  pert_mynn_qc  pert_mynn_t  pert_mynn_qke
     pert_noah  pert_noah_qv  pert_noah_t  pert_noah_smois  pert_noah_tslb
     inflow_perturbation  inflow_perturbation_seed
-    inflow_perturbation_amplitude_scale  inflow_perturbation_faces  target_cfl
+    inflow_perturbation_amplitude_scale  inflow_perturbation_faces
+    box_perturbation  box_perturbation_seed  box_perturbation_faces
+    box_perturbation_layers  box_perturbation_offset  box_perturbation_box_cells
+    box_perturbation_depth  box_perturbation_richardson
+    box_perturbation_theta_ref  box_perturbation_intensity  target_cfl
     target_hcfl  max_step_increase_pct  starting_time_step  starting_time_step_den
     max_time_step  max_time_step_den  min_time_step  min_time_step_den
     min_time_step_sound  time_step_sound  slope_rad  topo_shading  pbl3d_opt
@@ -1559,6 +1563,13 @@ diagnosed PBLH, so a child under a `bl_pbl_physics = 0` parent is
 refused at load, by name, with the domain to change.  That is the
 mesoscale-to-LES edge and only that edge â€” a PBL-off parent is itself
 LES, and its resolved eddies already are the child's inflow turbulence.
+The ten `box_perturbation*` keys are the other seeding, per domain for
+the same reason: random theta forcing in boxes inside the child's faces
+(`"source"` through the theta tendency, `"direct"` into theta; default
+`"off"`).  A child takes one seeding or the other, not both.  With
+`box_perturbation_depth = 0` the depth is the parent's PBLH and the same
+PBL-parent rule applies; a positive depth (m) needs no parent PBL.  See
+FORK.md, "Box perturbation of LES nest faces".
 
 Only `woof domain`'s own emission and hand-written TOML reach some of
 them, so the list is stated here rather than left to be discovered. A

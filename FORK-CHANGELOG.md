@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- LES nests: `box_perturbation` (opt-in, per domain): random theta forcing in boxes inside every chosen face of a
+  nest child, after DeLeon et al. (2018) and Ma & Senocak (2023), as ERF's box perturbation (BSD-3). `"source"`
+  forces the theta tendency, `"direct"` theta itself; layers and offset per face, box size and depth from the parent
+  PBLH or set, buoyant amplitude (Eq. 8) or the pseudo-gravity option. WRF route, CUDA, Metal and CPU. Off (the
+  default) is byte-identical.
 - RCON (`mp_physics = 29`) is listed under correct-mode finding FQ26 (`thompson_warm_rime_to_rain`): it carries
   Thompson's warm-rime branch and is repaired by its own twin, which charges cloud water rimed at or above 0 C its
   heat of fusion. `--physics-correct-skip FQ26` (or the key set false) now leaves that twin out, as exact mode does.

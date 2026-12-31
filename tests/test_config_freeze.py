@@ -388,6 +388,16 @@ def test_new_fields_are_reviewed_defaults_appended_last():
         assert names.pop() == name
         field = RunConfig.__dataclass_fields__[name]
         assert field.kw_only and field.default == OBSTACLE_FACET_RUN_DEFAULTS[name]
+    # The LES-nest box perturbation keys, appended last, opt-in ("off").
+    box = ["box_perturbation", "box_perturbation_seed", "box_perturbation_faces",
+           "box_perturbation_layers", "box_perturbation_offset",
+           "box_perturbation_box_cells", "box_perturbation_depth",
+           "box_perturbation_richardson", "box_perturbation_theta_ref",
+           "box_perturbation_intensity"]
+    assert names[-len(box):] == box
+    assert all(RunConfig.__dataclass_fields__[name].kw_only for name in box)
+    assert RunConfig.__dataclass_fields__["box_perturbation"].default == "off"
+    del names[-len(box):]
     # The opt-in nest-edge log-law share (woof.core.nest_vertical), appended
     # last, off.
     from woof.config import NEST_LOGLAW_RUN_DEFAULTS
@@ -1368,6 +1378,10 @@ def _check_frozen_defaults(actual):
     assert actual.pop("lbc_outflow") == "model"
     # The AFWA turbulence diagnostics, output only, appended off.
     assert actual.pop("afwa_turb_opt") == 0
+    # The LES-nest box perturbation, appended off.
+    from woof.config import RunConfig as _RC
+    for name in [n for n in list(actual) if n.startswith("box_perturbation")]:
+        assert actual.pop(name) == _RC.__dataclass_fields__[name].default, name
     # The opt-in nest-edge log-law share, off.
     for field, value in __import__("woof.config", fromlist=["x"]).NEST_LOGLAW_RUN_DEFAULTS.items():
         assert actual.pop(field) == value, field

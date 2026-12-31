@@ -1,6 +1,6 @@
 {
   "source": "gpuwm/core/kernels/cloud_shadow3d.cu",
-  "source_sha256": "0179a21f91132d2b921f21e5f26c0dfa26bab219f174aaed912c722e7bdad3c7",
+  "source_sha256": "4272f18fe337be678ad5e9f562f8c498d8aa85f354abc30bcb4fba76d0222aaf",
   "scalar_type": "real",
   "kernels": [
     {
