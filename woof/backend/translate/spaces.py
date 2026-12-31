@@ -1148,7 +1148,9 @@ class SpaceAnalysis:
                     and (_pointer_array_element(lhs) or (
                         lhs.kind == K.DECL_REF_EXPR and lhs.referenced is not None
                         and lhs.referenced.kind.name == "VAR_DECL"
-                        and _indirection(lhs.referenced.type) == "ptr")))):
+                        and _indirection(lhs.referenced.type) == "ptr")
+                        # `v.data = p` on a template's space-generic local (_generic_dependent_store)
+                        or (self.generic and lhs.kind == K.MEMBER_REF_EXPR and lhs.referenced is None)))):
                 kids = list(node.get_children())
                 if len(kids) == 2 and kids[0].kind == K.DECL_REF_EXPR and kids[0].referenced is not None \
                         and kids[0].referenced.kind.name == "VAR_DECL":
@@ -1183,6 +1185,9 @@ class SpaceAnalysis:
                         if sp in (CONSTANT, THREAD, THREADGROUP, DEVICE):
                             self.field_spaces.setdefault(field_key(field), set()).add(sp)
                             self._field_evidence(field_key(field), sp)
+                elif len(kids) == 2 and kids[0].kind == K.MEMBER_REF_EXPR and kids[0].referenced is None \
+                        and self.generic and self._generic_dependent_store(kids, node, env):
+                    pass
                 elif len(kids) == 2 and kids[0].kind == K.MEMBER_REF_EXPR and kids[0].referenced is not None \
                         and kids[0].referenced.kind.name == "FIELD_DECL":
                     # `s.text = "..."` outside the struct's own methods (WSM6's
@@ -1252,6 +1257,30 @@ class SpaceAnalysis:
             and d.semantic_parent.kind.name in ("FUNCTION_DECL", "FUNCTION_TEMPLATE", "CXX_METHOD") \
             and not any(c.kind.name == "ANNOTATE_ATTR" and c.spelling == "woof_shared" for c in d.get_children())
         self.field_thread_arrays.setdefault(key, set()).add(d.get_usr() if local_array else None)
+
+    def _generic_dependent_store(self, kids, node, env) -> bool:
+        """`v.data = p` in a template on a space-generic local whose member clang leaves unresolved
+        (RRFS NSSL's `NsslArray<T,R> result; ... result.data = static_cast<T*>(arena.allocate(...));
+        return result;` in nssl_array): the local's data space, as `a.data = p` gives a resolved one."""
+        K = self.ci.CursorKind
+        base = [c for c in kids[0].get_children() if c.kind not in (K.TYPE_REF, K.TEMPLATE_REF, K.NAMESPACE_REF)]
+        if len(base) != 1 or base[0].kind != K.DECL_REF_EXPR or base[0].referenced is None \
+                or base[0].referenced.kind.name != "VAR_DECL" or not self.generic_name(base[0].referenced.type):
+            return False
+        field = self._dependent_field(kids[0], base[0])
+        if field is None or _indirection(field.type) != "ptr":
+            return False
+        op = next((t.spelling for t in node.get_tokens() if t.extent.start.offset >= kids[0].extent.end.offset), None)
+        if op != "=":
+            return False
+        sp = self.space(kids[1], env)
+        if sp not in (CONSTANT, THREAD, THREADGROUP, DEVICE):
+            return False
+        usr = base[0].referenced.get_usr()
+        env.setdefault(usr, sp)
+        self.var_spaces.setdefault(usr, set()).add(sp)
+        self.inst_var_spaces.setdefault(self._instance, {}).setdefault(usr, set()).add(sp)
+        return True
 
     def _dependent_assignment(self, node, env):
         """``a = b`` in a template whose ``a`` has a dependent type (woof.ad's

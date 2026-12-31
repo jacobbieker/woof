@@ -4406,24 +4406,26 @@ class _Rewriter:
             return
         info = self.spaces.functions.get(fn.get_usr())
         instances = sorted(self.spaces.instances.get(fn.get_usr()) or ()) if info is not None else []
-        if len(instances) > 1:
-            return              # a factory per space: not this rule's
-        env = {}
-        if info is not None and instances:
-            env = {parm.get_usr(): space for (_, parm, _), space in zip(info.slots, instances[0])}
-            # ... and its locals' (RRFS MYNN v6.1.1's mynn_col_view builds `MynnArray<float,1> v;
-            # v.data = ...; return v;`)
-            for usr, taken in self.spaces.inst_var_spaces.get((fn.get_usr(), instances[0]), {}).items():
-                if len(taken) == 1:
-                    env.setdefault(usr, next(iter(taken)))
         spaces = set()
-        for r in fn.walk_preorder():
-            kids = list(r.get_children())
-            if r.kind == K.RETURN_STMT and kids:
-                sp = self.spaces.gspace(kids[0], env)
-                if sp is None:
-                    return
-                spaces.add(sp)
+        # every instance's returns (a factory per space is not this rule's; instances that differ only
+        # in where their struct arguments live, RRFS NSSL's nssl_array(arena, ...) over the column's
+        # arena or a point's, return data in one space)
+        for instance in instances or [None]:
+            env = {}
+            if instance is not None:
+                env = {parm.get_usr(): space for (_, parm, _), space in zip(info.slots, instance)}
+                # ... and its locals' (RRFS MYNN v6.1.1's mynn_col_view builds `MynnArray<float,1> v;
+                # v.data = ...; return v;`)
+                for usr, taken in self.spaces.inst_var_spaces.get((fn.get_usr(), instance), {}).items():
+                    if len(taken) == 1:
+                        env.setdefault(usr, next(iter(taken)))
+            for r in fn.walk_preorder():
+                kids = list(r.get_children())
+                if r.kind == K.RETURN_STMT and kids:
+                    sp = self.spaces.gspace(kids[0], env)
+                    if sp is None:
+                        return
+                    spaces.add(sp)
         if len(spaces) != 1:
             return
         space = next(iter(spaces))
@@ -4681,11 +4683,20 @@ class _Rewriter:
                     self.edits.insert(c.extent.start.offset, f"{space} ", rank=-20_000)
             elif c.kind == K.FIELD_DECL and self.spaces is not None and self.spaces.generic_field(c) is not None:
                 # a space-generic member of a plain struct (RRFS NSSL's `NsslArray<int, 1> ido{};`
-                # in NsslState): its type names the space of the data stored in it
+                # in NsslState): its type names the space of the data stored in it -- once for the
+                # members one declaration names (`NsslArray<float, 3> dn, t0, t7;`)
                 at = self.generic_type_close(list(c.get_tokens()), self.spaces.generic_name(c.type))
                 if at is None:
                     self.refuse(c, f"cannot place the address space of member {c.spelling!r}")
-                self.edits.insert(at, f", {self.SPACE_INDEX[self.spaces.generic_field_space(c)]}", rank=-20_000)
+                space = self.spaces.generic_field_space(c)
+                placed = self.__dict__.setdefault("_generic_member_sites", {})
+                if at in placed:
+                    if placed[at] != space:
+                        self.refuse(c, f"one declaration names members holding data in {placed[at]} and "
+                                       f"{space} memory")
+                else:
+                    placed[at] = space
+                    self.edits.insert(at, f", {self.SPACE_INDEX[space]}", rank=-20_000)
             elif c.kind == K.CXX_METHOD and self.spaces is not None and self.spaces.generic_name(c.result_type) \
                     and c.is_definition():
                 # a plain struct's method making a space-generic value (MPAS Thompson's
