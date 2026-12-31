@@ -809,6 +809,10 @@ class RadianceTerm:
     def jp_grad(self, v):
         return self.varbc.jp_grad(v)
 
+    def jp_grad_device(self, v):
+        """:meth:`jp_grad` of a device block, on the device (binary64, the same words)."""
+        return self.varbc.device().jp_grad(v)
+
     @property
     def m(self) -> int:
         return int(self.offsets[-1])
@@ -870,7 +874,12 @@ class RadianceTerm:
 
     def _tl_device(self, fields_of, varbc):
         import cupy as cp
+        from woof.da.var.radiance_device import on_device
         out = [d.tl(*fields_of(b)) for d, b in zip(self._device(), self.batches)]
+        if self.varbc is not None and varbc is not None and on_device(varbc):
+            y = cp.concatenate([y.reshape(-1) for y in out])   # a device block: da_varbc_tl stays there
+            self.varbc.device().tl_add(y, varbc)
+            return y
         if self.varbc is not None and varbc is not None:
             out = [y.get() for y in out]
             self.varbc.tl_add(out, _host(varbc))
@@ -891,14 +900,16 @@ class RadianceTerm:
             out.append({"t": ft.reshape(nx, ny, nz), "q": fq.reshape(nx, ny, nz)})
             if fps is not None:
                 out[-1]["psfc"] = fps.reshape(nx, ny)
-        vb = self.varbc.ad(self._y_batches(y.get())) if self.varbc is not None else None
+        vb = None
+        if self.varbc is not None:   # ad(): the block's adjoint on the device; ad_slots(): the host's
+            vb = self.varbc.device().ad(y) if nslots is None else self.varbc.ad(self._y_batches(y.get()))
         return out, vb
 
     def grady(self, y, err, mask):
         """``da_calculate_grady`` on the device (:class:`~woof.da.var.cost.VarCost`'s device tiers):
         ``-re / (error * error)`` with ``re = 0`` where rejected, the host's operations in the tier's real type
         (``err``'s), so the cost's TL, grady and AD stay on the device.  ``err`` and ``mask`` (int32) are
-        device arrays; ``y`` is this term's TL, on the device or (VarBC, binary32 tiers) the host."""
+        device arrays; ``y`` is this term's TL, on the device or (binary32 tiers) the host."""
         import cupy as cp
         y = cp.asarray(y).astype(err.dtype, copy=False).reshape(-1)
         return -cp.where(mask != 0, y, err.dtype.type(0.0)) / (err * err)

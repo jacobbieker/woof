@@ -3385,7 +3385,9 @@ class RunConfig:
     # adaptive-step branch (:2836-2844, dt > 120 s) moves that water to rain
     # instead.  True takes that branch at every dt (and the hail-aware
     # scheme's rime volume goes with the mass); False is WRF's arithmetic
-    # word for word.  Read where mp_physics = 8, 28 or 38.  Correct-mode
+    # word for word.  Read where mp_physics = 8, 28 or 38, and by RCON
+    # (mp_physics = 29), where it switches RCON's own twin repair, the heat
+    # of fusion of that rime (woof.core.rcon).  Correct-mode
     # finding FQ26: on by default, off in physics.mode = 'exact'.
     thompson_warm_rime_to_rain: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
@@ -3486,6 +3488,15 @@ class RunConfig:
     # 'exact'.
     kf_convective_snow_ratio: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    # Appended last (keyword-only).  Sub-grid diffusion closed at the
+    # resolved obstacles' faces (woof.core.obstacle_diffusion, woof's own
+    # option, off by default).  obstacle_opt = 1 or 2 blocks momentum at a
+    # facade or roof but leaves the LES closure's scalar fluxes open there,
+    # so theta, moisture, TKE and chem still diffuse through the walls.
+    # 1 zeroes those fluxes (horizontal and vertical) on every face of a
+    # solid cell.  Needs obstacle_opt = 1 or 2 under the PBL-off LES
+    # closure (diff_opt = 2, km_opt = 2 or 3, bl_pbl_physics = 0).
+    obstacle_diffusion_opt: int = _config_field(default=0, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -10193,6 +10204,9 @@ OBSTACLE_HEAT_RUN_DEFAULTS = {
     "obstacle_heat_opt": 0, "obstacle_wall_temperature": 0.0,
     "obstacle_roof_temperature": 0.0}
 
+#: The obstacle diffusion closure key at its default (appended last, off).
+OBSTACLE_DIFFUSION_RUN_DEFAULTS = {"obstacle_diffusion_opt": 0}
+
 #: A prescribed obstacle surface temperature must lie in this range (K).
 OBSTACLE_SURFACE_TEMPERATURE_K = (150.0, 400.0)
 
@@ -10232,9 +10246,40 @@ def _validate_obstacle_heat(cfg: RunConfig) -> None:
                 f"K, got {value!r}")
 
 
+def _validate_obstacle_diffusion(cfg: RunConfig) -> None:
+    """The opt-in obstacle diffusion closure's refusals
+    (woof.core.obstacle_diffusion)."""
+    option = cfg.obstacle_diffusion_opt
+    if type(option) is not int or option not in (0, 1):
+        raise ConfigurationRefused(
+            "obstacle_diffusion_opt must be 0 (off) or 1 (sub-grid diffusion "
+            f"closed at the solid cells' faces), got {option!r}")
+    if not option:
+        return
+    if cfg.obstacle_opt not in (1, 2):
+        raise ConfigurationRefused(
+            "obstacle_diffusion_opt = 1 closes sub-grid diffusion at the "
+            "resolved obstacles' faces, which needs obstacle_opt = 1 or 2")
+    if not (cfg.diff_opt == 2 and cfg.km_opt in (2, 3)
+            and cfg.bl_pbl_physics == 0):
+        raise ConfigurationRefused(
+            "obstacle_diffusion_opt = 1 closes the LES closure's fluxes "
+            "(diff_opt = 2, km_opt = 2 or 3, bl_pbl_physics = 0); this "
+            f"domain runs diff_opt = {cfg.diff_opt}, km_opt = {cfg.km_opt}, "
+            f"bl_pbl_physics = {cfg.bl_pbl_physics}, whose mixing it does "
+            "not reach")
+    from woof.wrf_exact import ENABLED as wrf_exact
+    if wrf_exact and cfg.use_theta_m:
+        raise ConfigurationRefused(
+            "obstacle_diffusion_opt = 1 is not wired into the strict "
+            "moist-theta mixing order (a GPUWM_WRF_EXACT build with "
+            "use_theta_m = 1)")
+
+
 def _validate_obstacles(cfg: RunConfig) -> None:
     """The opt-in resolved obstacles' refusals (woof.core.obstacles)."""
     _validate_obstacle_heat(cfg)
+    _validate_obstacle_diffusion(cfg)
     option = cfg.obstacle_opt
     if type(option) is not int or option not in (0, 1, 2):
         raise ConfigurationRefused(

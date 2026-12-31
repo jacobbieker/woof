@@ -87,6 +87,7 @@ from woof.core.chem_sorgam import AEROSOLS
 
 __all__ = ["GASES", "AEROSOLS", "GRAV", "zsigf_from_geopotential",
            "radm2_background_profile", "radm2_profile_on_mass_levels",
+           "CBMZ_GASES", "cbmz_background_profile", "cbmz_profile_on_mass_levels",
            "radm2_boundary_value", "sorgam_boundary_value"]
 
 _f32 = np.float32
@@ -254,6 +255,66 @@ def radm2_profile_on_mass_levels(z) -> dict[str, np.ndarray]:
     at = {r: i for i, r in enumerate(refs)}
     return {name: (FRACREF[n] * stor[at[int(IREF[n])]]) * _PPM   # :845
             for n, name in enumerate(GASES)}
+
+
+#: Registry/registry.chem:3948, the cbmz_mosaic_4bin (chem_opt 7) package's 53 gases in order (p_so2 = 2 ...
+#: p_isopo2 = 54 = get_last_gas, share/module_chem_share.F:33-35).
+CBMZ_GASES = ("so2", "sulf", "no2", "no", "o3", "hno3", "h2o2", "ald", "hcho", "op1", "op2", "ora1", "ora2",
+              "nh3", "n2o5", "no3", "pan", "eth", "co", "ol2", "olt", "oli", "tol", "xyl", "hono", "hno4",
+              "ket", "mgly", "onit", "csl", "iso", "ho", "ho2", "hcl", "ch3o2", "ethp", "ch3oh", "c2h5oh",
+              "par", "to2", "cro", "open", "op3", "c2o3", "ro2", "ano2", "nap", "xo2", "xpar", "isoprd",
+              "isopp", "isopn", "isopo2")
+#: setup_gasprofile_map_cbmz (chem/module_input_chem_data.F:480-514): the first 33 gases' profile rows and
+#: fractions; every later gas takes row 7 at fraction 1 (the defaults), and HC3, HC5, HC8 (rows 26, 13, 11 at
+#: iref(numgas+1:numgas+3)) feed PAR.
+_CBMZ_IREF = (12, 19, 2, 2, 1, 3, 4, 9, 8, 5, 5, 6, 6, 6, 30, 30, 10, 6, 6, 14, 15, 15, 23, 23, 23, 31, 17,
+              23, 23, 23, 7, 28, 29)
+_CBMZ_FRACREF = ("1.", "1.", ".75", ".25", "1.", "1.", "1.", "1.", "1.", "1.", ".5", "6.25E-4", "7.5E-4",
+                 "6.25E-5", ".1", ".9", "1.", "8.E-3", "1.", "1.", "1.", ".5", "1.", "1.", "1.", "1.", "1.",
+                 "1.", "1.", "1.", "1.", "1.", "1.")
+CBMZ_IREF = np.array(list(_CBMZ_IREF) + [7] * (len(CBMZ_GASES) - len(_CBMZ_IREF)), dtype=np.int32)
+CBMZ_FRACREF = np.array([np.float32(x) for x in _CBMZ_FRACREF] + [1.0] * (len(CBMZ_GASES) - len(_CBMZ_FRACREF)),
+                        dtype=np.float32)
+_CBMZ_HC = (26, 13, 11)     # HC3, HC5, HC8
+
+
+def cbmz_profile_on_mass_levels(z) -> dict[str, np.ndarray]:
+    """make_chem_profile (:775-893) for chem_opt 7 (CBMZ_MOSAIC_4BIN) on mass-level heights ``z`` (metres,
+    any shape): ``{gas: float32 ppmv}`` for :data:`CBMZ_GASES`, PAR built from ALD, the HC3/HC5/HC8 profiles,
+    KET, OLI, OLT and ORA2 (:870-879).  HCl is cbmz_init_wrf_mixrats' afterwards (the PNNL opt-in)."""
+    zsig = np.asarray(z, dtype=np.float32)
+    chprof = XL[:, ::-1].T.copy()
+    chprof[:, LO - 7:] = chprof[:, LO - 7:] / DENS[:, None]
+    zprof = _HALF * (ZFA[:-1] + ZFA[1:])
+    refs = sorted({int(r) for r in CBMZ_IREF} | set(_CBMZ_HC))
+    if max(refs) >= LO:
+        raise AssertionError("a CBM-Z row maps to xl(lo), which make_chem_profile leaves unset")
+    stor = _interp(zsig, zprof, chprof[:, [r - 1 for r in refs]], sentinel=True)
+    at = {r: i for i, r in enumerate(refs)}
+    out = {name: (CBMZ_FRACREF[n] * stor[at[int(CBMZ_IREF[n])]]) * _PPM for n, name in enumerate(CBMZ_GASES)}
+    one = _f32(1.0)
+    hc358 = (_f32(2.9) * one * stor[at[26]] + _f32(4.8) * one * stor[at[13]] + _f32(7.9) * one * stor[at[11]]) * _PPM
+    out["par"] = (_f32(0.4) * out["ald"] + hc358 + _f32(0.9) * out["ket"] + _f32(2.8) * out["oli"]
+                  + _f32(1.8) * out["olt"] + _f32(1.0) * out["ora2"])
+    return out
+
+
+def cbmz_background_profile(z_at_w, *, gas_ic_opt: int = 1, include_top: bool = False) -> dict[str, np.ndarray]:
+    """real.exe's chem_in_opt = 0 CBM-Z initial gas profile (chem_opt 7): :func:`radm2_background_profile`'s
+    heights, :func:`cbmz_profile_on_mass_levels`' gases."""
+    if gas_ic_opt == _PNNL:
+        raise ValueError("gas_ic_opt = 101 (GAS_IC_PNNL): gasprofile_init_pnnl replaces the sulf profile by "
+                         "conmin; not ported")
+    zf = np.asarray(z_at_w, dtype=np.float32)
+    if zf.ndim < 1 or zf.shape[0] < 2:
+        raise ValueError(f"z_at_w needs at least two w levels on axis 0, got shape {zf.shape}")
+    nz = zf.shape[0] - 1
+    zsig = np.empty((nz + 1,) + zf.shape[1:], dtype=np.float32)
+    zsig[:nz] = _HALF * (zf[:nz] + zf[1:])
+    zsig[nz] = _HALF * (_f32(3.0) * zf[nz] - zf[nz - 1])
+    if not include_top:
+        zsig = zsig[:nz]
+    return cbmz_profile_on_mass_levels(zsig)
 
 
 def radm2_boundary_value(z, *, chem_opt: int = 1, gas_bc_opt: int = 1,

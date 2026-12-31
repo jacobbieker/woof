@@ -454,7 +454,7 @@ mass and its transported number concentration. The default is `false`.
 At 320 m the effect varied by storm. In the second trial both 1 km
 reflectivity power scores moved farther from the WRF values.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 514,
+**Which keys a `[[domain]]` table may override.** Exactly these 515,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -496,6 +496,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     urban_param_file  obstacle_opt  obstacle_file  obstacle_solid_fraction
     obstacle_relax_factor  obstacle_drag_coefficient  obstacle_wall_z0
     obstacle_heat_opt  obstacle_wall_temperature  obstacle_roof_temperature
+    obstacle_diffusion_opt
     kf_edrates  maxiens  maxens  maxens2  maxens3  ensdim  cu_diag
     convtrans_avglen_m  sas_pgcon  nsas_dx_factor  shalconv  radt  radt_minutes
     bldt  grav_settling  ra_physics  ra_lw_physics  ra_sw_physics  ra_rrtmg_variant
@@ -1485,6 +1486,13 @@ tendency of the air cell beside each surface. The option needs
 `obstacle_opt = 1` or `2`, and a temperature without it is refused. Off, or with
 no buildings, no heat code runs. See [BUILDINGS.md](BUILDINGS.md).
 
+`obstacle_diffusion_opt` (default `0`, woof's own, per domain) closes the
+LES closure's sub-grid scalar fluxes (theta, moisture, TKE, chem) at every
+face of a solid obstacle cell, horizontal and vertical. It needs
+`obstacle_opt = 1` or `2` under `diff_opt = 2`, `km_opt = 2` or `3` and
+`bl_pbl_physics = 0`. Off, or with no solid cell, nothing changes. See
+[BUILDINGS.md](BUILDINGS.md).
+
 The eleven numerics from `diff_6th_slopeopt` through `tke_budget` are
 per domain because WRF declares every one of them `max_domains` and the
 split here had drifted from that: `diff_6th_opt` and `diff_6th_factor`
@@ -1797,7 +1805,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `nest_keeps_parent_ice` | two-way Kessler nest (`mp_physics = 1`, `nested = true`) under Thompson (`mp_physics = 8`), or WSM5 nest (`mp_physics = 4`) under a parent with graupel or hail | FQ22 | the nest leaves the parent its ice, and the parent's microphysics is held on the columns the nest feeds back; off, the nest's zero ice is written over the parent's |
 | `bioemi_ket_added_once` | WRF-Chem simple Guenther biogenics (`bio_emiss_opt = 1`, RADM2 and RADM2SORG) | FQ23 | the biogenic ket flux is added once, where WRF's `add_biogenics` adds it in its common block and again in its CRIMECH block |
 | `kf_convective_snow_ratio` | Kain-Fritsch eta, KF-CuP and MSKF (`cu_physics = 1, 10, 11`) under Noah (`sf_surface_physics = 2`) | FQ27 | Noah's snow ratio is the frozen share of all of `RAINBL`: KF's own frozen share (0 where its downdraft melts it) weighted by its rain, where WRF types KF's precipitation with the microphysics' ratio; the `SR` history field is unchanged |
-| `thompson_warm_rime_to_rain` | Thompson (`mp_physics = 8, 28, 38`) | FQ26 | cloud water snow and graupel collect at or above 0 C goes to rain (WRF's `dt > 120 s` branch at every `dt`), not to frozen mass that then melts with Lf cooling it never released |
+| `thompson_warm_rime_to_rain` | Thompson (`mp_physics = 8, 28, 38`), RCON (`29`) | FQ26 | cloud water snow and graupel collect at or above 0 C goes to rain (WRF's `dt > 120 s` branch at every `dt`), not to frozen mass that then melts with Lf cooling it never released; RCON keeps its own twin repair (that rime is charged its heat of fusion), which skipping FQ26 leaves out as exact mode does |
 | `noahmp_dvic_defined_start` | Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) | FQ28 | the depth the first saturation-excess call reads starts at `MIN(I_MAX - I_0, DP)`, the sibling branch's value, where WRF reads an unassigned local (the port: a NaN, so always the third iteration) |
 | `noahmp_dvic_capacity_base_floor` | Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) | FQ29 | the third iteration's infiltration-curve base is floored at 0, the routine's own other branch, where a negative base gives the column a NaN surface runoff |
 | `noahmp_dvic_i0_moisture_floor` | Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) | FQ31 | the top-layer moisture the infiltration capacity `I_0` is computed from is floored at 0, the floor the routine sets after infiltrating, where a soil substep's negative moisture gives a negative base, a NaN `I_0` and a NaN runoff |
