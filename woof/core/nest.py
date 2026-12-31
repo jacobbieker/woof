@@ -102,6 +102,7 @@ from woof.core.microphysics_transition import (
     transition_source_field_shape,
 )
 from woof.core.inflow_perturbation import build_inflow_perturbation
+from woof.core.box_perturbation import build_box_perturbation
 from woof.core.nest_interp import (bdy_interp1, copy_fcn,
                                     feedback_parent_bounds, register_nest,
                                     smoother)
@@ -392,6 +393,10 @@ class NestCoupler:
         # None -- the OFF trajectory is gated byte-identical to a build
         # without the mechanism (INFLOW-GENERATOR-ACCEPTANCE-V2 G1).
         self.inflow_perturbation = build_inflow_perturbation(child_node)
+        # Box perturbation inside the child's faces: None unless the child
+        # sets box_perturbation; the force then latches the depth and
+        # attaches it to the child state, which the dycore steps with.
+        self.box_perturbation = build_box_perturbation(child_node)
         #: Warn once per coupler, not once per parent step, when a parent
         #: species has nothing to restrict into it.
         self._feedback_drop_warned = False
@@ -1454,6 +1459,10 @@ class NestCoupler:
                     parent_source=parent_source)
             else:
                 self.inflow_perturbation.apply_at_force(node, fields)
+
+        if self.box_perturbation is not None:
+            self.box_perturbation.at_force(
+                node, parent_source=parent_source if bounded_operands else None)
 
         if bounded_operands:
             self.force_sync_bytes += (parent_source.host_to_device_bytes

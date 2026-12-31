@@ -6198,6 +6198,56 @@ supercell, +10% against +10% in the second storm. Use Thompson in a band that
 must close the water budget of a deep storm. The parent's radar reflectivity
 under the band stays its own scheme's.
 
+### Box perturbation of LES nest faces (`box_perturbation`, opt-in)
+
+A one-way LES child is fed smooth parent air and must grow its own eddies
+while that air crosses it. `inflow_perturbation` seeds that with cell
+perturbations of theta on the relax rows of the inflow faces.
+`box_perturbation` is the other method: random theta forcing in boxes just
+inside every chosen face (DeLeon et al. 2018; Ma & Senocak 2023), as ERF's
+box perturbation (BSD-3; notice in NOTICE). It is a per-domain
+`[[domain]]` key on the WRF route, CUDA, Metal and CPU.
+
+- `box_perturbation = "source"` adds the box rates to the theta tendency on
+  every RK stage; `"direct"` adds rate x dt to theta at the start of every
+  child step. Both give each box its full amplitude once per refresh.
+  `"off"` (the default) builds nothing: results are byte-identical.
+- `box_perturbation_faces`: `"all"` (default), `"inflow"` (faces whose mean
+  normal wind enters, re-read at every refresh) or a list such as
+  `"west,south"`.
+- `box_perturbation_layers` and `box_perturbation_offset`: box rows inward
+  from each face, and cells between the face and the first row; one value,
+  or four for west, east, south, north. The offset defaults to the child's
+  `relax_zone`. West and east strips span the face; south and north stop at
+  them, so no corner cell is forced twice.
+- `box_perturbation_box_cells = [h, v]`: box size in cells (along, into and
+  up, h x h x v). Empty (default) sizes it from the depth: height about
+  depth / 8, length and width twice the height.
+- `box_perturbation_depth`: forced depth (m). 0 (default) reads the parent's
+  PBLH over the child footprint at each force, and needs a parent PBL
+  scheme; a positive depth works under any parent.
+- Amplitude, Ma & Senocak (2023) Eq. 8: `dtheta = Ri Um^2 / (g H / theta_ref)`
+  per box, with `Um` the box-mean wind, `H` the box height,
+  `Ri = box_perturbation_richardson` (0.042) and `theta_ref` (300 K).
+  `box_perturbation_intensity > 0` is the pseudo-gravity option: every box
+  gets `intensity x theta_ref` whatever its wind or size.
+- Each face refreshes after its boxes' mean wind crosses one box diagonal,
+  +/- 10 %. Each cell draws uniform [-1, 1) from Philox keyed on the seed,
+  domain, face and refresh count; the face's forcing sums to zero.
+- Not covered: the top face (ERF does not force it either), streamed or
+  split children (refused by name), hex. A run resumed from a checkpoint
+  redraws every face at the resume, so it is not bitwise the unbroken run.
+
+Fetch receipt (`tools/box_perturbation_fetch_receipt.py`: a dry CBL under an
+8 m/s westerly, 300 m YSU parent, 100 m LES child, two hours, `var(w)` at
+mid-CBL averaged over the last 30 minutes, parent PBLH 1.36 km; Metal run).
+D90 from the west face, by the inflow fetch meter's rule: no seeding 2.4 km,
+`inflow_perturbation` 1.9 km, `box_perturbation = "source"` 2.0 km,
+`"direct"` 2.1 km. At 1.5 km from the face `var(w)` is 0.75, 0.77, 0.87 and
+0.87 m^2/s^2. This parent already resolves some convection, so the unseeded
+fetch is short; the box modes put more energy near the face than the cell
+method and reach the plateau about as soon.
+
 ### Terrain drag on nests
 
 As WRF's geogrid does for every domain, a nest
