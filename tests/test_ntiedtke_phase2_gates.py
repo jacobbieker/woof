@@ -559,6 +559,7 @@ def test_the_prepared_cache_identity_needs_no_scheme_entry():
              "obstacle_heat_opt": 0, "obstacle_wall_temperature": 0.0,
              "obstacle_roof_temperature": 0.0, "obstacle_diffusion_opt": 0,
              "nest_loglaw_fill": 0, "nest_loglaw_z0": 0.1,
+             "urban_scale_opt": 0, "urban_scale_dx_m": 500.0,
              "obstacle_indoor_temperature": 0.0, "obstacle_wall_material": "",
              "obstacle_roof_material": ""}
     for name, default in later.items():

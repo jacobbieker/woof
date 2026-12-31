@@ -3964,8 +3964,8 @@ aerosol box `mosaic`, its column step (section regridding, nucleation,
 coagulation) and its driver layer (set-up, chem-array mapping, dry
 deposition, aerosol emissions with sea salt), and CBM-Z's gas phase
 (RODAS3, anthropogenic gas emissions), bitwise against WRF v4.8.1 on CUDA
-and Metal; not yet
-bound to a forecast; `WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
+and Metal, run in a forecast by `chem_opt = 7` (the `cbmz_mosaic_4bin`
+set, without dry deposition or emissions so far); `WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
 your own WRF tree (`WOOF_WRF_SOURCE`). Not ported yet: WRF's own optics
 and the other `chem_opt` packages, which are refused by name. Plan and
 licence table:
@@ -5924,7 +5924,14 @@ lands in exactly one of the two. Both receipts carry a drag and heat
 budget (plan, wall and frontal area, and volume), and it must close: in
 an idealised 50-500 m ladder the frontal area is the same at every spacing
 and closes exactly. With nothing resolved, or everything, the split
-products are the unsplit product word for word.
+products are the unsplit product word for word. `urban_scale_opt` (per
+domain, opt-in) then gives each column's buildings to exactly one scheme.
+`1` is the per-domain rule: above `urban_scale_dx_m` (at most 500 m) the
+canopy scheme runs alone on `urban_param_file`. At or below it the
+obstacles run alone, with `FRC_URB2D = 0` where they have a building. `2`
+runs a split's two halves on one domain, with `FRC_URB2D = 0` where every
+building is resolved. Both limits equal the single-scheme runs word for
+word, on CUDA and Metal.
 
 ### Resolved buildings in LES (`obstacle_opt = 1`, opt-in)
 

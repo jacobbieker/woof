@@ -1010,3 +1010,5 @@ out; `woof domain` and the physics profiles write values of their own.
 | `box_perturbation_richardson` | 0.042 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `box_perturbation_theta_ref` | 300 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `box_perturbation_intensity` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `urban_scale_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `urban_scale_dx_m` | 500 | [CONFIGURATION.md](CONFIGURATION.md) |

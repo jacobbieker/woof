@@ -454,7 +454,7 @@ mass and its transported number concentration. The default is `false`.
 At 320 m the effect varied by storm. In the second trial both 1 km
 reflectivity power scores moved farther from the WRF values.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 515,
+**Which keys a `[[domain]]` table may override.** Exactly these 530,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -499,6 +499,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     obstacle_diffusion_opt
     obstacle_indoor_temperature  obstacle_wall_material  obstacle_roof_material
     nest_loglaw_fill  nest_loglaw_z0
+    urban_scale_opt  urban_scale_dx_m
     kf_edrates  maxiens  maxens  maxens2  maxens3  ensdim  cu_diag
     convtrans_avglen_m  sas_pgcon  nsas_dx_factor  shalconv  radt  radt_minutes
     bldt  grav_settling  ra_physics  ra_lw_physics  ra_sw_physics  ra_rrtmg_variant
@@ -1508,6 +1509,24 @@ face of a solid obstacle cell, horizontal and vertical. It needs
 `obstacle_opt = 1` or `2` under `diff_opt = 2`, `km_opt = 2` or `3` and
 `bl_pbl_physics = 0`. Off, or with no solid cell, nothing changes. See
 [BUILDINGS.md](BUILDINGS.md).
+`urban_scale_opt` (default `0`, woof's own, per domain) gives each domain's
+buildings to exactly one scheme per column, so nothing is counted twice when
+`sf_urban_physics` runs on a tree with LES nests. It needs
+`sf_urban_physics = 1`, `2` or `3`. The values are:
+
+- `1` is the per-domain rule. A domain whose larger spacing is above
+  `urban_scale_dx_m` (default 500 m, at most 500, set only with option 1)
+  must name its product in `urban_param_file` and run no obstacles. A
+  domain at or below it must run `obstacle_opt = 1` or `2` with
+  `obstacle_file` and no `urban_param_file`, and the canopy scheme gets
+  `FRC_URB2D = 0` on every column where that product has a building.
+- `2` runs the two halves of one grey-zone split (`woof buildings
+  --split-resolved`): the resolved product in `obstacle_file` and the
+  sub-grid product in `urban_param_file`. Their pair id must match. Columns
+  whose buildings are all resolved get `FRC_URB2D = 0`, and the rest keep
+  their sub-grid buildings.
+
+Off, no new code runs. See [BUILDINGS.md](BUILDINGS.md).
 
 `nest_loglaw_fill` (default `0`, woof's own, set on a nest) shares the
 parent's first layer among the child's finer layers inside it by the log

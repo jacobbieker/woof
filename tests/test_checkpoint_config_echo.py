@@ -521,6 +521,8 @@ DEFAULT_OFF = frozenset({
     *__import__("woof.config", fromlist=["x"]).OBSTACLE_DIFFUSION_RUN_DEFAULTS,
     # The opt-in nest-edge log-law share, each absent at its default.
     *__import__("woof.config", fromlist=["x"]).NEST_LOGLAW_RUN_DEFAULTS,
+    # The opt-in one-map urban scale rule, each absent at its default.
+    *__import__("woof.config", fromlist=["x"]).URBAN_SCALE_RUN_DEFAULTS,
     # The opt-in facet energy balance's keys, each absent at its default.
     *__import__("woof.config", fromlist=["x"]).OBSTACLE_FACET_RUN_DEFAULTS,
     # The opt-in TSI forcing (woof.spacewx), absent while off.
