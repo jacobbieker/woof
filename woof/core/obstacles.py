@@ -263,6 +263,7 @@ def attach(state, cfg, morph=None) -> ObstacleFaces | None:
         state._obstacle_heat = None
         state._obstacle_scalars = None
         state._obstacle_diffusion = None
+        state._obstacle_facets = None
         return None
     digest = None
     if morph is None:
@@ -299,9 +300,15 @@ def attach(state, cfg, morph=None) -> ObstacleFaces | None:
     state._obstacle_heat = None
     state._obstacle_scalars = None
     state._obstacle_diffusion = None
+    state._obstacle_facets = None
     if sum(counts) == 0:
         state._obstacles = None
         state._obstacles_receipt = receipt
+        if int(getattr(cfg, "obstacle_heat_opt", 0)) == 2:
+            # Refuses records a checkpoint carried for facets this domain
+            # does not have.
+            from woof.core import obstacle_facets
+            obstacle_facets.attach(state, cfg, None)
         return None
     if int(cfg.obstacle_opt) == 2:
         # obstacle_opt = 2: chem rows kept out of the solid cells
@@ -328,6 +335,13 @@ def attach(state, cfg, morph=None) -> ObstacleFaces | None:
         receipt["heat"] = cells.receipt
         if cells.count:
             state._obstacle_heat = cells.upload()
+        if int(cfg.obstacle_heat_opt) == 2:
+            # obstacle_heat_opt = 2: the surfaces are facets with live
+            # temperatures (woof.core.obstacle_facets).
+            from woof.core import obstacle_facets
+            facets = obstacle_facets.attach(state, cfg, state._obstacle_heat)
+            if facets is not None:
+                receipt["facets"] = facets.receipt
     cat = lambda n: cp.asarray(np.concatenate([fu[n], fv[n], fw[n]]))
     faces = ObstacleFaces(face=cat(0), a=cat(1), b=cat(2), counts=counts,
                           receipt=receipt)
@@ -459,9 +473,11 @@ def _heat_module():
     return load_module_no_ftz("obstacle_heat", no_fmad=True)
 
 
-def apply_heat(state, cfg) -> None:
+def apply_heat(state, cfg, *, final: bool = False) -> None:
     """Add the obstacle surfaces' sensible heat to this RK stage's
-    ``rth_t`` (after the stage's advection; see the kernel's header)."""
+    ``rth_t`` (after the stage's advection; see the kernel's header).
+    ``final`` marks the step's last RK stage, after which
+    ``obstacle_heat_opt = 2`` steps its facets' slabs."""
     if not getattr(cfg, "obstacle_heat_opt", 0):
         return
     cells = getattr(state, "_obstacle_heat", False)
@@ -469,6 +485,10 @@ def apply_heat(state, cfg) -> None:
         attach(state, cfg)
         cells = state._obstacle_heat
     if cells is None:
+        return
+    if int(cfg.obstacle_heat_opt) == 2:
+        from woof.core import obstacle_facets
+        obstacle_facets.apply(state, cfg, cells, final=final)
         return
     nz, ny, nx = state.p.shape
     cell, ts, dzc = cells.device
