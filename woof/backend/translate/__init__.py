@@ -3704,7 +3704,8 @@ class _Rewriter:
                                # the PNNL opt-in's MOSAIC box and column (about 15k lines of binary64 each):
                                # fully inlined, Metal's compiler service dropped the connection
                                # (XPC_ERROR_CONNECTION_INTERRUPTED) after over an hour
-                               "wrfchem_pnnl_mosaic_box": "size", "wrfchem_pnnl_mosaic_column": "size"}
+                               "wrfchem_pnnl_mosaic_box": "size", "wrfchem_pnnl_mosaic_column": "size",
+                               "wrfchem_pnnl_mosaic_aerchem": "size"}
 
     #: Units (known by a kernel they define) whose source ``__noinline__``
     #: functions are inlined too.  FAST_SBM's tile kernel, with its 23
