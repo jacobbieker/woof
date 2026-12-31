@@ -6978,6 +6978,7 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
                           ("bioemi_ket_added_once", False),
                           ("thompson_warm_rime_to_rain", False),
                           ("kf_convective_snow_ratio", False),
+                          ("shinhong_bep_rural_drag", False),
                           ("noahmp_dvic_defined_start", False),
                           ("noahmp_dvic_capacity_base_floor", False),
                           ("noahmp_dvic_i0_moisture_floor", False),

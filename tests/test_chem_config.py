@@ -223,7 +223,8 @@ def test_the_chem_block_is_appended_after_every_older_field():
             "box_perturbation_box_cells", "box_perturbation_depth",
             "box_perturbation_richardson", "box_perturbation_theta_ref",
             "box_perturbation_intensity",
-            "urban_scale_opt", "urban_scale_dx_m"]
+            "urban_scale_opt", "urban_scale_dx_m",
+            "shinhong_bep_rural_drag"]
     assert names[-len(tail):] == tail
     names = names[:-len(tail)]
     # Appended last after the campaign, keyword-only: sea ice's real.exe
