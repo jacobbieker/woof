@@ -406,6 +406,8 @@ class SpaceAnalysis:
         self.ref_field_spaces: dict = {}
         #: field_key of a plain struct's space-generic member -> spaces of the data stored in it
         self.gfield_spaces: dict = {}
+        #: ... -> {space: the line of its first store}, for a refusal to name
+        self.gfield_sites: dict = {}
         #: field_key -> USRs of the function-local arrays that give the field thread pointers
         #: (None: a thread pointer from anything else); the translator's slot_arrays
         self.field_thread_arrays: dict = {}
@@ -750,7 +752,10 @@ class SpaceAnalysis:
                 # a dependent member call (`tape->find_store(p, &i)`, tape a RevTape<T>*):
                 # the member's name, the callee's last word
                 words = [t.spelling for t in tokens if t.kind.name == "IDENTIFIER"]
-                name = callee.spelling or (words[-1] if words else name)
+                named = [c.spelling for c in callee.get_children() if c.kind.name == "OVERLOADED_DECL_REF"]
+                # (with explicit template arguments, the name the OVERLOADED_DECL_REF holds:
+                # `column.f_nssl_2mom_phase<Phase>(...)`'s last word is Phase)
+                name = callee.spelling or (named[0] if named else words[-1] if words else name)
             candidates = list(self.by_name.get(name, []))
         fitting = []
         for info in candidates:
@@ -758,6 +763,17 @@ class SpaceAnalysis:
             required = sum(1 for c in params if not any(t.spelling == "=" for t in c.get_tokens()))
             if required <= nargs <= len(params):
                 fitting.append(info)
+        if len(fitting) > 1 and callee.kind.name == "MEMBER_REF_EXPR":
+            # a dependent member call names the method of its object's struct (a flattened base's
+            # methods are copied into the derived struct: RRFS NSSL's
+            # `column.f_nssl_2mom_phase<Phase>(...)` on an NsslColumn, not the NsslState original)
+            obj = next((c for c in callee.get_children() if c.kind.name not in (
+                "OVERLOADED_DECL_REF", "TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")), None)
+            owner = _record_name(obj.type) if obj is not None else None
+            own = [info for info in fitting if owner is not None and info.cursor.semantic_parent is not None
+                   and info.cursor.semantic_parent.spelling.split("<", 1)[0] == owner]
+            if own:
+                fitting = own
         # the overloads a dependent free call may name (an unresolved lookup:
         # OVERLOADED_DECL_REF, or a DECL_REF_EXPR with no declaration)
         self._last_fitting = fitting if callee.kind.name in ("OVERLOADED_DECL_REF", "DECL_REF_EXPR") else []
@@ -1542,6 +1558,7 @@ class SpaceAnalysis:
             space = self.gspace(rhs, env)
             if space not in (None, NULL):
                 self.gfield_spaces.setdefault(field_key(field), set()).add(space)
+                self.gfield_sites.setdefault(field_key(field), {}).setdefault(space, node.location.line)
             return
         if lhs.kind != K.DECL_REF_EXPR or lhs.referenced is None or lhs.referenced.kind.name != "VAR_DECL" \
                 or not self.generic_name(lhs.referenced.type):
@@ -1580,8 +1597,11 @@ class SpaceAnalysis:
         device -- as a plain struct's pointer field is."""
         held = self.gfield_spaces.get(field_key(field), set()) - {NULL}
         if len(held) > 1:
+            sites = self.gfield_sites.get(field_key(field), {})
             self.rw.refuse(at if at is not None else field,
-                           f"member {field.spelling!r} is given data in {' and '.join(sorted(held))} memory")
+                           f"member {field.spelling!r} is given data in " + " and ".join(
+                               f"{sp} memory (line {sites[sp]})" if sp in sites else f"{sp} memory"
+                               for sp in sorted(held)))
         return next(iter(held), DEVICE)
 
     def _method_return_gspace(self, method):
