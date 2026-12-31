@@ -492,7 +492,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     eps_deng_w_factor  rhs_ph_specified_x_fourth  afwa_ptype_cloud_top_intent
     rrtm_lw_cold_cloud_ice  diff_6th_rate_per_second  wdm7_rain_fall_conserves_water
     nest_keeps_parent_ice  gf_thin_layer_downdraft  temf_calm_exchange_floor
-    morrison_aero_vapour_limit  kf_convective_snow_ratio  woof_quirk_corrections  mynn_sfclay_psih_zolzt
+    morrison_aero_vapour_limit  kf_convective_snow_ratio  shinhong_bep_rural_drag  woof_quirk_corrections  mynn_sfclay_psih_zolzt
     urban_param_file  obstacle_opt  obstacle_file  obstacle_solid_fraction
     obstacle_relax_factor  obstacle_drag_coefficient  obstacle_wall_z0
     obstacle_heat_opt  obstacle_wall_temperature  obstacle_roof_temperature
@@ -1072,9 +1072,10 @@ likewise. In correct mode, or under `"all"`, these are on:
   `gf_thin_layer_downdraft = true` (`cu_physics = 3`,
   `cu_gf_version = "gfl_873b414"`),
   `temf_calm_exchange_floor = true` (`sf_sfclay_physics = 10`),
-  `morrison_aero_vapour_limit = true` (`mp_physics = 40`) and
+  `morrison_aero_vapour_limit = true` (`mp_physics = 40`),
   `eclipse_dims_every_shortwave = true` (`ra_sw_physics = 3`, `7`, `14` or
-  `99` with `ra_sw_eclipse = 1`).
+  `99` with `ra_sw_eclipse = 1`) and `shinhong_bep_rural_drag = true`
+  (`bl_pbl_physics = 11` with `sf_urban_physics = 2` or `3`).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
   stays off on local time stepping, partial nest and the partitioned
@@ -1864,6 +1865,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `temf_calm_exchange_floor` | TEMF surface layer (`sf_sfclay_physics = 10`) | FQ24 | the TEMF surface layer's exchange coefficients take the velocity scale with its 0.01 m/s floor, where WRF floors only the carried value and still air gives zero coefficients and NaN over land |
 | `morrison_aero_vapour_limit` | aerosol-aware Morrison (`mp_physics = 40`) | FQ25 | aerosol-aware Morrison scales ice nucleation and deposition to the vapour a cell holds where they would take more, where WRF leaves vapour negative in very cold air |
 | `eclipse_dims_every_shortwave` | CAM, Fu-Liou-Gu, RRTMG-K and GFDL Eta shortwave (`ra_sw_physics = 3, 7, 14, 99`) under an eclipse (`ra_sw_eclipse = 1`) | FQ32 | the shortwave is dimmed by `1 - obscur` after the call, as the schemes WRF hands the obscuration are, where WRF radiates the full sun under the shadow |
+| `shinhong_bep_rural_drag` | Shin-Hong under BEP or BEP+BEM (`bl_pbl_physics = 11`, `sf_urban_physics = 2, 3`) | FQ44 | the scheme removes the whole of its own first-level drag, so the drag enters once, through the BEP couple's `a_u`/`a_v` that already hold the rural share, where WRF 4.8 removes only the urban share and applies the rural drag twice on every column that is not wholly urban |
 | `diff_6th_rate_per_second` | sixth-order filter (`diff_6th_opt = 1, 2`) | FQ20 | the filter factor is the fraction removed per step at WRF's step guideline (6 s per km) and is composed over the run's `dt`, so the damping per second does not depend on `dt` (WRF's per-step fraction damps as `1/dt`) |
 
 A checkpoint resumes only under the settings it was written with; a

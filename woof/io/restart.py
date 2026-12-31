@@ -3893,6 +3893,10 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # every earlier header ran.
     if values.get("kf_convective_snow_ratio", False) is False:
         values.pop("kf_convective_snow_ratio", None)
+    # Shin-Hong's rural drag under BEP (FQ44): absent while off, which
+    # every earlier header ran.
+    if values.get("shinhong_bep_rural_drag", False) is False:
+        values.pop("shinhong_bep_rural_drag", None)
     # The LES-nest box perturbation: absent while off, which every earlier
     # header ran.
     if values.get("box_perturbation", "off") == "off":
@@ -6488,6 +6492,7 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'bioemi_ket_added_once': False,
     'thompson_warm_rime_to_rain': False,
     'kf_convective_snow_ratio': False,
+    'shinhong_bep_rural_drag': False,
     'noahmp_dvic_defined_start': False,
     'noahmp_dvic_capacity_base_floor': False,
     'noahmp_dvic_i0_moisture_floor': False,
@@ -7395,6 +7400,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "bioemi_ket_added_once": False,
                           "thompson_warm_rime_to_rain": False,
                           "kf_convective_snow_ratio": False,
+                          "shinhong_bep_rural_drag": False,
                           "noahmp_dvic_defined_start": False,
                           "noahmp_dvic_capacity_base_floor": False,
                           "noahmp_dvic_i0_moisture_floor": False,

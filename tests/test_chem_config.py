@@ -219,6 +219,7 @@ def test_the_chem_block_is_appended_after_every_older_field():
             "kf_convective_snow_ratio", "obstacle_diffusion_opt",
             "nest_loglaw_fill", "nest_loglaw_z0",
             "urban_scale_opt", "urban_scale_dx_m",
+            "shinhong_bep_rural_drag",
             "obstacle_indoor_temperature", "obstacle_wall_material",
             "obstacle_roof_material"]
     assert names[-len(tail):] == tail
