@@ -149,7 +149,12 @@ class Cam3Radiation:
                 if name in inputs:
                     supplied=inputs[name];value[:,:supplied.shape[1]]=supplied
             buffers.append(value);outputs[name]=value
-        workers=worker_count(ncol,self.column_chunk)
+        limit=self.column_chunk
+        from woof import backend
+        if backend.active()=='mlx':
+            from woof.core.cam3_memory import metal_worker_limit
+            limit=metal_worker_limit(nz,limit)
+        workers=worker_count(ncol,limit)
         from woof.core.cam3_launch import launch_columns
         launch_columns(nz,self._state,buffers,workers,refresh=recompute and self.longwave,shortwave=self.shortwave,longwave=self.longwave)
         for name in ('abstot_3d','absnxt_3d','emstot_3d'):
