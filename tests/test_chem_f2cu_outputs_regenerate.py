@@ -21,7 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 TRANSCRIBERS = ["tools/chem_sorgam/transcribe_sorgam.py", "tools/chem_ftuv/transcribe_ftuv.py",
                 "optional/wrfchem_pnnl/tools/transcribe_activate.py"]
 #: transcribers pinned to WRF v4.8.1 (WOOF_WRF481_SOURCE)
-TRANSCRIBERS_481 = ["optional/wrfchem_pnnl/tools/transcribe_mosaic.py"]
+TRANSCRIBERS_481 = ["optional/wrfchem_pnnl/tools/transcribe_mosaic.py",
+                    "optional/wrfchem_pnnl/tools/transcribe_mosaic_column.py"]
 
 
 @pytest.mark.parametrize("tool", TRANSCRIBERS)
