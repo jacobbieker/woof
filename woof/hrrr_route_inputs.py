@@ -2063,6 +2063,8 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
         "woof/core/obstacles.py build_heat_cells, the facade temperature"),
     "obstacle_roof_temperature": (
         "woof/core/obstacles.py build_heat_cells, the roof temperature"),
+    "obstacle_diffusion_opt": (
+        "woof/core/obstacle_diffusion.py, the closed sub-grid scalar faces"),
     # THE GRIDDED URBAN MORPHOLOGY (woof's urban_param_file; WRF reads
     # URB_PARAM out of met_em, which the route's namelist pair cannot name).
     # Preparation reads no morphology: the physics init loads the file the

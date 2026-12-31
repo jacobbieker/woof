@@ -391,6 +391,11 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     assert all(RunConfig.__dataclass_fields__[name].kw_only for name in box)
     assert RunConfig.__dataclass_fields__["box_perturbation"].default == "off"
     del names[-len(box):]
+    # The opt-in obstacle diffusion closure (woof.core.obstacle_diffusion),
+    # appended last, off.
+    assert names.pop() == "obstacle_diffusion_opt"
+    assert RunConfig.__dataclass_fields__["obstacle_diffusion_opt"].default == 0
+    assert RunConfig.__dataclass_fields__["obstacle_diffusion_opt"].kw_only
     # KF's convective snow ratio for Noah (finding FQ27), appended.
     assert names.pop() == "kf_convective_snow_ratio"
     assert RunConfig.__dataclass_fields__["kf_convective_snow_ratio"].default is _cm32.CORRECT_KEYS_DEFAULT
@@ -1363,6 +1368,8 @@ def _check_frozen_defaults(actual):
     from woof.config import RunConfig as _RC
     for name in [n for n in list(actual) if n.startswith("box_perturbation")]:
         assert actual.pop(name) == _RC.__dataclass_fields__[name].default, name
+    # The opt-in obstacle diffusion closure, off.
+    assert actual.pop("obstacle_diffusion_opt") == 0
     # KF's convective snow ratio for Noah (FQ27).
     assert actual.pop("kf_convective_snow_ratio") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # The eclipse dimming of the shortwave WRF leaves undimmed (FQ32).
