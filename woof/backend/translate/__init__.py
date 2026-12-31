@@ -3700,7 +3700,11 @@ class _Rewriter:
     INLINE_POLICY_BY_KERNEL = {"tempo_columns": "size", "noah_column_tl": "size", "noah_column_ad": "size",
                                "sd_run_smoke_phase_prepare": "size", "sd_run_mpas_smoke_driver": "size",
                                "wsm6_columns": "size", "wsm6_start_radar": "size",
-                               "gfl_lane_columns": "size", "gfl_columns": "size"}
+                               "gfl_lane_columns": "size", "gfl_columns": "size",
+                               # the PNNL opt-in's MOSAIC box and column (about 15k lines of binary64 each):
+                               # fully inlined, Metal's compiler service dropped the connection
+                               # (XPC_ERROR_CONNECTION_INTERRUPTED) after over an hour
+                               "wrfchem_pnnl_mosaic_box": "size", "wrfchem_pnnl_mosaic_column": "size"}
 
     #: Units (known by a kernel they define) whose source ``__noinline__``
     #: functions are inlined too.  FAST_SBM's tile kernel, with its 23
