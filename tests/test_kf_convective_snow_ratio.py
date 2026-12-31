@@ -55,9 +55,9 @@ DEFINE = "KF_CONVECTIVE_SNOW_RATIO"
 #: Each unit: (blocks, sha256 of the unit with them removed, which is the
 #: unit's source before the correction).
 UNITS = {
-    "kf.cu": (4, "bedefac784e103ddff8f628849c0ebe6b5c26632f0c046f20a8b5f993aaae029"),
-    "mskf.cu": (4, "2e94484cb6d5512a15fb36e8b723bfd85b22056e396f4cafae0f9cae0d571c7d"),
-    "kfcup.cu": (16, "80c24ef18066efb664b4a699d668f7b4caea64da4cdee8078a3cb60668faf112"),
+    "kf.cu": (4, "fa1301652c99f8ea911cad7f8e73666d91fbe2b24c59c4a3a5e7954052a64d00"),
+    "mskf.cu": (4, "47cc54e846280969c3973179977b3b6305ee4d05fb52d98163fa38bde90e7554"),
+    "kfcup.cu": (16, "ae4a447f417a25f9b1c5659e16615c47ae3d2f29c2b8358d09934da8a1fea8d6"),
 }
 
 

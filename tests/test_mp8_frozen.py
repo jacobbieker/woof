@@ -1006,8 +1006,13 @@ FROZEN_MODULE_DIGESTS = {
         # (tests/test_kf_closed_heat.py).
         # 3.1: air beyond the lookup table goes on along its last cell in a plain run (tests/test_kf_table_edge.py)
         # Re-pinned at the upstream WOOF 1.2.13 merge: the text carries both sides' edits.
-        'fa1301652c99f8ea911cad7f8e73666d91fbe2b24c59c4a3a5e7954052a64d00',
-        'cb020b429b3217d72e3a1577b8a0fed37cc953ba27f00ee25e6cac582de16b6c'),
+        # RE-PINNED 2026-12-31 (FQ27 kf_convective_snow_ratio): four #ifdef
+        # KF_CONVECTIVE_SNOW_RATIO blocks (the frozen share's output, its local,
+        # PPTMLT/TRPPT and its store); without the define the unit is fa130165
+        # byte for byte (tests/test_kf_convective_snow_ratio.py strips them).
+        # Previously fa130165/cb020b42.
+        'd98c5ed444d46baa9a914539b29a6f08ee651f5cf6f9f6da078ec9fe6fb65722',
+        'f32b3a04ffb32593ee86d19f5a66ba614fd3035614c5cce36ed492d54447ad7f'),
     'lbc_flow': (
         # 4febd041f supplies resolved WDM6/NSSL inflow concentrations.
         # docs/dev/qnn-specified-inflow.md records 4 CPU + 10 GPU
