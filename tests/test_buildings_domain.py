@@ -94,7 +94,7 @@ def test_cli_footprints_only(tmp_path, capsys):
                              _square(grid, 30, 8, 20.0)])
     out = tmp_path / "bld.nc"
     code = main(["buildings", "--namelist", str(tmp_path / "namelist.wps"),
-                 "--output", str(out), "--footprints", f"{fp}:osm",
+                 "--output", str(out), "--footprints", f"{fp}:osm", "--allow-odbl",
                  "--no-gem15"])
     assert code == 0
     morph = b.read_product(out)
@@ -186,7 +186,7 @@ def test_gem15_supplies_missing_footprint_heights(tmp_path, monkeypatch):
     fp = _geojson(tmp_path, [_square(grid, 20, 20, 50.0),
                              _square(grid, 8, 8, 20.0, height=7.0)])
     path, receipt = bd.build_domain_buildings(
-        grid, tmp_path / "bld.nc", footprints=[(fp, "osm")],
+        grid, tmp_path / "bld.nc", footprints=[(fp, "osm")], allow_odbl=True,
         cache_root=tmp_path / "cache", offline=True)
     assert calls == [("gem15-dsm", True), ("gem15-dtm", True)]
     morph = b.read_product(path)
@@ -239,7 +239,7 @@ def test_gem15_height_of_an_unseen_footprint_is_not_credited(
     fp = _geojson(tmp_path, [_square(grid, 20, 20, 30.0),
                              _square(grid, 20, 20, 50.0, height=60.0)])
     path, receipt = bd.build_domain_buildings(
-        grid, tmp_path / "bld.nc", footprints=[(fp, "osm")],
+        grid, tmp_path / "bld.nc", footprints=[(fp, "osm")], allow_odbl=True,
         cache_root=tmp_path / "cache")
     burn = receipt["footprint_files"][0]
     assert burn["height_from"]["ndsm_median"] == 1
@@ -273,7 +273,8 @@ def test_lattice_budget_refuses(tmp_path, monkeypatch):
     monkeypatch.setattr(bd, "MAX_LATTICE_PIXELS", 1000)
     with pytest.raises(ValueError, match="coarser --resolution"):
         bd.build_domain_buildings(grid, tmp_path / "bld.nc",
-                                  footprints=[(fp, "osm")], gem15=False)
+                                  footprints=[(fp, "osm")], gem15=False,
+                                  allow_odbl=True)
 
 
 def test_cli_refusals(tmp_path, capsys):
