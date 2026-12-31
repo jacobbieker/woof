@@ -5117,6 +5117,8 @@ class _Rewriter:
                 self.fold_init_list(node)
             if kind == K.ARRAY_SUBSCRIPT_EXPR:
                 self.opaque_constant_index(node)
+            if kind == K.COMPOUND_STMT and d > 0:
+                self.forget_initialized_private_arrays(node)
             if kind == K.UNARY_OPERATOR and not self.retain and _is_float(node.type):
                 self.flushing_negation(node)
             if kind == K.CONDITIONAL_OPERATOR and _is_float(node.type):
@@ -5679,6 +5681,42 @@ class _Rewriter:
         s, e = self.span(index)
         if s < e:
             self.edits.wrap(s, e, "__woof_opaque_index(", ")", 0)
+
+    def forget_initialized_private_arrays(self, block):
+        """``T a[N] = {...};`` in a function body, ``a`` more than 32 elements: ``__woof_forget(a);`` after the
+        declaration.  Apple's shader compiler (macOS 26.5, M3 Max) read such an array as its initial value
+        although a loop had stored to it since: CAM shortwave's out-of-line cldovrlap_ (``logical
+        cld_layer__[36] = {}`` filled from binary64 comparisons, then read by loops of constant trip count)
+        found no clear layer between ice and liquid cloud, and the column lost its second overlap region
+        (tests/test_metal_private_array_initializer.py).  A byte read and stored back at indices the compiler
+        cannot know leaves it no initial value to read; the array's words do not change.  As in
+        opaque_constant_index, 32 elements or fewer read right."""
+        K = self.ci.CursorKind
+        for stmt in block.get_children():
+            if stmt.kind != K.DECL_STMT or not self.main_file(stmt):
+                continue
+            names = []
+            for d in stmt.get_children():
+                if d.kind != K.VAR_DECL or d.storage_class == self.ci.StorageClass.STATIC:
+                    continue
+                if any(c.kind == K.ANNOTATE_ATTR for c in d.get_children()):
+                    continue          # __shared__ (threadgroup) or another marked array
+                if not any(c.kind in (K.INIT_LIST_EXPR, K.STRING_LITERAL) for c in d.get_children()):
+                    continue
+                t, count = d.type.get_canonical(), 1
+                if t.kind.name != "CONSTANTARRAY":
+                    continue
+                while t.kind.name == "CONSTANTARRAY":
+                    count *= t.element_count
+                    t = t.element_type.get_canonical()
+                if count > self.PRIVATE_ARRAY_CONSTANT_INDEX_LIMIT and not t.is_const_qualified():
+                    names.append(self._renamed(d.spelling))
+            if not names:
+                continue
+            toks = list(stmt.get_tokens())
+            if not toks or toks[-1].spelling != ";":
+                continue
+            self.edits.insert(toks[-1].extent.end.offset, "".join(f" __woof_forget({n});" for n in names))
 
     def qualify_namespace_call(self, node):
         """An unqualified call to a namespace's function, in an f32s unit:

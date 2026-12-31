@@ -929,6 +929,14 @@ template <typename T> static inline T __shfl_xor_sync(uint mask, T v, int lane_m
 // opaque_constant_index).  The value is the index.
 static inline int __woof_opaque_index(int i) { volatile int z = 0; return i + z; }
 
+// A function-local array of more than 32 elements declared with an
+// initializer: one byte at an index the compiler cannot know is stored back
+// unchanged, so Apple's shader compiler holds no initial value of the array
+// to read in place of a later store (translator
+// forget_initialized_private_arrays).  The array's words do not change.
+#define __woof_forget(a) do { thread uchar* __woof_w = (thread uchar*)&(a); \
+    __woof_w[__woof_opaque_index(0)] = __woof_w[__woof_opaque_index(0)]; } while (0)
+
 // A CUDA T** kernel parameter: a buffer of device addresses (the facade
 // passes real GPU addresses), read one entry at a time.
 template <typename T> struct __woof_addr_table {

@@ -85,9 +85,6 @@ np.savez(sys.argv[1], glw=cp.asnumpy(out.glw), olr=cp.asnumpy(out.olr), clear=cp
 @pytest.mark.gpu
 def test_a_plain_run_has_the_strict_runs_longwave(tmp_path):
     """200 real 3 km columns.  Before: 0.28 W/m2 at the ground and 0.29 to space in single columns, 0.57 K/day at the ground."""
-    from woof import backend
-    if backend.active() == "mlx":
-        pytest.skip("strict-numerics CAM radiation is refused on Metal by name (woof/core/cam3.py)")
     root = Path(os.environ.get("WOOF_CAM_TABLE_ROOT", Path.home() / ".woof/tables/cam3"))
     if not (root / "CAM_ABS_DATA").is_file():
         pytest.skip("the CAM tables are not on this machine")
