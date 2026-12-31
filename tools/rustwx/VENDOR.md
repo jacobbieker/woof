@@ -2145,3 +2145,13 @@ the window read a capped place higher than the map under it. `rustwx-calc`, `rw-
 products, GRIB2 file) call this one function instead of copies of their own; `src/python.rs` too. SHARPpy's watch rule
 (`src/watch_type.rs`, `vendor/sharppyrs/src/panels/hazard.rs`) has CIN limits of its own and still gets the index
 without the term (`vendor/sharppyrs/src/derived.rs`, `stp_fixed_uncapped`). No third-party source was added.
+
+## NOMADS host move on the Rust side (2026-12-31)
+
+NOAA moves NOMADS to `nomads.hpc.noaa.gov` from January 2027 and keeps `nomads.ncep.noaa.gov` serving in parallel
+for a while; woof's Python side asks the new host first (`woof.nomads_governor`). `vendor/wx-core/src/download/client.rs`
+now does the same. It gains `NEW_NOMADS_HOST`, `LEGACY_NOMADS_HOST`, `nomads_host()` (`WOOF_NOMADS_HOST`, else the
+new host) and `legacy_nomads_url()`. Its NOMADS governor paces both names and the setting as one service. A GET or
+range probe to the configured host that cannot connect or answers 404 is asked once more of the old host; NOMADS'
+over-rate-limit answer is not a reason to switch hosts. This is an original change under this tree's MIT licence; no
+third-party source was added.

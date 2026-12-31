@@ -10,7 +10,7 @@ fn individual_members_keep_their_provider_paths_and_analysis_hour() {
         let nomads = build_grib_url(SourceId::Nomads, &request).unwrap();
         let relative = format!("aigefs.20260913/00/mem{ordinal:03}/model/atmos/grib2/aigefs.t00z.sfc.f000.grib2");
         assert_eq!(aws, format!("https://noaa-nws-graphcastgfs-pds.s3.amazonaws.com/EAGLE_ensemble/{relative}"));
-        assert_eq!(nomads, format!("https://nomads.ncep.noaa.gov/pub/data/nccf/com/aigefs/prod/{relative}"));
+        assert_eq!(nomads, format!("https://nomads.hpc.noaa.gov/pub/data/nccf/com/aigefs/prod/{relative}"));
     }
     for family in ["sfc", "surface", "pres", "pressure"] {
         let request = ModelRunRequest::new(ModelId::Aigefs, cycle.clone(), 0, family).unwrap();
@@ -889,7 +889,7 @@ fn rap_url_builder_rejects_extended_hours_on_short_cycles() {
     let request = ModelRunRequest::new(ModelId::Rap, extended_cycle, 51, "awp130pgrb").unwrap();
     assert_eq!(
         build_grib_url(SourceId::Nomads, &request).unwrap(),
-        "https://nomads.ncep.noaa.gov/pub/data/nccf/com/rap/prod/rap.20260502/rap.t03z.awp130pgrbf51.grib2"
+        "https://nomads.hpc.noaa.gov/pub/data/nccf/com/rap/prod/rap.20260502/rap.t03z.awp130pgrbf51.grib2"
     );
 }
 
@@ -909,7 +909,7 @@ fn gefs_urls_use_member_product_and_operational_layout() {
     );
     assert_eq!(
         build_grib_url(SourceId::Nomads, &request).unwrap(),
-        "https://nomads.ncep.noaa.gov/pub/data/nccf/com/gens/prod/gefs.20260502/00/atmos/pgrb2ap5/gep03.t00z.pgrb2a.0p50.f024"
+        "https://nomads.hpc.noaa.gov/pub/data/nccf/com/gens/prod/gefs.20260502/00/atmos/pgrb2ap5/gep03.t00z.pgrb2a.0p50.f024"
     );
 }
 
@@ -919,7 +919,7 @@ fn easy_ncep_model_urls_use_current_operational_layouts() {
     let hrrr_ak = ModelRunRequest::new(ModelId::HrrrAk, cycle.clone(), 24, "sfc").unwrap();
     assert_eq!(
         build_grib_url(SourceId::Nomads, &hrrr_ak).unwrap(),
-        "https://nomads.ncep.noaa.gov/pub/data/nccf/com/hrrr/prod/hrrr.20260502/alaska/hrrr.t00z.wrfsfcf24.ak.grib2"
+        "https://nomads.hpc.noaa.gov/pub/data/nccf/com/hrrr/prod/hrrr.20260502/alaska/hrrr.t00z.wrfsfcf24.ak.grib2"
     );
 
     let gdas = ModelRunRequest::new(ModelId::Gdas, cycle.clone(), 3, "pgrb2.0p25").unwrap();
@@ -931,19 +931,19 @@ fn easy_ncep_model_urls_use_current_operational_layouts() {
     let aigfs = ModelRunRequest::new(ModelId::Aigfs, cycle.clone(), 24, "pres").unwrap();
     assert_eq!(
         build_grib_url(SourceId::Nomads, &aigfs).unwrap(),
-        "https://nomads.ncep.noaa.gov/pub/data/nccf/com/aigfs/prod/aigfs.20260502/00/model/atmos/grib2/aigfs.t00z.pres.f024.grib2"
+        "https://nomads.hpc.noaa.gov/pub/data/nccf/com/aigfs/prod/aigfs.20260502/00/model/atmos/grib2/aigfs.t00z.pres.f024.grib2"
     );
 
     let aigefs = ModelRunRequest::new(ModelId::Aigefs, cycle.clone(), 24, "sfc/avg").unwrap();
     assert_eq!(
         build_grib_url(SourceId::Nomads, &aigefs).unwrap(),
-        "https://nomads.ncep.noaa.gov/pub/data/nccf/com/aigefs/prod/aigefs.20260502/00/ensstat/products/atmos/grib2/aigefs.t00z.sfc.avg.f024.grib2"
+        "https://nomads.hpc.noaa.gov/pub/data/nccf/com/aigefs/prod/aigefs.20260502/00/ensstat/products/atmos/grib2/aigefs.t00z.sfc.avg.f024.grib2"
     );
 
     let hgefs = ModelRunRequest::new(ModelId::Hgefs, cycle.clone(), 24, "pres/spr").unwrap();
     assert_eq!(
         build_grib_url(SourceId::Nomads, &hgefs).unwrap(),
-        "https://nomads.ncep.noaa.gov/pub/data/nccf/com/hgefs/prod/hgefs.20260502/00/ensstat/products/atmos/grib2/hgefs.t00z.pres.spr.f024.grib2"
+        "https://nomads.hpc.noaa.gov/pub/data/nccf/com/hgefs/prod/hgefs.20260502/00/ensstat/products/atmos/grib2/hgefs.t00z.pres.spr.f024.grib2"
     );
 
     let rrfs_firewx =
@@ -960,7 +960,7 @@ fn easy_ncep_model_urls_use_current_operational_layouts() {
     );
     assert_eq!(
         build_grib_url(SourceId::Nomads, &rap).unwrap(),
-        "https://nomads.ncep.noaa.gov/pub/data/nccf/com/rap/prod/rap.20260502/rap.t00z.awp130pgrbf21.grib2"
+        "https://nomads.hpc.noaa.gov/pub/data/nccf/com/rap/prod/rap.20260502/rap.t00z.awp130pgrbf21.grib2"
     );
 
     let nam = ModelRunRequest::new(ModelId::Nam, cycle.clone(), 24, "awip12").unwrap();
@@ -970,7 +970,7 @@ fn easy_ncep_model_urls_use_current_operational_layouts() {
     );
     assert_eq!(
         build_grib_url(SourceId::Nomads, &nam).unwrap(),
-        "https://nomads.ncep.noaa.gov/pub/data/nccf/com/nam/prod/nam.20260502/nam.t00z.awip1224.tm00.grib2"
+        "https://nomads.hpc.noaa.gov/pub/data/nccf/com/nam/prod/nam.20260502/nam.t00z.awip1224.tm00.grib2"
     );
 
     let nam_3d = ModelRunRequest::new(ModelId::Nam, cycle.clone(), 24, "awip3d").unwrap();
@@ -983,35 +983,35 @@ fn easy_ncep_model_urls_use_current_operational_layouts() {
         ModelRunRequest::new(ModelId::Hiresw, cycle.clone(), 24, "arw_2p5km/conus").unwrap();
     assert_eq!(
         build_grib_url(SourceId::Nomads, &hiresw).unwrap(),
-        "https://nomads.ncep.noaa.gov/pub/data/nccf/com/hiresw/prod/hiresw.20260502/hiresw.t00z.arw_2p5km.f24.conus.grib2"
+        "https://nomads.hpc.noaa.gov/pub/data/nccf/com/hiresw/prod/hiresw.20260502/hiresw.t00z.arw_2p5km.f24.conus.grib2"
     );
 
     let hiresw_arw_mem2 =
         ModelRunRequest::new(ModelId::Hiresw, cycle.clone(), 24, "arw_mem2/conus").unwrap();
     assert_eq!(
         build_grib_url(SourceId::Nomads, &hiresw_arw_mem2).unwrap(),
-        "https://nomads.ncep.noaa.gov/pub/data/nccf/com/hiresw/prod/hiresw.20260502/hiresw.t00z.arw_5km.f24.conusmem2.grib2"
+        "https://nomads.hpc.noaa.gov/pub/data/nccf/com/hiresw/prod/hiresw.20260502/hiresw.t00z.arw_5km.f24.conusmem2.grib2"
     );
 
     let hiresw_arw_5km_mem2 =
         ModelRunRequest::new(ModelId::Hiresw, cycle.clone(), 24, "arw_5km/conusmem2").unwrap();
     assert_eq!(
         build_grib_url(SourceId::Nomads, &hiresw_arw_5km_mem2).unwrap(),
-        "https://nomads.ncep.noaa.gov/pub/data/nccf/com/hiresw/prod/hiresw.20260502/hiresw.t00z.arw_5km.f24.conusmem2.grib2"
+        "https://nomads.hpc.noaa.gov/pub/data/nccf/com/hiresw/prod/hiresw.20260502/hiresw.t00z.arw_5km.f24.conusmem2.grib2"
     );
 
     let href =
         ModelRunRequest::new(ModelId::Href, cycle.clone(), 24, "ensprod/conus/sprd").unwrap();
     assert_eq!(
         build_grib_url(SourceId::Nomads, &href).unwrap(),
-        "https://nomads.ncep.noaa.gov/pub/data/nccf/com/href/prod/href.20260502/ensprod/href.t00z.conus.sprd.f24.grib2"
+        "https://nomads.hpc.noaa.gov/pub/data/nccf/com/href/prod/href.20260502/ensprod/href.t00z.conus.sprd.f24.grib2"
     );
 
     let href_mean =
         ModelRunRequest::new(ModelId::Href, cycle.clone(), 24, "ensprod/conus/mean").unwrap();
     assert_eq!(
         build_grib_url(SourceId::Nomads, &href_mean).unwrap(),
-        "https://nomads.ncep.noaa.gov/pub/data/nccf/com/href/prod/href.20260502/ensprod/href.t00z.conus.mean.f24.grib2"
+        "https://nomads.hpc.noaa.gov/pub/data/nccf/com/href/prod/href.20260502/ensprod/href.t00z.conus.mean.f24.grib2"
     );
 
     let refs = ModelRunRequest::new(ModelId::Refs, cycle.clone(), 24, "prob-conus").unwrap();
@@ -1048,14 +1048,14 @@ fn easy_ncep_model_urls_use_current_operational_layouts() {
     let rtma = ModelRunRequest::new(ModelId::Rtma, cycle.clone(), 0, "2dvaranl_ndfd").unwrap();
     assert_eq!(
         build_grib_url(SourceId::Nomads, &rtma).unwrap(),
-        "https://nomads.ncep.noaa.gov/pub/data/nccf/com/rtma/prod/rtma2p5.20260502/rtma2p5.t00z.2dvaranl_ndfd.grb2_wexp"
+        "https://nomads.hpc.noaa.gov/pub/data/nccf/com/rtma/prod/rtma2p5.20260502/rtma2p5.t00z.2dvaranl_ndfd.grb2_wexp"
     );
 
     let sref_cycle = rustwx_core::CycleSpec::new("20260502", 3).unwrap();
     let sref = ModelRunRequest::new(ModelId::Sref, sref_cycle, 24, "arw/ctl/pgrb132").unwrap();
     assert_eq!(
         build_grib_url(SourceId::Nomads, &sref).unwrap(),
-        "https://nomads.ncep.noaa.gov/pub/data/nccf/com/sref/prod/sref.20260502/03/pgrb/sref_arw.t03z.pgrb132.ctl.f24.grib2"
+        "https://nomads.hpc.noaa.gov/pub/data/nccf/com/sref/prod/sref.20260502/03/pgrb/sref_arw.t03z.pgrb132.ctl.f24.grib2"
     );
 }
 
@@ -3111,7 +3111,7 @@ fn hrrr_urls_match_expected_operational_paths() {
     let urls = resolve_urls(&request).unwrap();
     assert_eq!(
         urls[0].grib_url,
-        "https://nomads.ncep.noaa.gov/pub/data/nccf/com/hrrr/prod/hrrr.20260414/conus/hrrr.t19z.wrfsfcf02.grib2"
+        "https://nomads.hpc.noaa.gov/pub/data/nccf/com/hrrr/prod/hrrr.20260414/conus/hrrr.t19z.wrfsfcf02.grib2"
     );
 }
 
@@ -3127,7 +3127,7 @@ fn gfs_urls_match_expected_operational_paths() {
     let urls = resolve_urls(&request).unwrap();
     assert_eq!(
         urls[0].grib_url,
-        "https://nomads.ncep.noaa.gov/pub/data/nccf/com/gfs/prod/gfs.20260414/18/atmos/gfs.t18z.pgrb2.0p25.f012"
+        "https://nomads.hpc.noaa.gov/pub/data/nccf/com/gfs/prod/gfs.20260414/18/atmos/gfs.t18z.pgrb2.0p25.f012"
     );
 }
 
@@ -3414,7 +3414,7 @@ fn rrfs_v1_contract_matches_current_forcing_provider() {
     let urls = resolve_urls(&request).unwrap();
     let aws = urls.iter().find(|url|url.source==SourceId::Aws).unwrap();
     assert_eq!(aws.grib_url,"https://noaa-rrfs-ops-pds.s3.amazonaws.com/rrfs.20260817/00/rrfs.t00z.2dfld.3km.f000.conus.grib2");
-    assert!(urls.iter().any(|url|url.source==SourceId::Nomads && url.grib_url.starts_with("https://nomads.ncep.noaa.gov/pub/data/nccf/com/rrfs/v1.0/")));
+    assert!(urls.iter().any(|url|url.source==SourceId::Nomads && url.grib_url.starts_with("https://nomads.hpc.noaa.gov/pub/data/nccf/com/rrfs/v1.0/")));
     for legacy in [ModelId::RrfsA, ModelId::RrfsPublic] {
         let prior = ModelRunRequest::new(legacy, CycleSpec::new("20260812",0).unwrap(),0,"prs-conus").unwrap();
         assert!(resolve_urls(&prior).unwrap().iter().all(|url|url.grib_url.starts_with("https://noaa-rrfs-pds.s3.amazonaws.com/")));
@@ -3430,7 +3430,7 @@ fn rrfs_hourly_reference_products_keep_the_published_filename_and_source_contrac
         let expected = format!("rrfs.20261004/07/rrfs.t07z.{file_product}.3km.f002.conus.grib2");
         let urls = resolve_urls(&request).unwrap();
         let nomads = urls.iter().find(|url| url.source == SourceId::Nomads).unwrap();
-        assert_eq!(nomads.grib_url, format!("https://nomads.ncep.noaa.gov/pub/data/nccf/com/rrfs/v1.0/{expected}"));
+        assert_eq!(nomads.grib_url, format!("https://nomads.hpc.noaa.gov/pub/data/nccf/com/rrfs/v1.0/{expected}"));
         assert_eq!(nomads.idx_url.as_deref(), Some(format!("{}.idx", nomads.grib_url).as_str()));
         let aws = urls.iter().find(|url| url.source == SourceId::Aws).unwrap();
         assert_eq!(aws.grib_url, format!("https://noaa-rrfs-ops-pds.s3.amazonaws.com/{expected}"));

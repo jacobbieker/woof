@@ -8143,7 +8143,11 @@ others ([docs/public/HARDWARE.md](HARDWARE.md#packing-runs-onto-cards-woof-pack-
   January 2027. woof asks that host first and, during the parallel period,
   asks `nomads.ncep.noaa.gov` once more when the new one will not connect
   or answers 404. `WOOF_NOMADS_HOST` names another host. The pacing,
-  politeness caps and fetch ladders treat both names as one service.
+  politeness caps and fetch ladders treat both names as one service. The
+  Rust programs (`rw_fetch`, `rw_prepbufr` and the model URL tables) do the
+  same: they build NOMADS URLs on that host, pace both names as one service,
+  and ask the old host once when the new one will not connect or answers
+  404.
 
 ## Licensing and opt-ins
 
