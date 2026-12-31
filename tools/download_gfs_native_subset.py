@@ -18,6 +18,8 @@ import time
 from urllib.parse import urlencode
 from urllib.request import Request
 
+from woof import nomads_governor
+
 from woof.nomads_governor import paced_urlopen
 
 
@@ -327,7 +329,7 @@ def nomads_query(
     parameters.append((
         "dir", f"/{prefix}.{cycle:%Y%m%d}/{hour}/atmos",
     ))
-    return ("https://nomads.ncep.noaa.gov/cgi-bin/" + spec["script"] + "?"
+    return (f"https://{nomads_governor.nomads_host()}/cgi-bin/" + spec["script"] + "?"
             + urlencode(parameters))
 
 

@@ -3852,7 +3852,19 @@ table). UST_T, ROUGH_COR and SMOIS_COR are written, with WRF's carry of the
 previous cell's value where a cell assigns none. Two WRF behaviours kept as
 WRF has them: the soil moisture clipped to 1 is clipped for the scheme only
 (WRF also writes the clip into the land state), and the first cell's carried
-diagnostic, undefined in WRF, keeps its previous value. Anthropogenic emissions (`emiss_opt = 3`)
+diagnostic, undefined in WRF, keeps its previous value. Opt-in
+`dmsemis_opt = 1` (on `gocart_simple`) adds WRF-Chem's GOCART DMS ocean
+emission (`module_gocart_dmsemis.F`, public domain), word for word against a
+WRF v4.8.1 oracle, on the WRF route and the hex `wrf_chem` block. Its
+seawater DMS (`DMS_0`, nmol/L, written at the first chem step and carried by
+restarts as WRF carries it) comes from WRF-Chem's own file when
+`chem_sources` names `wrf-gocart-bg` (record 1 of prep_chem_sources'
+`-gocartBG.bin`, or `DMS_0` of `wrfchemi_gocart_bg_d01`; the user's file,
+never shipped or fetched, WRF route only), and otherwise from the Wang et al.
+(2020) monthly sea-surface DMS climatology (Biogeosciences 17, 5335; CC BY
+4.0, doi:10.5281/zenodo.3833233), fetched once on first use and pinned by
+size and sha256, for the start month, bilinear over its ocean cells (0 where
+no ocean corner, so inland water emits nothing). Anthropogenic emissions (`emiss_opt = 3`)
 take EDGAR v8.1 AP inventory frames (CC-BY-4.0), speciated onto RADM2.
 The bulk GOCART rows take the same inventory through WRF's `emiss_opt = 6`
 arithmetic, and a WRF namelist with `chem_opt = 300, emiss_opt = 6` imports
@@ -3908,7 +3920,8 @@ licensed, the default build uses a version written from the published
 method. The exact routine is either an explicit opt-in (the PNNL files
 under `optional/wrfchem_pnnl`: Abdul-Razzak-Ghan `activate` and the
 `mixactivate` column driver, bitwise against WRF v4.7.1, and MOSAIC v1's
-aerosol box `mosaic`, bitwise against WRF v4.8.1 on CUDA and Metal; not yet
+aerosol box `mosaic` and its column step (section regridding, nucleation,
+coagulation), bitwise against WRF v4.8.1 on CUDA and Metal; not yet
 bound to a forecast; `WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
 your own WRF tree (`WOOF_WRF_SOURCE`). Not ported yet: WRF's own optics
 and the other `chem_opt` packages, which are refused by name. Plan and
@@ -8076,6 +8089,12 @@ from measured rows: on a 48 GB sm_86 card, two to eight runs sharing the card
 without MPS each ran 2.2-9.1x slower, so packing gains only start-up
 overlap there. MPS options compete on their measured makespan like the
 others ([docs/public/HARDWARE.md](HARDWARE.md#packing-runs-onto-cards-woof-pack-plan)).
+
+- **NOMADS host.** NOAA moves NOMADS to `nomads.hpc.noaa.gov` from
+  January 2027. woof asks that host first and, during the parallel period,
+  asks `nomads.ncep.noaa.gov` once more when the new one will not connect
+  or answers 404. `WOOF_NOMADS_HOST` names another host. The pacing,
+  politeness caps and fetch ladders treat both names as one service.
 
 ## Licensing and opt-ins
 

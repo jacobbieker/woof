@@ -37,7 +37,7 @@ from .wis2_obs import HOLDOUT_PCT, RO_COLUMNS, _bare, _split, is_holdout
 
 KINDS = ("prepbufr", "gpsro")
 SOURCES = ("nomads", "nodd", "gdex")
-NOMADS = "https://nomads.ncep.noaa.gov/pub/data/nccf/com/obsproc/prod/gdas.{d}/gdas.t{h}z.{name}"
+NOMADS = "https://{host}/pub/data/nccf/com/obsproc/prod/gdas.{d}/gdas.t{h}z.{name}"
 NOMADS_NAMES = {"prepbufr": "prepbufr.nr", "gpsro": "gpsro.tm00.bufr_d.nr"}
 NODD = "https://noaa-gfs-bdp-pds.s3.amazonaws.com/gdas.{d}/{h}/atmos/gdas.t{h}z.{name}"
 GDEX = {"prepbufr": "https://data.gdex.ucar.edu/d337000/tarfiles/{y}/prepbufr.{d}.nr.tar.gz",
@@ -101,11 +101,15 @@ def fetch(kind: str, cyc: dt.datetime, cache_dir: Path, raw_dir: Optional[Path] 
     dest = cache_dir / names[0]
     for src in sources:
         if src == "nomads":
-            url = NOMADS.format(d=d, h=h, name=NOMADS_NAMES[kind])
-            why: List[str] = []
-            if _get(url, dest, why):
-                return dest
-            tried.append(f"{src} {url}" + (f": {why[0]}" if why else ""))
+            from woof import nomads_governor
+            hosts = list(dict.fromkeys(
+                (nomads_governor.nomads_host(), nomads_governor.LEGACY_NOMADS_HOST)))
+            for host in hosts:
+                url = NOMADS.format(host=host, d=d, h=h, name=NOMADS_NAMES[kind])
+                why: List[str] = []
+                if _get(url, dest, why):
+                    return dest
+                tried.append(f"{src} {url}" + (f": {why[0]}" if why else ""))
             continue
         elif src == "nodd":
             url = NODD.format(d=d, h=h, name=NOMADS_NAMES[kind])

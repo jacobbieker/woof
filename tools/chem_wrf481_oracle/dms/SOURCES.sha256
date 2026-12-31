@@ -1,0 +1,4 @@
+# WRF v4.8.1 (tag commit e209f84a1a811424990a8f2f373a0b77c0d35f0d).
+5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062  share/module_model_constants.F
+9e66dfe27952d72d499c6fbbcb4a82fa0606fd5275216389249d927c64f36e9a  chem/module_data_gocartchem.F
+ab9be4dc4db10bdfc8eb3fb57fe48272470de59bd85964faffde7d07fa0c774d  chem/module_gocart_dmsemis.F

@@ -73,6 +73,7 @@ CHEM_PROCESS_MODULES: Mapping[str, str] = MappingProxyType({
     "wetdep.ls": "woof.core.chem_wetdep",
     "emission.dust": "woof.core.chem_dust",
     "emission.seasalt": "woof.core.chem_seasalt",
+    "emission.dms": "woof.core.chem_dms",
     "emission.inventory": "woof.core.chem_inventory",
     "drydep.gocart": "woof.core.chem_drydep_aerosol",
     "settling.gocart": "woof.core.chem_settling",

@@ -414,7 +414,7 @@ fn body_read_error(url: &str, err: ureq::Error) -> crate::RustmetError {
 }
 
 fn is_nomads_url(url: &str) -> bool {
-    url.contains("nomads.ncep.noaa.gov")
+    url.contains("nomads.ncep.noaa.gov") || url.contains("nomads.hpc.noaa.gov")
 }
 
 fn is_probable_nomads_rate_limit(url: &str, err: &ureq::Error) -> bool {

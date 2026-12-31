@@ -653,7 +653,7 @@ def test_fetch_gfs_default_transport_overlaps_transfers(tmp_path,
     assert receipt["schema"] == fetch_pool.POOL_RECEIPT_SCHEMA
     assert receipt["workers_requested"] == fetch_pool.DEFAULT_FILE_WORKERS
     assert receipt["workers_effective"] == 3
-    assert receipt["host_caps"] == {"nomads.ncep.noaa.gov": 2}
+    assert receipt["host_caps"] == {"nomads.hpc.noaa.gov": 2}
     assert receipt["files"] == 3
     assert receipt["bytes"] == sum(
         item["bytes"] for item in manifest["files"]
@@ -2356,7 +2356,7 @@ def test_hrrr_object_url_speaks_both_transports():
         "hrrr.t05z.wrfnatf02.grib2")
     assert fetch.hrrr_object_url(cycle, 2, "wrfprs",
                                  transport="nomads") == (
-        "https://nomads.ncep.noaa.gov/pub/data/nccf/com/hrrr/prod/"
+        "https://nomads.hpc.noaa.gov/pub/data/nccf/com/hrrr/prod/"
         "hrrr.20260728/conus/hrrr.t05z.wrfprsf02.grib2")
     with pytest.raises(ValueError, match="transport"):
         fetch.hrrr_object_url(cycle, 2, "wrfnat", transport="ftp")

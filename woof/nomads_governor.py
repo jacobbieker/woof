@@ -43,7 +43,7 @@ ambiguity here resolves towards waiting:
    the minimum gap locally before proceeding.  Failing to record a
    request must not let the next process send immediately either.
 
-Only ``nomads.ncep.noaa.gov`` is paced.  The S3 mirrors WOOF-ArWen prefers
+Only NOMADS (``nomads.hpc.noaa.gov``, and ``nomads.ncep.noaa.gov`` while it runs in parallel) is paced.  The S3 mirrors WOOF-ArWen prefers
 for HRRR are not rate limited in this way and are left alone, exactly as
 the Rust client leaves them alone.
 """
@@ -51,16 +51,50 @@ the Rust client leaves them alone.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
-#: The host the governor exists for.  Same test as the Rust client's
-#: ``is_nomads_url``: a substring match on the production hostname.
-NOMADS_HOST = "nomads.ncep.noaa.gov"
+#: NOAA moves NOMADS to ``nomads.hpc.noaa.gov`` from January 2027 and keeps
+#: ``nomads.ncep.noaa.gov`` serving in parallel for a transition period.
+#: THE one place either name is written: every other module imports these.
+NEW_NOMADS_HOST = "nomads.hpc.noaa.gov"
+LEGACY_NOMADS_HOST = "nomads.ncep.noaa.gov"
+NOMADS_HOST_ENV = "WOOF_NOMADS_HOST"
+
+
+class NomadsHostError(ValueError):
+    """``WOOF_NOMADS_HOST`` is not a bare host name."""
+
+
+_HOST_PATTERN = re.compile(
+    r"[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*(:[0-9]{1,5})?")
+
+
+def nomads_host() -> str:
+    """The NOMADS host requests go to: ``WOOF_NOMADS_HOST``, else the new one.
+
+    The setting is a bare host name, optionally with ``:port``.  A scheme,
+    a path or a trailing slash raises :class:`NomadsHostError`.
+    """
+
+    value = os.environ.get(NOMADS_HOST_ENV, "").strip()
+    if not value:
+        return NEW_NOMADS_HOST
+    if _HOST_PATTERN.fullmatch(value) is None:
+        raise NomadsHostError(
+            f"{NOMADS_HOST_ENV}={value!r} is not a bare host name; give e.g. "
+            f"{NEW_NOMADS_HOST} or {NEW_NOMADS_HOST}:443, with no scheme, path or trailing slash")
+    return value
+
+
+#: The default host, for importers that need a constant.  The governor
+#: and everything that builds a URL read :func:`nomads_host` instead.
+NOMADS_HOST = NEW_NOMADS_HOST
 
 STATE_PATH_ENV = "RUSTWX_NOMADS_RATE_STATE"
 MIN_INTERVAL_ENV = "RUSTWX_NOMADS_MIN_INTERVAL_MS"
@@ -82,8 +116,39 @@ _LOCK_POLL_S = 0.05
 _RATE_LIMIT_STATUSES = frozenset({429, 503})
 
 
+def is_nomads_host(host: str) -> bool:
+    """Is ``host`` NOMADS, under the new name, the old one or the setting?"""
+
+    return host.lower() in {NEW_NOMADS_HOST, LEGACY_NOMADS_HOST, nomads_host().lower()}
+
+
 def is_nomads_url(url: str) -> bool:
-    return NOMADS_HOST in url
+    return any(name in url for name in {NEW_NOMADS_HOST, LEGACY_NOMADS_HOST, nomads_host()})
+
+
+def retarget_nomads(text: str) -> str:
+    """``text`` with either NOMADS host name replaced by :func:`nomads_host`."""
+
+    host = nomads_host()
+    return text.replace(LEGACY_NOMADS_HOST, host).replace(NEW_NOMADS_HOST, host)
+
+
+def legacy_url(url: str) -> str | None:
+    """``url`` on the old host, or ``None`` when it is not on the new one."""
+
+    host = nomads_host()
+    if host == LEGACY_NOMADS_HOST or host not in url:
+        return None
+    return url.replace(host, LEGACY_NOMADS_HOST, 1)
+
+
+def _falls_back(error: BaseException) -> bool:
+    """A connection failure or a 404: the new host is not serving this."""
+
+    if isinstance(error, HTTPError):
+        return error.code == 404
+    return isinstance(error, (URLError, ConnectionError, TimeoutError, OSError)) \
+        and not _is_rate_limit(error)
 
 
 def state_path() -> Path:
@@ -539,7 +604,41 @@ def _is_rate_limit(error: BaseException) -> bool:
 
 def paced_urlopen(request: Request | str, *, timeout: float | None = None,
                   opener=None, sleeper=None, max_wait_s: float | None = None):
-    """:func:`urllib.request.urlopen` under the governor.
+    """:func:`urllib.request.urlopen` under the governor, with the host fallback.
+
+    A request to the new NOMADS host that fails to connect or answers 404
+    is asked once more of the old host during the parallel period.
+    """
+
+    kwargs = dict(timeout=timeout, opener=opener, sleeper=sleeper,
+                  max_wait_s=max_wait_s)
+    url = request if isinstance(request, str) else request.full_url
+    started = time.monotonic()
+    try:
+        response = _paced_urlopen_once(request, **kwargs)
+        response.served_url = url
+        return response
+    except BaseException as error:
+        old = legacy_url(url)
+        if old is None or not _falls_back(error):
+            raise
+        log_event(url, "fallback", f"{type(error).__name__}->{LEGACY_NOMADS_HOST}")
+        if isinstance(request, str):
+            retry = old
+        else:
+            retry = Request(old, data=request.data, headers=dict(request.header_items()),
+                            method=request.get_method())
+        if max_wait_s is not None:
+            # The retry spends what is left of the caller's wait budget.
+            kwargs["max_wait_s"] = max(0.0, max_wait_s - (time.monotonic() - started))
+        response = _paced_urlopen_once(retry, **kwargs)
+        response.served_url = old
+        return response
+
+
+def _paced_urlopen_once(request: Request | str, *, timeout: float | None = None,
+                        opener=None, sleeper=None, max_wait_s: float | None = None):
+    """One governed request, no fallback.
 
     Paces the request when it is bound for NOMADS, logs it when the
     shared request log is enabled, and marks the node-wide cooldown when
@@ -624,13 +723,21 @@ __all__ = [
     "DEFAULT_MIN_INTERVAL_MS",
     "LOCK_STALE_AFTER_MS",
     "MIN_INTERVAL_ENV",
+    "LEGACY_NOMADS_HOST",
+    "NomadsHostError",
+    "NEW_NOMADS_HOST",
     "NOMADS_HOST",
+    "NOMADS_HOST_ENV",
     "PaceBudgetExceeded",
     "REQUEST_LOG_ENV",
     "STATE_PATH_ENV",
     "cooldown_ms",
     "governed_workers",
+    "is_nomads_host",
     "is_nomads_url",
+    "legacy_url",
+    "nomads_host",
+    "retarget_nomads",
     "log_event",
     "mark_rate_limited",
     "min_interval_ms",

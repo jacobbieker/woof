@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WRF-Chem `dmsemis_opt = 1` (opt-in): GOCART DMS ocean emission from WRF v4.8.1's public-domain
+  `module_gocart_dmsemis.F`, word for word against a WRF v4.8.1 oracle (6 cases: land and water, all three
+  transfer-velocity bands, the 12 m layer-wind switch, fractional time step). WRF route and hex `wrf_chem`, CUDA,
+  Metal and CPU. Seawater DMS from the user's `wrf-gocart-bg` file (WRF-Chem's route) or the Wang et al. (2020)
+  climatology (CC BY 4.0, fetched once, sha256-pinned). Writes `DMS_0`. No default changes.
 - CPU backend: a tiled run that keeps its state in host memory starts; before, it stopped with "cupy.alloc_pinned_memory
   returned unpinned memory".
 - WOOF-RDA: the table of hills around each WSR-88D now holds the 16 sites outside the lower 48 (Alaska, Hawaii,
