@@ -3091,3 +3091,7 @@ tests/test_ntiedtke_prep_parity.py
 tests/test_ntiedtke_uscale_parity.py
 tests/test_ntiedtke_workspace.py
 tests/test_gf_closed_column.py
+tests/test_obstacle_diffusion.py
+tests/test_rcon_warm_rime_twin.py
+tests/test_wrfchem_pnnl_cbmz_parity.py
+tests/test_wrfchem_pnnl_mosaic_driver_parity.py
