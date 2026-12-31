@@ -656,9 +656,12 @@ def apply_run_corrections(kw: dict) -> dict:
 #: Corrections added on by default after checkpoints existed that ran without
 #: them.  A checkpoint without the key resumes without the correction
 #: (woof.checkpoint_corrections).  Append a new correction last: the order is
-#: the order the builds got them in, and a hex checkpoint is known by it.
+#: the order the builds got them in, and a hex checkpoint is known by it.  A
+#: key a scheme already carried before it existed (correct_mode.KEY_ABSENT_ON)
+#: is kept off only in a hex digest: a WRF-route record without it ran it on.
 RESUME_KEPT_KEYS = ("gf_thin_layer_downdraft", "temf_calm_exchange_floor",
-                    "morrison_aero_vapour_limit", "kf_convective_snow_ratio")
+                    "morrison_aero_vapour_limit", "eclipse_dims_every_shortwave",
+                    "kf_convective_snow_ratio")
 
 
 def run_scheme_active(key: str, cfg, defaults=None) -> bool:
