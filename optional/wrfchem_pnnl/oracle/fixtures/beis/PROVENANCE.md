@@ -30,9 +30,9 @@ Eight cases on 24 x 10 columns (2 levels), chem_opt = 2 (RADM2SORG), as (julday,
 dtstep): (1, 0, 0, 60), (90, 6.5, 3725.25, 30), (91, 12, 43199.5, 90), (120, 18, 1800.125, 120),
 (200, 23.75, 7200.75, 45), (304, 3, 86399.5, 20), (305, 15.25, 100.5, 75), (365, 21, 50000.25, 150).
 julday is chem_driver's 0-based ijulian; growseason() stops WRF at 0, so no case uses it.  Written per
-case: every input (lowest level for t_phy, p_phy, rho_phy, dz8w); `gmtp`; calc_zenithb's `zen`, its
-`coszen` and getpar's `pardb`/`pardif` per column (the module procedures called from the driver with
-WRF's own gmtp, for review); all 18 `ebio_*` fluxes; and the lowest level of the 13 rows add_biogenics'
+case: every input (lowest level for t_phy, p_phy, rho_phy, dz8w; the 17 sebio_* stacked as `sebio`
+(nx, ny, 17) in run_beis.F90's se_names order, the three NO inputs as `noag`); `gmtp`; all 18 `ebio_*`
+fluxes stacked as `ebio` (nx, ny, 18) in the subroutine's argument order; and the lowest level of the 13 rows add_biogenics'
 BEIS314 case touches (`rows`, chem indices p_x: iso oli xyl hc3 olt ket ald hcho eth ora2 co no ol2)
 as (nx, ny, nrows) before (`chem_in`) and after one and two adds.  Flags (1 = holds word for word):
 `upper_unchanged` (level 2 of every row equals chem_in), `rest_unchanged` (the lowest level of every

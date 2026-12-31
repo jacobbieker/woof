@@ -24,7 +24,13 @@ pytestmark = pytest.mark.skipif(REASON is not None, reason=f"opt-in rule: {REASO
 
 FIX = optin.optional_root() / "wrfchem_pnnl" / "oracle" / "fixtures" / "beis"
 CASES = tuple(range(1, 9))
-#: The oracle's ebio arrays in the kernel's slot order (ol2 reads ebio_ete).
+#: The oracle's stacked sebio planes (run_beis.F90 se_names) and ebio planes (out_names, the subroutine's
+#: argument order).
+SE_NAMES = ("iso", "oli", "api", "lim", "xyl", "hc3", "ete", "olt", "ket", "ald", "hcho", "eth", "ora2", "co",
+            "nr", "sesq", "mbo")
+OUT_NAMES = ("iso", "oli", "api", "lim", "xyl", "hc3", "ete", "olt", "ket", "ald", "hcho", "eth", "ora2", "co",
+             "nr", "no", "sesq", "mbo")
+#: The kernel's slots (ol2 reads ebio_ete).
 EBIO = ("iso", "oli", "xyl", "hc3", "olt", "ket", "ald", "hcho", "eth", "ora2", "co", "no", "ete")
 
 
@@ -69,8 +75,10 @@ def test_beis_matches_wrf_word_for_word(case):
     assert nslot == len(beis.ROWS)
     rows = [cp.asarray(_plane(chem_in[..., s])[None]) for s in range(nslot)]
     ebio = cp.full((nslot, ny, nx), np.nan, dtype=cp.float32)
-    inputs = {"sebio": cp.asarray(np.stack([_plane(data[n.lower()]) for n in beis.SEBIO])),
-              "noag": cp.asarray(np.stack([_plane(data[n.lower()]) for n in beis.NOAG])),
+    se = data["sebio"]
+    inputs = {"sebio": cp.asarray(np.stack([_plane(se[..., SE_NAMES.index(n[6:].lower())])
+                                            for n in beis.SEBIO])),
+              "noag": cp.asarray(np.stack([_plane(data["noag"][..., k]) for k in range(3)])),
               "slai": cp.asarray(_plane(data["slai"]))}
     planes = {k: cp.asarray(_plane(data[v])) for k, v in (
         ("t1", "t_phy"), ("p1", "p_phy"), ("gsw", "gsw"), ("xlat", "xlat"), ("xlong", "xlong"),
@@ -81,7 +89,7 @@ def test_beis_matches_wrf_word_for_word(case):
     beis.launch_beis(rows, ebio, compute=True, **kwargs)
     got = cp.asnumpy(ebio)
     bad = [n for s, n in enumerate(EBIO)
-           if not np.array_equal(got[s].view(np.uint32), _plane(data[f"ebio_{n}"]).view(np.uint32))]
+           if not np.array_equal(got[s].view(np.uint32), _plane(data["ebio"][..., OUT_NAMES.index(n)]).view(np.uint32))]
     assert not bad, bad
     for step, compute in (("chem_step1", None), ("chem_step2", False)):
         if compute is not None:

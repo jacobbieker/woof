@@ -10,51 +10,12 @@ gsw f4 2 24 10
 xlat f4 2 24 10
 xlong f4 2 24 10
 slai f4 2 24 10
-sebio_iso f4 2 24 10
-sebio_oli f4 2 24 10
-sebio_api f4 2 24 10
-sebio_lim f4 2 24 10
-sebio_xyl f4 2 24 10
-sebio_hc3 f4 2 24 10
-sebio_ete f4 2 24 10
-sebio_olt f4 2 24 10
-sebio_ket f4 2 24 10
-sebio_ald f4 2 24 10
-sebio_hcho f4 2 24 10
-sebio_eth f4 2 24 10
-sebio_ora2 f4 2 24 10
-sebio_co f4 2 24 10
-sebio_nr f4 2 24 10
-sebio_sesq f4 2 24 10
-sebio_mbo f4 2 24 10
-noag_grow f4 2 24 10
-noag_nongrow f4 2 24 10
-nononag f4 2 24 10
+sebio f4 3 24 10 17
+noag f4 3 24 10 3
 rows i4 1 13
 chem_in f4 3 24 10 13
 gmtp f4 0
-zen f4 2 24 10
-coszen f4 2 24 10
-pardb f4 2 24 10
-pardif f4 2 24 10
-ebio_iso f4 2 24 10
-ebio_oli f4 2 24 10
-ebio_api f4 2 24 10
-ebio_lim f4 2 24 10
-ebio_xyl f4 2 24 10
-ebio_hc3 f4 2 24 10
-ebio_ete f4 2 24 10
-ebio_olt f4 2 24 10
-ebio_ket f4 2 24 10
-ebio_ald f4 2 24 10
-ebio_hcho f4 2 24 10
-ebio_eth f4 2 24 10
-ebio_ora2 f4 2 24 10
-ebio_co f4 2 24 10
-ebio_nr f4 2 24 10
-ebio_no f4 2 24 10
-ebio_sesq f4 2 24 10
-ebio_mbo f4 2 24 10
+ebio f4 3 24 10 18
 chem_step1 f4 3 24 10 13
 chem_step2 f4 3 24 10 13
 upper_unchanged i4 0

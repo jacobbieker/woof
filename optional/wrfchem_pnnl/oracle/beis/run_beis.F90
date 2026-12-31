@@ -16,9 +16,8 @@
 ! eighth of them at or below 0.1), the 17 sebio_* reference emissions
 ! (0-1000) and the three NO inputs (0-50).
 !
-! Written per case: every input; every ebio_* flux; calc_zenithb's zenith,
-! its cosine and getpar's pardb/pardif per column (calling the module
-! procedures directly with WRF's own gmtp, for review only); the lowest level
+! Written per case: every input (the 17 sebio_* stacked as sebio, the three
+! NO inputs as noag); every ebio_* flux stacked as ebio; WRF's own gmtp; the lowest level
 ! of the ROWS rows add_biogenics' BEIS314 case touches for radm2sorg, as
 ! (nx, ny, nrows), before and after each add; and two flags, each 1 when it
 ! holds word for word: upper_unchanged (level 2 of every chem row equals
@@ -28,7 +27,7 @@ program run_beis
   use oracle_io
   use module_state_description
   use module_configure
-  use module_bioemi_beis314, only: bio_emissions_beis314, calc_zenithb, getpar
+  use module_bioemi_beis314, only: bio_emissions_beis314
   use module_emissions_anthropogenics, only: add_biogenics
   implicit none
   integer, parameter :: nx = 24, ny = 10, nz = 2, ncase = 8
@@ -51,9 +50,10 @@ program run_beis
   real, dimension(nx, nz, ny) :: t_phy, p_phy, rho_phy, dz8w
   real :: se(nx, ny, nse), eb(nx, ny, nout), sel(nx, ny, nrows)
   real, dimension(nx, ny) :: gsw, xlat, xlong, slai, noag_grow, noag_nongrow,  &
-       nononag, zen, coszen, pardb, pardif
+       nononag
   real :: e_bio(nx, ny, ne_area)
   real :: gmtp
+  real :: noag3(nx, ny, 3)
   integer :: i, j, k, n, c, iflag
   integer(8) :: seed
   logical :: in_rows(num_chem)
@@ -105,11 +105,11 @@ program run_beis
     call oracle_put('rho_phy', rho_phy(:, 1, :)); call oracle_put('dz8w', dz8w(:, 1, :))
     call oracle_put('gsw', gsw); call oracle_put('xlat', xlat)
     call oracle_put('xlong', xlong); call oracle_put('slai', slai)
-    do n = 1, nse
-      call oracle_put('sebio_' // trim(se_names(n)), se(:, :, n))
-    end do
-    call oracle_put('noag_grow', noag_grow); call oracle_put('noag_nongrow', noag_nongrow)
-    call oracle_put('nononag', nononag)
+    ! se(:, :, n) is sebio_<se_names(n)>; noag3 is noag_grow, noag_nongrow,
+    ! nononag (stacked to keep the fixture's file count small).
+    call oracle_put('sebio', se)
+    noag3(:, :, 1) = noag_grow; noag3(:, :, 2) = noag_nongrow; noag3(:, :, 3) = nononag
+    call oracle_put('noag', noag3)
     call oracle_put('rows', rows)
     call pick(chem_in); call oracle_put('chem_in', sel)
     ! bio_emissions_beis314's own clock and geometry (its :151-152, :216-224),
@@ -117,15 +117,6 @@ program run_beis
     gmtp = curr_secs_hours(secs(c))
     gmtp = mod(gmts(c) + gmtp, 24.)
     call oracle_put('gmtp', gmtp)
-    do j = 1, ny
-      do i = 1, nx
-        call calc_zenithb(xlat(i, j), -xlong(i, j), juldays(c), gmtp, zen(i, j))
-        coszen(i, j) = cos(zen(i, j))
-        call getpar(gsw(i, j), .01 * p_phy(i, 1, j), zen(i, j), pardb(i, j), pardif(i, j))
-      end do
-    end do
-    call oracle_put('zen', zen); call oracle_put('coszen', coszen)
-    call oracle_put('pardb', pardb); call oracle_put('pardif', pardif)
     call bio_emissions_beis314(1, config_flags, 1, secs(c),                   &
          dts(c), juldays(c), gmts(c), xlat, xlong, t_phy, p_phy, gsw,          &
          se(:,:,1), se(:,:,2), se(:,:,3), se(:,:,4), se(:,:,5),                &
@@ -138,9 +129,8 @@ program run_beis
          eb(:,:,11), eb(:,:,12), eb(:,:,13), eb(:,:,14), eb(:,:,15), eb(:,:,16), &
          eb(:,:,17), eb(:,:,18),                                               &
          1, nx + 1, 1, ny + 1, 1, nz + 1, 1, nx, 1, ny, 1, nz, 1, nx, 1, ny, 1, nz)
-    do n = 1, nout
-      call oracle_put('ebio_' // trim(out_names(n)), eb(:, :, n))
-    end do
+    ! eb(:, :, n) is ebio_<out_names(n)>.
+    call oracle_put('ebio', eb)
     call add_biogenics(1, dts(c), dz8w, config_flags, rho_phy, chem,           &
          e_bio, ne_area,                                                        &
          eb(:,:,1), eb(:,:,2), eb(:,:,3), eb(:,:,4), eb(:,:,5),                 &
