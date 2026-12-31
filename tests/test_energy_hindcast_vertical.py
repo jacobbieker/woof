@@ -132,7 +132,7 @@ def test_too_few_rotor_layers_is_refused():
     ((1.0, 0.9, 0.8, 0.5, 0.2, 0.01), "exactly 0.0"),
     ((1.0, 0.5, 0.2, 0.0), "at least 5"),
     ((1.0, 0.9, float("nan"), 0.5, 0.2, 0.0), "not finite"),
-    (tuple(np.linspace(1.0, 0.0, 258)), "nz <= 256"),
+    (tuple(np.linspace(1.0, 0.0, 1026)), "nz <= 1024"),
 ])
 def test_malformed_ladders_are_refused(ladder, needle):
     with pytest.raises(v.VerticalRefused, match=needle):
@@ -166,7 +166,7 @@ def test_a_top_the_source_cannot_reach_is_refused():
 
 def test_physics_level_caps_are_enforced():
     with pytest.raises(v.VerticalRefused, match="Thompson microphysics requires"):
-        v.check_physics_levels({"nz": 300, "bl_pbl_physics": 1,
+        v.check_physics_levels({"nz": 1100, "bl_pbl_physics": 1,
                                 "mp_physics": 8}, p_top_pa=5500.0,
                                what="d01")
     v.check_physics_levels({"nz": 70, "bl_pbl_physics": 1, "mp_physics": 8},
