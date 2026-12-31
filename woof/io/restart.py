@@ -664,6 +664,9 @@ STATE_INFRA_ATTRS = frozenset({
     # obstacle_opt = 2's solid-cell chem return lists (same attach, same
     # product binding; index lists only, no prognostic state).
     "_obstacle_scalars",
+    # obstacle_diffusion_opt = 1's closed-face lists and solid mask (same
+    # attach, same product binding; no prognostic state).
+    "_obstacle_diffusion",
     # chem vertmx's zero exch_h under the LES closure (woof.core.chem_vertmx,
     # WRF's never-written exch_h): a constant, rebuilt on first use.
     "_vertmx_les_exch_h",
@@ -826,6 +829,10 @@ STATE_INFRA_ATTRS = frozenset({
     # so any checkpoint written inside a window, and the final trajectory
     # digest of every IAU run on the tree route, raised RestartManifestError.
     "_iau_forcing",
+    # Box perturbation of a nest child (woof.core.box_perturbation): the
+    # coupler rebuilds and reattaches it at the first force of a resumed
+    # run, which refreshes every face there.
+    "_box_perturbation",
     # --nn (woof.nn.wrf_seat): the launch attaches the seat from its --nn
     # file at every start and resume.  INFRA: it carries no state across a
     # step (a tap only records; an applying seat recomputes its increment
@@ -3885,6 +3892,11 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # every earlier header ran.
     if values.get("shinhong_bep_rural_drag", False) is False:
         values.pop("shinhong_bep_rural_drag", None)
+    # The LES-nest box perturbation: absent while off, which every earlier
+    # header ran.
+    if values.get("box_perturbation", "off") == "off":
+        for key in [k for k in values if k.startswith("box_perturbation")]:
+            values.pop(key)
     # DYNAMIC_VIC's defined YD start (FQ28): absent while off, which every
     # earlier header ran.
     if values.get("noahmp_dvic_defined_start", False) is False:
@@ -3910,9 +3922,13 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # The opt-in resolved obstacles (woof.core.obstacles): every key at its
     # default is what every earlier header ran, so each is echoed only when
     # it differs; obstacle_opt = 1 always echoes with its file.
-    from woof.config import OBSTACLE_HEAT_RUN_DEFAULTS, OBSTACLE_RUN_DEFAULTS
+    from woof.config import (NEST_LOGLAW_RUN_DEFAULTS,
+                             OBSTACLE_DIFFUSION_RUN_DEFAULTS,
+                             OBSTACLE_HEAT_RUN_DEFAULTS, OBSTACLE_RUN_DEFAULTS)
     for key, default in (*OBSTACLE_RUN_DEFAULTS.items(),
-                         *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
+                         *OBSTACLE_HEAT_RUN_DEFAULTS.items(),
+                         *OBSTACLE_DIFFUSION_RUN_DEFAULTS.items(),
+                         *NEST_LOGLAW_RUN_DEFAULTS.items()):
         if values.get(key, default) == default:
             values.pop(key, None)
     # The opt-in TSI forcing (woof.spacewx): off is what every earlier
@@ -6474,6 +6490,9 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'obstacle_heat_opt': 0,
     'obstacle_wall_temperature': 0.0,
     'obstacle_roof_temperature': 0.0,
+    'obstacle_diffusion_opt': 0,
+    'nest_loglaw_fill': 0,
+    'nest_loglaw_z0': 0.1,
     'solar_tsi_opt': 0,
     'solar_tsi_source': '',
     'solar_tsi_mode': 'absolute',
@@ -7120,6 +7139,11 @@ def _require_config_match(stored_config: dict, cfg, path, *,
             # the controller ON against such a header still refuses below
             # (the flag itself is compared), as does any non-default value.
             continue
+        if (stored is absent and key.startswith("box_perturbation")
+                and live == LATE_DEFAULT_RUN_FIELDS.get(key, absent)):
+            # The LES-nest box perturbation off: headers leave it out
+            # (_drop_default_off_run_keys), as every earlier header did.
+            continue
         if key in ("sst_update", "tmn_update"):
             stored = 0 if stored is absent else stored
             live = 0 if live is absent else live
@@ -7368,6 +7392,8 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "obstacle_heat_opt": 0,
                           "obstacle_wall_temperature": 0.0,
                           "obstacle_roof_temperature": 0.0,
+                          "obstacle_diffusion_opt": 0,
+                          "nest_loglaw_fill": 0, "nest_loglaw_z0": 0.1,
                           "solar_tsi_opt": 0, "solar_tsi_source": "",
                           "solar_tsi_mode": "absolute",
                           "spacewx_ionosphere_opt": 0, "spacewx_f107_source": "",
@@ -8326,7 +8352,17 @@ LATE_DEFAULT_RUN_FIELDS = {"photdt": 0.0, "so2so4_qc_threshold": 0.0,
                            "bio_emiss_opt": 0, "bioemdt": 0.0,
                            "bio_emiss_input": "",
                            "conv_tr_wetscav": 1, "conv_tr_aqchem": 1,
-                           "dust_schme": 2, "fire_crown": 0, "fire_crown_cbh": 0.0}
+                           "dust_schme": 2, "fire_crown": 0, "fire_crown_cbh": 0.0,
+                           # The LES-nest box perturbation, off.
+                           "box_perturbation": "off", "box_perturbation_seed": 0,
+                           "box_perturbation_faces": "all",
+                           "box_perturbation_layers": [3],
+                           "box_perturbation_offset": [],
+                           "box_perturbation_box_cells": [],
+                           "box_perturbation_depth": 0.0,
+                           "box_perturbation_richardson": 0.042,
+                           "box_perturbation_theta_ref": 300.0,
+                           "box_perturbation_intensity": 0.0}
 
 
 def _drop_plan_steps(plan) -> None:

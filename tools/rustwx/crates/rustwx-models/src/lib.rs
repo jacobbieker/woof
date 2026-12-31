@@ -7886,7 +7886,7 @@ fn probe_policy() -> rw_http::Policy {
 }
 
 fn head_ok(agent: &ureq::Agent, url: &str) -> bool {
-    let response = if url.contains("nomads.ncep.noaa.gov") {
+    let response = if rw_http::is_nomads_url(url) {
         rw_http::send_with(agent, rw_http::Method::Get, url, &[("Range", "bytes=0-0")], &probe_policy())
     } else {
         rw_http::send_with(agent, rw_http::Method::Head, url, &[], &probe_policy())
@@ -7906,7 +7906,14 @@ fn range_probe_ok(agent: &ureq::Agent, url: &str) -> bool {
     }
 }
 
+/// The object's URL at `source`, on [`rw_http::nomads_host`] when the
+/// source is NOMADS (either NOMADS name in a table or template is retargeted,
+/// as woof's Python side retargets its own).
 fn build_grib_url(source: SourceId, request: &ModelRunRequest) -> Result<String, ModelError> {
+    build_grib_url_as_written(source, request).map(|url| rw_http::retarget_nomads(&url))
+}
+
+fn build_grib_url_as_written(source: SourceId, request: &ModelRunRequest) -> Result<String, ModelError> {
     if let Some(result) = archives::object_url(source, request) {
         return result;
     }

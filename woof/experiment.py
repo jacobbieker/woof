@@ -344,7 +344,8 @@ _DOMAIN_RUN_OVERRIDES = (
     # terms: a [shared] value reaches the mp_physics = 28, 38 domains only.
     "thompson_lamc_updated_rc",
     # Thompson's warm rime to rain (FQ26), on the same terms as FQ5: a
-    # [shared] value reaches the mp_physics = 8, 28, 38 domains only.
+    # [shared] value reaches the mp_physics = 8, 28, 38 domains, and RCON's
+    # (29), whose twin repair it switches.
     "thompson_warm_rime_to_rain",
     # KF's convective snow ratio for Noah (FQ27), on the same terms as FQ11:
     # a [shared] value reaches the cu_physics = 1, 10, 11 domains only.
@@ -411,7 +412,8 @@ _DOMAIN_RUN_OVERRIDES = (
     "obstacle_opt", "obstacle_file", "obstacle_solid_fraction",
     "obstacle_relax_factor", "obstacle_drag_coefficient", "obstacle_wall_z0",
     "obstacle_heat_opt", "obstacle_wall_temperature",
-    "obstacle_roof_temperature",
+    "obstacle_roof_temperature", "obstacle_diffusion_opt",
+    "obstacle_roof_temperature", "nest_loglaw_fill", "nest_loglaw_z0",
     "kf_edrates",
     "maxiens", "maxens", "maxens2", "maxens3", "ensdim", "cu_diag", "convtrans_avglen_m",
     # The SAS-family keys, on the Grell keys' terms (tree_runs_sas below):
@@ -523,6 +525,18 @@ _DOMAIN_RUN_OVERRIDES = (
     # column; PROVENANCE.md D10).
     "inflow_perturbation", "inflow_perturbation_seed",
     "inflow_perturbation_amplitude_scale", "inflow_perturbation_faces",
+    # LES-nest box perturbation (woof/core/box_perturbation.py): per child,
+    # TOML-only, no namelist spelling.
+    "box_perturbation",
+    "box_perturbation_seed",
+    "box_perturbation_faces",
+    "box_perturbation_layers",
+    "box_perturbation_offset",
+    "box_perturbation_box_cells",
+    "box_perturbation_depth",
+    "box_perturbation_richardson",
+    "box_perturbation_theta_ref",
+    "box_perturbation_intensity",
     # The adaptive-timestep keys WRF declares `max_domains`
     # (Registry.EM_COMMON:2269-2277).  Per domain because the constraint
     # is: a 10 km parent and a 2 km nest reach target_cfl at different
@@ -5436,7 +5450,7 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 and "thompson_rain_snow_closure" not in dom):
             kw["thompson_rain_snow_closure"] = False
         if (tree_runs_thompson
-                and kw.get("mp_physics", RunConfig.mp_physics) not in THOMPSON_RAIN_SNOW_MP
+                and kw.get("mp_physics", RunConfig.mp_physics) not in THOMPSON_RAIN_SNOW_MP | {29}
                 and "thompson_warm_rime_to_rain" not in dom):
             kw["thompson_warm_rime_to_rain"] = False
         if (tree_runs_rrtmg_lw
@@ -6427,6 +6441,17 @@ def _refuse_inflow_seeding_under_a_pbl_off_parent(
     from woof.core.inflow_perturbation import parent_pbl_refusal
 
     by_id = {int(dc.grid_id): dc for dc in experiment.domains}
+    from woof.core.box_perturbation import parent_pbl_refusal as box_refusal
+    for dc in experiment.domains:
+        if getattr(dc.run, "box_perturbation", "off") != "off":
+            parent = by_id.get(int(dc.parent_id))
+            refusal = box_refusal(
+                dc.run.box_perturbation_depth,
+                None if parent is None else parent.run.bl_pbl_physics)
+            if refusal is not None:
+                raise ValueError(
+                    f"experiment config {source}: [[domain]] grid_id = "
+                    f"{int(dc.grid_id)}: {refusal}.")
     for dc in experiment.domains:
         if not getattr(dc.run, "inflow_perturbation", False):
             continue
@@ -6898,8 +6923,9 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
     # to radiation, the solar diagnostics, use_theta_m and
     # do_avgflx_em, and WRF-Solar EPS and MAD-WRF.  Moved, each
     # stays and binds.
-    from woof.config import (MULTI_PERTURB_ALL_RUN_DEFAULTS, OBSTACLE_HEAT_RUN_DEFAULTS,
-                             OBSTACLE_RUN_DEFAULTS)
+    from woof.config import (MULTI_PERTURB_ALL_RUN_DEFAULTS, NEST_LOGLAW_RUN_DEFAULTS,
+                             OBSTACLE_DIFFUSION_RUN_DEFAULTS,
+                             OBSTACLE_HEAT_RUN_DEFAULTS, OBSTACLE_RUN_DEFAULTS)
     for name, default in (("rrtmg_spectral_output", "none"),
                           ("radtran_wavelengths", ()),
                           ("radtran_interval_s", 3600.0),
@@ -6957,7 +6983,9 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
                           ("temf_calm_exchange_floor", False),
                           ("morrison_aero_vapour_limit", False),
                           *OBSTACLE_RUN_DEFAULTS.items(),
-                          *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
+                          *OBSTACLE_HEAT_RUN_DEFAULTS.items(),
+                          *OBSTACLE_DIFFUSION_RUN_DEFAULTS.items(),
+                          *NEST_LOGLAW_RUN_DEFAULTS.items()):
         value = run_document.get(name, default)
         if isinstance(value, list):
             value = tuple(value)

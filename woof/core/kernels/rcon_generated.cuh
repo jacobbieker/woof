@@ -3032,9 +3032,9 @@ tten[0+(k-(kts))*(1)] = (tten[0+(k-(kts))*(1)]+((((((lsub*ocp[0+(k-(kts))*(1)])*
 // source:3223
 } else {
 // source:3224
-#ifdef RCON_CLOSED_WATER
+#if defined(RCON_CLOSED_WATER) && !defined(RCON_WARM_RIME_AS_WRF)
 // repair, not WRF's: cloud water taken up by snow and graupel at or above 0 C joins the ice, and its melting
-// is charged in full, so it gives its heat of fusion
+// is charged in full, so it gives its heat of fusion (finding FQ26's twin; skipping FQ26 leaves it out)
 tten[0+(k-(kts))*(1)] = (tten[0+(k-(kts))*(1)]+((((lfus*ocp[0+(k-(kts))*(1)])*((prs_scw+prg_gcw)))*orho)*((1-ifdry))));
 #endif
 tten[0+(k-(kts))*(1)] = (tten[0+(k-(kts))*(1)]+((((((lfus*ocp[0+(k-(kts))*(1)])*(((((-prr_sml[0+(k-(kts))*(1)])-prr_gml[0+(k-(kts))*(1)])-prr_rcg)-prr_rcs)))+((lsub*ocp[0+(k-(kts))*(1)])*((prs_sde+prg_gde)))))*orho)*((1-ifdry))));

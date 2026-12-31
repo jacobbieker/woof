@@ -259,7 +259,11 @@ FQ26 Thompson (mp_physics = 8, 28, 38) lets snow and graupel collect cloud
      WRF's own adaptive-step branch (:2836-2844, dt > 120 s) moves that
      water to rain; the key takes the branch at every dt, and the
      hail-aware scheme's rime volume goes with the mass
-     (``thompson_warm_rime_to_rain``).
+     (``thompson_warm_rime_to_rain``).  RCON (mp_physics = 29) carries the
+     same branch (module_mp_rcon.F:2879-2883) and is repaired by its twin:
+     RCON's closed water charges that rime its heat of fusion, so the melting
+     is balanced.  There the key switches the twin: on in correct mode,
+     left out where FQ26 is skipped, as in exact mode (woof.core.rcon).
 FQ27 Kain-Fritsch (cu_physics = 1, 10, 11) makes frozen precipitation in
      its updraft (module_cu_kfeta.F:1313-1316) and books its melting in the
      downdraft only where cloud base is below the melting level, LC < ML
@@ -908,8 +912,9 @@ CORRECTIONS: tuple[Correction, ...] = (
             "Thompson's snow and graupel collecting cloud water at or above "
             "0 C send it to rain, as WRF's dt > 120 s branch does, instead "
             "of frozen mass that then melts with Lf cooling it never "
-            "released"),
-        carriers=(("mp_physics", (8, 28, 38)),),
+            "released; RCON's own twin charges that rime its heat of "
+            "fusion instead"),
+        carriers=(("mp_physics", (8, 28, 29, 38)),),
     ),
     Correction(
         finding="FQ27",
@@ -1287,8 +1292,9 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     "nest_keeps_parent_ice": ("mp_physics", (1, 4)),
     # FQ23: the simple Guenther biogenics (bio_emiss_opt = 1, RADM2 sets).
     "bioemi_ket_added_once": ("bio_emiss_opt", (1,)),
-    # FQ26: the Thompson schemes FQ5 corrects (classic, aerosol, hail).
-    "thompson_warm_rime_to_rain": ("mp_physics", (8, 28, 38)),
+    # FQ26: the Thompson schemes FQ5 corrects (classic, aerosol, hail), and
+    # RCON, where the key switches RCON's own twin repair (woof.core.rcon).
+    "thompson_warm_rime_to_rain": ("mp_physics", (8, 28, 29, 38)),
     # FQ27: the KF family, under Noah (KEY_READ_WHEN).
     "kf_convective_snow_ratio": ("cu_physics", (1, 10, 11)),
     # FQ28: Noah-MP's DYNAMIC_VIC (read under opt_run = 8, KEY_READ_WHEN).

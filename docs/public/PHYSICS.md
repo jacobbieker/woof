@@ -655,7 +655,12 @@ branch (`thompson.cu`'s warm network, `thompson_classic.cu`, the generated
 `wrf_44` column, `thompson_fork.cu`, and `thompson_aerosol_warm.cu` with its
 shared header), so exact mode runs WRF's program unchanged
 (`tests/test_thompson_warm_rime_to_rain.py`). RCON (`mp_physics = 29`)
-carries the same branch and is not corrected, and the regional adjoint's
+carries the same branch (`module_mp_rcon.F:2879-2883`) and is repaired by its
+twin: in correct mode RCON's closed water charges that rime its heat of fusion
+(the `RCON_CLOSED_WATER` statement after `:3224`), so the melting is balanced.
+There the key switches the twin; skipping FQ26 compiles RCON with
+`RCON_WARM_RIME_AS_WRF`, which leaves that statement out as exact mode does
+(`tests/test_rcon_warm_rime_twin.py`). The regional adjoint's
 Thompson is compiled without the define (exact-mode arithmetic), as for FQ5.
 The hex MPAS v8.4.2 suite route carries the same correction under the same id
 (`mp_thompson`, `mp_thompson_aerosols`; MPAS `module_mp_thompson.F:2558`),
