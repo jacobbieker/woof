@@ -10,10 +10,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from woof import backend
 
 cp = pytest.importorskip("cupy")
-pytestmark = pytest.mark.skipif(backend.active() == "mlx", reason="CAM radiation is refused by name on Metal")
 
 
 def _call(built_at, latitude, nz=40):
