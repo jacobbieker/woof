@@ -42,7 +42,7 @@ def test_default_is_off_and_valid():
     (dict(box_perturbation_faces="west,up"), "box_perturbation_faces"),
     (dict(box_perturbation_layers=(1, 2)), "box_perturbation_layers"),
     (dict(box_perturbation_layers=(0,)), ">= 1"),
-    (dict(box_perturbation_offset=(0,)), "spec_zone"),
+    (dict(box_perturbation="source", box_perturbation_offset=(0,)), "spec_zone"),
     (dict(box_perturbation_box_cells=(4,)), "box_cells"),
     (dict(box_perturbation_depth=-5.0), "box_perturbation_depth"),
     (dict(box_perturbation_richardson=0.0), "richardson"),

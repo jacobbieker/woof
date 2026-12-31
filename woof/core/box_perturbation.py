@@ -69,6 +69,8 @@ AUTO_HEIGHT_FRACTION = 1.0 / 8.0
 AUTO_ASPECT = 2.0
 #: Draw stream for the interval spread, separate from the cell draws.
 _INTERVAL_STREAM = 1
+#: A calm face (zero box-mean wind) is re-read after this many seconds.
+CALM_RETRY_SECONDS = 60.0
 _CELL_STREAM = 0
 
 
@@ -134,7 +136,7 @@ def validate(cfg) -> None:
     offsets = per_face(cfg.box_perturbation_offset, "box_perturbation_offset",
                        default=int(getattr(cfg, "relax_zone", 4)))
     spec_zone = int(getattr(cfg, "spec_zone", 1))
-    if min(offsets.values()) < spec_zone:
+    if mode != "off" and min(offsets.values()) < spec_zone:
         raise _refused(
             f"box_perturbation_offset must keep the boxes off the specified "
             f"rim (>= spec_zone = {spec_zone}); got {offsets}.")
@@ -216,8 +218,8 @@ def strip_layout(faces, nx: int, ny: int, layers: dict, offsets: dict,
     e_start = nx - offsets["east"] - depth["east"] if "east" in faces else None
     for face in faces:
         if face in ("west", "east"):
-            a0 = offsets["south"] if "south" in faces else offsets["west"]
-            a1 = ny - (offsets["north"] if "north" in faces else offsets["west"])
+            a0 = offsets["south"] if "south" in faces else offsets[face]
+            a1 = ny - (offsets["north"] if "north" in faces else offsets[face])
             if face == "west":
                 x0, x1 = offsets["west"], offsets["west"] + depth["west"]
             else:
@@ -436,7 +438,8 @@ class BoxPerturbation:
             count = self.count[face]
             self.count[face] = count + 1
             if um_face <= 0.0:
-                self.next_time[face] = -math.inf
+                # Calm: nothing to trip; look again after CALM_RETRY_SECONDS.
+                self.next_time[face] = t + CALM_RETRY_SECONDS
                 continue
             lref = math.hypot(h * self.dx, h * self.dy)
             interval = lref / um_face * interval_factor(
