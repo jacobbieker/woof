@@ -231,6 +231,49 @@ def test_the_sun_stands_where_the_calendar_puts_it():
     np.testing.assert_allclose(got, want, atol=0.01)
 
 
+def _launch(name, n, args):
+    from woof.core.cloud_shadow3d import _blocks
+    from woof.core.kernels import get_kernel
+    get_kernel("cloud_shadow3d", name)(*_blocks(n), args)
+
+
+def test_a_clear_column_whose_slanted_share_rounds_above_one_keeps_its_beam():
+    """T1 = 1 and T3 a word above it: (T3 - T1) / (1 - T1) was inf, or NaN where
+    the scheme's beam is already the open one.  The paths agree: the scheme's flux."""
+    import cupy as cp
+    n = 4
+    plane = lambda v: cp.asarray(np.asarray(v, dtype=F))
+    mu = F(0.7)
+    beam = [450.0, 600.0, 450.0, 450.0]
+    through = [np.nextafter(F(1), F(2)), np.nextafter(F(1), F(2)), F(1), F(0.5)]
+    direct_out, diffuse_out = cp.empty(n, cp.float32), cp.empty(n, cp.float32)
+    _launch("cloud_shadow3d_flux", n,
+            (plane([mu] * n), plane(beam), plane([100.0] * n), plane([0.0] * n), plane([0.0] * n),
+             plane(through), plane([0.0] * n), plane([0.0] * n), direct_out, diffuse_out, np.int32(n)))
+    b = cp.asnumpy(direct_out)
+    assert np.isfinite(b).all()
+    np.testing.assert_array_equal(b[:3], np.asarray(beam[:3], dtype=F))
+    np.testing.assert_array_equal(cp.asnumpy(diffuse_out), np.full(n, 100.0, F))
+
+
+def test_a_layer_of_no_thickness_on_the_ground_is_on_the_path():
+    """met / (t - b) was 0 / 0 there: the layer's depth dropped out of the slanted path."""
+    import cupy as cp
+    nz, ny, nx = 4, 3, 3
+    n = ny * nx
+    tau = np.full((nz, ny, nx), 0.1, F)
+    zw = np.broadcast_to(np.array([0.0, 0.0, 1000.0, 2000.0, 3000.0], F)[:, None, None], (nz + 1, ny, nx))
+    mu = F(0.6)
+    through = cp.zeros((ny, nx), cp.float32)
+    _launch("cloud_shadow3d_slant", n,
+            (cp.asarray(tau), cp.asarray(np.ascontiguousarray(zw)), cp.full((ny, nx), mu, cp.float32),
+             cp.full((ny, nx), F(-1.0 / DX), cp.float32), cp.zeros((ny, nx), cp.float32), through,
+             np.int32(nz), np.int32(ny), np.int32(nx), np.int32(0), np.int32(0)))
+    got = cp.asnumpy(through)
+    assert np.isfinite(got).all()
+    np.testing.assert_allclose(got, np.exp(-0.4 / mu), rtol=1.0e-5)
+
+
 # ------------------------------------------------------ turbulence, 3-D terms
 def _flow(u=0.0, v=0.0, th=None, qke=0.5, ground=None, pblh=1000.0):
     import cupy as cp

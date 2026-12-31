@@ -1,0 +1,8 @@
+{
+  "schema": "gpuwm.chem.set.v1",
+  "name": "cbmz_mosaic_4bin",
+  "description": "WRF-Chem's CBMZ_MOSAIC_4BIN package, the CBM-Z gases and MOSAIC's 4-section aerosol, 97 species (registry.chem:3948, WRF v4.8.1): CBM-Z by RODAS3, MOSAIC's box chemistry, section regridding, nucleation and coagulation, Fast-TUV photolysis, vertical mixing. Runs only in the Battelle/PNNL opt-in (optional/wrfchem_pnnl, WOOF_ENABLE_WRFCHEM_PNNL=1).",
+  "wrf_chem_opt": 7,
+  "wrf_tracer_opt": null,
+  "provenance": "registry.chem:3948 package cbmz_mosaic_4bin chem_opt==7"
+}

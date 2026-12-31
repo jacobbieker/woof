@@ -510,6 +510,8 @@ DEFAULT_OFF = frozenset({
     *__import__("woof.config", fromlist=["x"]).OBSTACLE_DIFFUSION_RUN_DEFAULTS,
     # The opt-in nest-edge log-law share, each absent at its default.
     *__import__("woof.config", fromlist=["x"]).NEST_LOGLAW_RUN_DEFAULTS,
+    # The opt-in one-map urban scale rule, each absent at its default.
+    *__import__("woof.config", fromlist=["x"]).URBAN_SCALE_RUN_DEFAULTS,
     # The opt-in TSI forcing (woof.spacewx), absent while off.
     "solar_tsi_opt", "solar_tsi_source", "solar_tsi_mode",
     # The opt-in ionosphere history (woof.spacewx), absent while off.
@@ -547,6 +549,9 @@ DEFAULT_OFF = frozenset({
     # KF's convective snow ratio for Noah (FQ27), absent while off or while
     # no KF-family scheme runs under Noah.
     "kf_convective_snow_ratio",
+    # Shin-Hong's rural drag under BEP (FQ44), absent while off or while
+    # Shin-Hong does not run under BEP/BEM.
+    "shinhong_bep_rural_drag",
     # The diffusion-metrics seam correction (FQ12), absent while off or
     # while no mixing package runs on a periodic axis under diff_opt 1, 2.
     "diff_metrics_seam_slope",

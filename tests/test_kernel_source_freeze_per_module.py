@@ -814,8 +814,14 @@ BASELINE_PINNED: dict[str, str] = {
     # 0 of 543,816 words different from the native 4.8.1 objects (the
     # corpus pairs each spacing with its own time step, so its launches do
     # not mix spacings; tests/test_shinhong_cell_dx_gpu.py mixes them).
+    # RE-PINNED by the BEP/BEP+BEM arm (shinhong480_column_bep, WRF 4.8.0's
+    # flag_bep, and correct-mode FQ44 under SH8_BEP_RURAL_DRAG): 0 words
+    # different from the native 4.8.1 objects on the 144 BEP columns of
+    # tools/shinhong480_oracle/bep_columns.py, stock and one-token-fixed
+    # (tests/test_shinhong480_bep_replay_gpu.py); the non-BEP entries
+    # compile the same statements and keep the 1,161-column corpus words.
     "shinhong_480":
-        'c163dd1dccf9903f96774b073a3ca29c682737e677f5f8e025069e3ed3bcd57f',
+        '57b1d34b0fc7282066aca1aceb9f4f29fc1f8b5e01e38a2db3a1f5052588c6ff',
     # c1563f187 fix(release-scan): the gate reads by content, and sees an escaped path
     # RE-PINNED 2026-09-24 by the WRF v4.6.1 real-column repairs.  What
     # moved is WRF's own rule in each case, cited to module_mp_thompson.F
@@ -1763,7 +1769,7 @@ BASELINE_PINNED: dict[str, str] = {
     'etanew': '0c4f7bd1f3f0e055b127ef730562798546a5cfaba1bef52cd091db8926f18dc3',
     'idealscmsfclay': '52bc878fab77015d31c79d1c1be7b0af3ee32b9885323f5d7214358c3ee927d6',
     # The experimental physics options (cloud_shadow_3d, pbl3d_opt, p3_wet_ice_refl), opt-in.
-    'cloud_shadow3d': '0ae7e611c9e5e5868db19fceeaa06acffde5a0e5a9d8f24178ea1605bc8d769b',
+    'cloud_shadow3d': '1a28a5015bb0865e075cd9b9ca695de7b9f44743329003c61ea8e09fc66d5cec',
     'pbl3d': '9f07fe893fc21a5f75b531edb42d0f9ac89d976b73ef6afbe512fa23e9eb5eb7',
     'p3_wet_ice': '968245aa500f168cf6b1061859f4e56ec5d134ff71db90597cce68ec3ed8846e',
     # r290 exact-chain intake: source identity, numerical gates separate.

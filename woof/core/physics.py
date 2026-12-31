@@ -7201,7 +7201,15 @@ class PhysicsDriver:
             scu_mixing=cfg.shinhong_scu_mixing,
             ke_dissipation=cfg.shinhong_ke_dissipation,
             generation=cfg.shinhong_version,
-            topo=topo)
+            topo=topo,
+            # BEP/BEP+BEM's drag, heat and moisture sources (bl_shinhong.F90
+            # flag_bep arm, WRF 4.8.0 on), passed ONLY when an urban model
+            # produced them, so the non-BEP call is the historical one.
+            **({} if self.urban is None or self.urban.pbl_terms is None
+               else {"bep": self.urban.pbl_terms,
+                     "frc_urb2d": f["frc_urb2d"],
+                     "bep_rural_drag": _run_reads(
+                         cfg, "shinhong_bep_rural_drag")}))
         invalid = invalid_shinhong480_outputs(
             out, self.state.scratch(
                 (1,), "physics_validation_status").view(cp.uint32))
@@ -9496,6 +9504,11 @@ def _attach_urban(driver: PhysicsDriver, state: DomainState,
     urban = init_urban_state(cfg, params, categories, f,
                              nz=int(state.p.shape[0]), frc_urb2d=frc_urb2d,
                              module=module, morphology=morphology)
+    if getattr(cfg, "urban_scale_opt", 0):
+        # One building map at every scale: no urban fraction where the
+        # resolved obstacles carry the column's buildings.
+        from woof.core.urban_scale import clear_canopy
+        clear_canopy(urban, cfg)
     if morphology is not None:
         # The bytes the state came from, for the checkpoint identity.
         urban.urban_param_sha256 = loaded.sha256

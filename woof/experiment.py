@@ -414,6 +414,8 @@ _DOMAIN_RUN_OVERRIDES = (
     "obstacle_heat_opt", "obstacle_wall_temperature",
     "obstacle_roof_temperature", "obstacle_diffusion_opt",
     "obstacle_roof_temperature", "nest_loglaw_fill", "nest_loglaw_z0",
+    # Which scheme carries a domain's buildings depends on its own spacing.
+    "urban_scale_opt", "urban_scale_dx_m",
     "kf_edrates",
     "maxiens", "maxens", "maxens2", "maxens3", "ensdim", "cu_diag", "convtrans_avglen_m",
     # The SAS-family keys, on the Grell keys' terms (tree_runs_sas below):
@@ -6925,7 +6927,8 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
     # stays and binds.
     from woof.config import (MULTI_PERTURB_ALL_RUN_DEFAULTS, NEST_LOGLAW_RUN_DEFAULTS,
                              OBSTACLE_DIFFUSION_RUN_DEFAULTS,
-                             OBSTACLE_HEAT_RUN_DEFAULTS, OBSTACLE_RUN_DEFAULTS)
+                             OBSTACLE_HEAT_RUN_DEFAULTS, OBSTACLE_RUN_DEFAULTS,
+                             URBAN_SCALE_RUN_DEFAULTS)
     for name, default in (("rrtmg_spectral_output", "none"),
                           ("radtran_wavelengths", ()),
                           ("radtran_interval_s", 3600.0),
@@ -6975,6 +6978,7 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
                           ("bioemi_ket_added_once", False),
                           ("thompson_warm_rime_to_rain", False),
                           ("kf_convective_snow_ratio", False),
+                          ("shinhong_bep_rural_drag", False),
                           ("noahmp_dvic_defined_start", False),
                           ("noahmp_dvic_capacity_base_floor", False),
                           ("noahmp_dvic_i0_moisture_floor", False),
@@ -6984,7 +6988,8 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
                           *OBSTACLE_RUN_DEFAULTS.items(),
                           *OBSTACLE_HEAT_RUN_DEFAULTS.items(),
                           *OBSTACLE_DIFFUSION_RUN_DEFAULTS.items(),
-                          *NEST_LOGLAW_RUN_DEFAULTS.items()):
+                          *NEST_LOGLAW_RUN_DEFAULTS.items(),
+                          *URBAN_SCALE_RUN_DEFAULTS.items()):
         value = run_document.get(name, default)
         if isinstance(value, list):
             value = tuple(value)

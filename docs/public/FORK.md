@@ -1247,7 +1247,8 @@ alone. Set `GPUWM_WRF_EXACT=1` as well until this is fixed.
   `thompson_warm_rime_to_rain`,
   `gf_thin_layer_downdraft`,
   `temf_calm_exchange_floor`, `morrison_aero_vapour_limit`,
-  `eclipse_dims_every_shortwave` and `kf_convective_snow_ratio` (WRF route);
+  `eclipse_dims_every_shortwave`, `kf_convective_snow_ratio` and
+  `shinhong_bep_rural_drag` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1539,6 +1540,15 @@ alone. Set `GPUWM_WRF_EXACT=1` as well until this is fixed.
   (64 x 64 x 50) no output word moved.
   `morrison_aero_vapour_limit = false`, or exact mode, restores WRF's
   arithmetic (finding FQ25).
+- `shinhong_bep_rural_drag` (`bl_pbl_physics = 11` with
+  `sf_urban_physics = 2` or `3`, WRF route; finding FQ44). WRF 4.8's
+  Shin-Hong takes only the urban share out of its own first-level drag
+  under BEP (`bl_shinhong.F90:1560`), while the BEP couple has already put
+  the rural drag into `a_u_bep`/`a_v_bep`, so the rural drag is applied
+  twice on every column that is not wholly urban, as in WRF's YSU arm. The
+  option removes the scheme's whole drag, so it enters once. It matches a
+  one-token patch of the native 4.8.1 objects word for word; `false`, or
+  exact mode, is WRF's arithmetic.
 - `eclipse_dims_every_shortwave` (`ra_sw_physics = 3`, `7`, `14` or `99`
   with `ra_sw_eclipse = 1`, WRF route; finding FQ32). WRF 4.8.1's
   `radiation_driver` hands the eclipse obscuration to Dudhia, GSFC, New
@@ -1990,6 +2000,25 @@ in every launch, each column keeps the words of a launch at its own spacing.
 On a uniform mesh nothing changes. `shinhong_version =
 "wrf_461"` takes one `dx, dy`, so it is refused on a variable-resolution
 mesh. The WRF route is unchanged.
+Urban at 4.8.1: BEP and BEP+BEM need no port. `module_sf_bep.F`,
+`module_sf_bep_bem.F`, `module_sf_bem.F`, `module_bep_bem_helper.F`, MYJURB,
+`bl_ysu.F90`, and the Noah and Noah-MP BEP coupling blocks are unchanged
+from the 4.7.1 sources the urban oracles pin, and 4.8.1's
+`module_sf_urban.F` is 4.8.0's (the `urban_ucm_generation = "wrf_480"`
+pin), whose changes reach only the single-layer canopy. What 4.8.0 adds is
+Shin-Hong under BEP: `bl_shinhong.F90` takes the BEP terms (`flag_bep`) as
+YSU does. `sf_urban_physics = 2` or `3` with `bl_pbl_physics = 11` is now
+admitted at `shinhong_version = "wrf_481"` or `"wrf_480"`; `"wrf_461"`,
+which has no BEP arm, is refused. Exact mode is word-exact against the
+native WRF 4.8.1 objects on 144 BEP columns
+(`tools/shinhong480_oracle/build_bep.sh`, `bep_columns.py`). Like YSU,
+WRF's arm keeps the rural share of its own first-level drag while the BEP
+couple has already put that drag in `a_u_bep`, so it is applied twice.
+Correct-mode FQ44 (`shinhong_bep_rural_drag`) drops the factor, matching a
+one-token patch of the same objects word for word. No default run
+changes: the combination was refused before. WRF 4.8.1's MYNN takes no BEP
+terms, so BEP still refuses MYNN. SLUCM+BEM v2.0 (wrf-model/WRF PR 2452)
+is not merged upstream and is not ported.
 The 4.8.1 NTU change (mp_physics 56) is in. 4.8.1 replaces the scheme's
 own gamma routines with Fortran's `LOG_GAMMA` and `GAMMA` intrinsics and
 computes the radar reflectivity and effective radii inside the scheme.
@@ -3964,8 +3993,8 @@ aerosol box `mosaic`, its column step (section regridding, nucleation,
 coagulation) and its driver layer (set-up, chem-array mapping, dry
 deposition, aerosol emissions with sea salt), and CBM-Z's gas phase
 (RODAS3, anthropogenic gas emissions), bitwise against WRF v4.8.1 on CUDA
-and Metal; not yet
-bound to a forecast; `WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
+and Metal, run in a forecast by `chem_opt = 7` (the `cbmz_mosaic_4bin`
+set, without dry deposition or emissions so far); `WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
 your own WRF tree (`WOOF_WRF_SOURCE`). Not ported yet: WRF's own optics
 and the other `chem_opt` packages, which are refused by name. Plan and
 licence table:
@@ -5924,7 +5953,14 @@ lands in exactly one of the two. Both receipts carry a drag and heat
 budget (plan, wall and frontal area, and volume), and it must close: in
 an idealised 50-500 m ladder the frontal area is the same at every spacing
 and closes exactly. With nothing resolved, or everything, the split
-products are the unsplit product word for word.
+products are the unsplit product word for word. `urban_scale_opt` (per
+domain, opt-in) then gives each column's buildings to exactly one scheme.
+`1` is the per-domain rule: above `urban_scale_dx_m` (at most 500 m) the
+canopy scheme runs alone on `urban_param_file`. At or below it the
+obstacles run alone, with `FRC_URB2D = 0` where they have a building. `2`
+runs a split's two halves on one domain, with `FRC_URB2D = 0` where every
+building is resolved. Both limits equal the single-scheme runs word for
+word, on CUDA and Metal.
 
 ### Resolved buildings in LES (`obstacle_opt = 1`, opt-in)
 
