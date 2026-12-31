@@ -1,0 +1,16 @@
+runtime i4 2 1272 14
+chem_in f4 3 20 134 14
+maxd i4 2 4 14
+scalars i4 2 6 14
+ncomp_aer i4 2 1 14
+nsize_aer i4 2 1 14
+numptr_aer i4 4 8 1 2 14
+massptr_aer i4 4 8 8 2 14
+waterptr_aer i4 3 8 1 14
+dlo_sect f4 3 8 1 14
+dhi_sect f4 3 8 1 14
+sigmag_aer f4 3 8 1 14
+dpvolmean_aer f4 3 8 1 14
+dens_aer f4 3 8 1 14
+mw_aer f4 3 8 1 14
+hygro f4 4 20 8 1 14
