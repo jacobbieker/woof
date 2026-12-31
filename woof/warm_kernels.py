@@ -305,6 +305,8 @@ def forecast_column_config(run):
     # in step 1.  Their own kernels still compile lazily on the real domain.
     if getattr(run, "inflow_perturbation", False):
         common["inflow_perturbation"] = False
+    if getattr(run, "box_perturbation", "off") != "off":
+        common["box_perturbation"] = "off"
     if getattr(run, "nest_microphysics_transition",
                "same-scheme-only") != "same-scheme-only":
         common["nest_microphysics_transition"] = "same-scheme-only"

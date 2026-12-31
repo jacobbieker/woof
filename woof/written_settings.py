@@ -423,6 +423,9 @@ def _readers() -> dict[str, tuple[object, str]]:
     add(["shadlen"], _on("topo_shading"), "topo_shading = 1")
     add([name for name in known if name.startswith("inflow_perturbation_")],
         _on("inflow_perturbation"), "inflow_perturbation = true")
+    add([name for name in known if name.startswith("box_perturbation_")],
+        _is("box_perturbation", "source", "direct"),
+        "box_perturbation = 'source' or 'direct'")
     return rows
 
 

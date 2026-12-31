@@ -6154,6 +6154,11 @@ def _step_body(state: DomainState, cfg: RunConfig, *, acoustic: bool,
     if cfg.use_theta_m:
         from woof.core.theta_m_physics import previous_physics_theta
         physics_thermal_previous = previous_physics_theta(state)
+    # A nest child's box perturbation (woof.core.box_perturbation): due
+    # faces refresh, and "direct" adds its increment before the time-t save.
+    box_perturbation = getattr(state, "_box_perturbation", None)
+    if box_perturbation is not None:
+        box_perturbation.before_step(state, cfg)
     _save_time_t(state)
     zero_tendencies = _prepare_tendency_zero(state)
 
@@ -6253,6 +6258,9 @@ def _step_body(state: DomainState, cfg: RunConfig, *, acoustic: bool,
     surface_fdda = getattr(state, "_surface_fdda_owner", None)
     if surface_fdda is not None:
         physics_tendencies = surface_fdda.fold(physics_tendencies, cfg)
+    if box_perturbation is not None:
+        physics_tendencies = box_perturbation.fold(state, cfg,
+                                                   physics_tendencies)
 
     if not acoustic:
         if cfg.do_avgflx_em:
