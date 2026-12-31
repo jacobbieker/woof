@@ -94,3 +94,25 @@ def test_compute_in_place_rows_and_split_launches_keep_every_word():
     assert np.array_equal(one[14:], start[14:].view(np.uint32))
     # The moist columns are unstable, so the ascent ran: CAPE was formed in a good share of the solve cells.
     assert (cp.asnumpy(stacked[0, :n_solve]) > 0.0).sum() > n_solve // 4
+
+
+@pytest.mark.gpu
+def test_a_microphysics_without_snow_accumulates_no_grid_scale_snow():
+    """hrrrv5 with mp_kessler: diag_physics holds no snowncv (no package allocates it), and snow_acc_nc reads
+    none; it stopped at the first output write with KeyError diag_physics.snowncv."""
+    cp = pytest.importorskip("cupy")
+    from types import SimpleNamespace as NS
+
+    from woof.hex.mpasdiag.convective_rrfs import ConvectiveDiagnosticsModule, _mask
+
+    t2m = cp.asarray(np.array([250.0, 300.0], np.float32))
+    module = object.__new__(ConvectiveDiagnosticsModule)
+    module.mesh, module.diag, module.physics = {}, {}, {'t2m': t2m}
+    module.pools = {'state': {}}
+    module.driver = NS(update_mask=_mask(('snow_acc_nc',)), n_solve=2)
+    arrays = module._arrays()
+    assert arrays['t2m'] is t2m
+    assert arrays['snowncv'].shape == t2m.shape and not bool(arrays['snowncv'].any())
+    module.driver.update_mask = _mask(('prec_acc_nc',))
+    with pytest.raises(KeyError):          # any other absent input still refuses (no rainncv here)
+        module._arrays()
