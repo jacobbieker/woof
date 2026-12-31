@@ -20,8 +20,12 @@ Inputs, which may be combined:
 * a building-height raster from GEM-15's surface minus terrain model
   (nDSM, 15 m; :func:`ndsm_heights` filters it: height window, optional
   canopy-spread test, optional footprint mask, minimum object area);
+* other surface-minus-terrain rasters (national lidar, user models;
+  :func:`gem15_building_rasters` with ``source=``) and GHSL heights, which
+  :mod:`woof.static.building_heights` reads as the default chain;
 * building footprints with heights (Overture Maps, Microsoft
-  GlobalMLBuildingFootprints, Google Open Buildings, OpenStreetMap) from a
+  GlobalMLBuildingFootprints and OpenStreetMap, all ODbL and read only on
+  an explicit opt-in; Google Open Buildings; 3DBAG) from a
   GeoJSON or GeoParquet file (:func:`read_footprints`), rasterised with
   their own height, else the GEM-15 nDSM median inside the footprint,
   else levels x storey height, else a declared default
@@ -75,7 +79,11 @@ URB_PARAM_INDEX = {
 #: Licences and attributions of the building sources this module reads.
 #: Overture, Microsoft and OSM data are ODbL 1.0: a model input derived
 #: from them is a Produced Work that must carry the attribution, and a
-#: derived database shared publicly must itself be ODbL.
+#: derived database shared publicly must itself be ODbL.  They are read
+#: only on an explicit opt-in (``allow_odbl`` / ``woof buildings
+#: --allow-odbl``, :data:`ODBL_SOURCES`); the default height chain
+#: (:mod:`woof.static.building_heights`) reads only the other rows.
+#: Licences checked on the publishers' pages on 2026-12-31.
 BUILDING_SOURCES = {
     "gem15-ndsm": dict(
         name="GEM-15 v1 surface minus terrain model (15 m, experimental)",
@@ -103,9 +111,53 @@ BUILDING_SOURCES = {
         name="Google Open Buildings (v3 polygons; 2.5D Temporal heights)",
         license_id="CC-BY-4.0",
         license_url="https://creativecommons.org/licenses/by/4.0/",
-        attribution=("Google Open Buildings (CC BY 4.0; v3 polygons are "
-                     "also offered under ODbL 1.0)"),
+        attribution=("Google Open Buildings (CC BY 4.0; woof takes the "
+                     "CC BY 4.0 offer of this dual-licensed dataset)"),
         url="https://sites.research.google/gr/open-buildings/"),
+    "scotland-lidar": dict(
+        name=("Scottish Public Sector LiDAR (phases 1-6) DSM and DTM, "
+              "remotesensingdata.gov.scot, AWS Open Data srsp-open-data"),
+        license_id="OGL-UK-3.0",
+        license_url=("https://www.nationalarchives.gov.uk/doc/"
+                     "open-government-licence/version/3/"),
+        attribution=("Contains public sector information licensed under "
+                     "the Open Government Licence v3.0: Scottish Public "
+                     "Sector LiDAR, Crown copyright Scottish Government "
+                     "and partners; building heights are its DSM minus "
+                     "DTM, filtered by woof."),
+        url="https://registry.opendata.aws/scottish-lidar/"),
+    "ea-lidar": dict(
+        name=("Environment Agency LIDAR Composite last-return DSM and DTM "
+              "1 m (England)"),
+        license_id="OGL-UK-3.0",
+        license_url=("https://www.nationalarchives.gov.uk/doc/"
+                     "open-government-licence/version/3/"),
+        attribution=("© Environment Agency copyright and/or database right "
+                     "2022, Open Government Licence v3.0; building heights "
+                     "are its DSM minus DTM, filtered by woof."),
+        url=("https://www.data.gov.uk/dataset/cf3f1137-c12b-44a1-a835-"
+             "e80fe4a60b92/lidar-composite-dsm-2022-1m")),
+    "3dbag": dict(
+        name="3DBAG (Netherlands building heights from AHN on BAG footprints)",
+        license_id="CC-BY-4.0",
+        license_url="https://creativecommons.org/licenses/by/4.0/",
+        attribution="© 3DBAG by tudelft3d and 3DGI (CC BY 4.0)",
+        url="https://docs.3dbag.nl/en/copyright/"),
+    "ghsl-built-h": dict(
+        name=("GHSL GHS-BUILT-H R2023A net building height 2018 and "
+              "GHS-BUILT-S R2023A built surface 2020, 100 m"),
+        license_id="CC-BY-4.0",
+        license_url="https://creativecommons.org/licenses/by/4.0/",
+        attribution=("GHSL, European Commission Joint Research Centre "
+                     "(Pesaresi and Politis 2023, GHS-BUILT-H R2023A; "
+                     "Pesaresi and Politis 2023, GHS-BUILT-S R2023A), "
+                     "CC BY 4.0; spread over 10 m sub-pixels by woof."),
+        url="https://registry.opendata.aws/jrc-ghsl/"),
+    "lidar-ndsm": dict(
+        name=("user-supplied surface and terrain models (e.g. USGS 3DEP "
+              "lidar products, public domain)"),
+        license_id="unknown",
+        license_url="", attribution="as supplied by the user", url=""),
     "osm": dict(
         name="OpenStreetMap buildings",
         license_id="ODbL-1.0",
@@ -116,6 +168,10 @@ BUILDING_SOURCES = {
         name="user-supplied footprints", license_id="unknown",
         license_url="", attribution="as supplied by the user", url=""),
 }
+
+#: The ODbL 1.0 sources: read only with an explicit opt-in.
+ODBL_SOURCES = frozenset(s for s, row in BUILDING_SOURCES.items()
+                         if row["license_id"] == "ODbL-1.0")
 
 #: Attribute names read for a footprint's height (metres) and storey count,
 #: in order: Overture/OSM/Microsoft ``height``; Overture ``num_floors``,
@@ -1415,7 +1471,8 @@ def block_raster(nx: int, ny: int, dx: float, dy: float, blocks, *,
     return HeightRaster(h, 0.0, ny * dy, res, res, None)
 
 
-def gem15_building_rasters(dsm_windows, dtm_windows, **filters):
+def gem15_building_rasters(dsm_windows, dtm_windows, *,
+                           source: str = "gem15-ndsm", **filters):
     """Pair GEM-15 ``dsm``/``dtm`` UTM windows (paths of the GeoTIFFs
     :func:`woof.static.gem15.fetch_gem15_windows` writes, same cell and
     block range) and filter each pair with :func:`ndsm_heights`.
@@ -1444,13 +1501,14 @@ def gem15_building_rasters(dsm_windows, dtm_windows, **filters):
         height, receipt = ndsm_heights(dsm, dtm, pixel_area_m2=px * py,
                                        **filters)
         rasters.append(HeightRaster(height, x0, y0, px, py, crs,
-                                    ("gem15-ndsm",)))
+                                    (source,)))
         receipts.append(dict(receipt, window=Path(dsm_path).name, crs=crs))
     return rasters, receipts
 
 
 __all__ = [
     "BUILDING_SOURCES", "BuildingMorphology", "CartesianGrid", "Footprint",
+    "ODBL_SOURCES",
     "HI_CLASS_HEIGHTS", "HeightRaster", "LES_BIN_EDGES", "ProjectionGrid",
     "TALL_BIN_EDGES",
     "SCHEMA", "URB_PARAM_INDEX", "URB_PARAM_SIZE", "aggregate",
