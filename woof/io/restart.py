@@ -4144,7 +4144,10 @@ CHEM_FORK_RUN_DEFAULTS = {"simple_dir_fdb": 0, "enh_vermix": False,
                           "conv_tr_wetscav": 1, "conv_tr_aqchem": 1,
                           # The UoC dust model at WRF's default (every run
                           # before the key).
-                          "dust_schme": 2}
+                          "dust_schme": 2,
+                          # MOSAIC's N2O5 uptake off, WRF's default (every
+                          # run before the key).
+                          "n2o5_hetchem": 0}
 
 
 def _drop_inert_fire_block(values: dict) -> None:
@@ -8367,7 +8370,8 @@ LATE_DEFAULT_RUN_FIELDS = {"photdt": 0.0, "so2so4_qc_threshold": 0.0,
                            "box_perturbation_depth": 0.0,
                            "box_perturbation_richardson": 0.042,
                            "box_perturbation_theta_ref": 300.0,
-                           "box_perturbation_intensity": 0.0}
+                           "box_perturbation_intensity": 0.0,
+                           "n2o5_hetchem": 0}
 
 
 def _drop_plan_steps(plan) -> None:
