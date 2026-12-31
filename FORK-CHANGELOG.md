@@ -11,7 +11,8 @@ releases and is kept as upstream wrote it.
   the LES closure's sub-grid scalar fluxes (theta, moisture, TKE, chem) at every face of a solid obstacle cell,
   horizontally and vertically, under `diff_opt = 2`, `km_opt = 2` or `3`, `bl_pbl_physics = 0`. Before, a
   building's cells exchanged heat and moisture with the street by diffusion through the walls. In still air beside a
-  building 10 K warmer than the air, the open air's theta gain over 5 s falls from LEAKOFF to LEAKON K kg. Off, or
+  building 1 K warmer than the air, the open air's theta gain over 5 s falls from 245 to 223 K kg (the diffusion
+  share; the rest is the dynamics'). Off, or
   with no solid cell, runs step to the same words. CUDA and Metal (new unit `kernels/obstacle_diffusion.cu`).
 - New correction `kf_convective_snow_ratio` (correct-mode FQ27, default on; off in exact mode). Kain-Fritsch
   (`cu_physics = 1`, `10`, `11`) makes frozen precipitation and, unless its downdraft melts it (cloud base below the

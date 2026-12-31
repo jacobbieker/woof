@@ -415,9 +415,12 @@ diffusivities held fixed, perturbing only the solid cells leaves every open
 cell's tendency word unchanged (it changes every one beside a wall without
 the closure); cells with no solid cell within two cells keep the unclosed
 words; a domain with no solid cell steps the words of the option off. In
-still air beside a building that starts 10 K warmer than the air (the
-street canyon, 50 steps of 0.1 s), the open air gains LEAKOFF K kg of
-theta without the closure and LEAKON K kg with it.
+still air beside a building that starts 1 K warmer than the air (the
+street canyon, 50 steps of 0.1 s), the open air gains 245 K kg of theta
+without the closure and 223 K kg with it: the closure removes the
+diffusion share (about 9 %); the rest is the dynamics' (the unbalanced
+start's pressure adjustment and advection through the porous faces'
+relaxed wind), which it does not touch.
 
 ### Heat from the obstacles (`obstacle_heat_opt = 1`)
 
