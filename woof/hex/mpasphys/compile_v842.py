@@ -21,7 +21,8 @@ class MpasPhysicsKernelCache(KernelCache):
         # Same arguments, same numerics mode: the kernel the first resolution produced. Breakage it
         # prevents: U-MPASPHYS-1, each per-step launch re-read three maths headers, rewrote and twice
         # hashed its whole translation unit on the forecast's single host thread before launching.
-        memo_key = (name, module_key, source, tuple(options), _hex_numerics.is_strict())
+        from .binary32_source import form
+        memo_key = (name, module_key, source, tuple(options), form())
         hit = self._resolved.get(memo_key)
         if hit is not None:
             return hit[1] if hit[0] is None else self._observe(hit[0], hit[1], name, hit[2])
@@ -30,15 +31,18 @@ class MpasPhysicsKernelCache(KernelCache):
         return kernel
 
     def _raw_kernel_v842(self, name, source, *, module_key, options=()):
+        written = source
         if module_key in ('hexcore.cuda_physics_prep_v841', 'hexcore.cuda_winds_cell_v841'):
             from .math_v842 import bind_common_carrier_math
-            bound = bind_common_carrier_math(source)
-            from ..metal_lane import installed as _metal_lane
-            if _metal_lane():
-                # The checker kernel compares the producers' words: keep the bound text uncontracted on Metal too.
-                from woof.backend.metal.loader import uncontracted_derivative
-                uncontracted_derivative(source, bound)
-            source = bound
+            source = bind_common_carrier_math(source)
+        from .binary32_source import default_text
+        source = default_text(source)
+        from ..metal_lane import installed as _metal_lane
+        if _metal_lane():
+            # The checker kernel compares the producers' words: a text the engine registered as uncontracted stays so on
+            # Metal after both rewrites. Without it validate_prep_v841_f32 refused the first step there.
+            from woof.backend.metal.loader import uncontracted_derivative
+            uncontracted_derivative(written, source)
         # The additive shared API is an integrator reconciliation. Until it
         # arrives, the same direct compiler is owned entirely by this seam.
         if _hex_numerics.is_strict() and 'mpas_strict' in inspect.signature(KernelCache.raw_kernel).parameters:

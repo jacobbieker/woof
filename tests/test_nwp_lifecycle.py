@@ -92,7 +92,8 @@ def test_native_wrf_restart_continues_every_nwp_history_window():
     (1, 1, 1, ('swddir', 'swddif', 'swddni'), True),
     (4, 0, 0, ('swddir', 'swddif', 'swddni'), False),
     (4, 0, 1, ('swddir', 'swddif'), False),
-    (1, 0, 1, ('swddir', 'swddif', 'swddni'), False),
+    (1, 0, 1, ('swddir', 'swddif', 'swddni'), True),
+    (1, 0, 0, ('swddir', 'swddif', 'swddni'), False),
 ])
 def test_resume_preserves_solar_history_between_radiation_calls(
         shortwave, swint, calls, fields, expected):

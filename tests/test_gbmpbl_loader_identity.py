@@ -8,8 +8,9 @@ def test_gbm_source_and_options_are_unchanged_by_loader_isolation():
     source = gbmpbl.module_source().encode()
     # 65978 -> 65994 bytes: the export-hygiene scrub of two comments in the
     # composed glibc_flt32.cuh (51bb93111e); no statement changed.
-    assert len(source) == 65994
-    assert hashlib.sha256(source).hexdigest() == "8e3237593699c8cf4e7903f6229654c43cdb3d645cf8987d657547518b42fda3"
+    # 65994 -> 66629: the layer loop's two `break`s and two jumps became the loops' own conditions; same words.
+    assert len(source) == 66629
+    assert hashlib.sha256(source).hexdigest() == "ca969e819817d803382e2fb68f848745207e29b07b4f5206c8a7bd1be49656a3"
     assert gbmpbl.MODULE_OPTIONS == ("-std=c++17", "-fmad=false", "--ftz=false")
 
 
@@ -50,12 +51,23 @@ def test_shared_loader_is_pinned_after_qualified_port_merges():
     # Re-pinned for 3.0.18: the loader builds vert_interp's opt-in ground-floor tier and, above 256 levels, the column
     # arrays in a device workspace; a run that asks for neither compiles the same text, and the legacy word replays read
     # 0 differing words between af085969d8 and 55ceebf568 in all three families (source-extension.json).
+    # Re-pinned for 3.0.19: the loader builds the positive-definite advection unit's backward (dt < 0) tier in memory
+    # (cc4f8e254a); the legacy word replays read 0 differing words between 55ceebf568 and b333ab0387 in all three
+    # families (source-extension.json).
+    # Re-pinned for 3.0.20: the replayed Thompson graph (689624121a), the pressure-level ground floor (c9fe687788,
+    # 1b67438119), Noah's freezing-rain cap (07537bbf55) and the emissions rows (00393c911f) moved the loader; the
+    # legacy word replays read 0 differing words between cdd00f176d and 5cf0ad8ca3 in all three families
+    # (source-extension.json).  Once more for the forms folded after it (the land and boundary-layer books, RCON, UDM and
+    # Deng rounding, 2a553da2d8): 0 of 32,170,352 words differ between 3.0.19 (61290cab82) and 2374b8a868, compute
+    # capability 12.0, strict numerics.
+    # Re-pinned for 3.1.0: WENO's scalar tiers, the exact quotients of strict numerics and the physics folds moved the
+    # loader; 0 of 32,170,352 words differ between 049369044d and 1e534bcd47 (source-extension.json).
     root = Path(__file__).resolve().parents[1]
-    # Re-pinned 2026-12-20 for the upstream WOOF 1.2.10 merge: upstream's loader plus the fork's numerics-mode options
+    # Re-pinned 2026-12-26 for the upstream WOOF 1.2.13 merge: upstream's loader plus the fork's numerics-mode options
     # and face-route units; reading: the sync's pb CUDA and Metal gates.
     # Re-pinned for the opt-in MEGAN biogenics unit (chem_megan): a new header binding and no-FMA option entry
     # only; no existing unit's source or options move (tests/test_kernel_loader_inert.py).
-    assert hashlib.sha256((root / "woof/core/kernels/__init__.py").read_bytes()).hexdigest() == "74bfb3f3484a2b0b42687997942eb97afaaf02e8726363714067ee4407c26f9f"
+    assert hashlib.sha256((root / "woof/core/kernels/__init__.py").read_bytes()).hexdigest() == "382ded1e063e4821079d510925753f9da2eda81cac9937ae4ba67c8e114a14dc"
 
 
 def test_fast_transcendentals_leave_the_strict_replay_image_unchanged(monkeypatch):

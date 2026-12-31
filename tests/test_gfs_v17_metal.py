@@ -309,7 +309,8 @@ def fast_rrtmgp_check():
 def test_fast_rrtmgp_within_binary32_reach_of_the_fortran():
     import os
     import subprocess
-    env = {**os.environ, "GPUWM_NUMERICS": "fast", "PYTHONPATH": os.pathsep.join(
+    # WOOF_ICE_SIZE=0: the oracle is NOAA's Fortran, which looks the radii up as sizes (tests/test_ice_size_gfs_v17.py)
+    env = {**os.environ, "GPUWM_NUMERICS": "fast", "WOOF_ICE_SIZE": "0", "PYTHONPATH": os.pathsep.join(
         [str(Path(__file__).resolve().parents[1])] + [p for p in [os.environ.get("PYTHONPATH")] if p])}
     proc = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--fast-rrtmgp"], env=env,
                           capture_output=True, text=True, timeout=1800)

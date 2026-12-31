@@ -102,14 +102,14 @@ TABLES = os.environ.get("TEMPO_TABLE_DIR")
 TOOL = Path(__file__).resolve().parents[1] / "tools" / "tempo_ref" / "oracle" / "run_woof_oracle.py"
 
 
-def _oracle(tmp_path, source):
+def _oracle(tmp_path, source, oracle=None, aware="on"):
     spec = importlib.util.spec_from_file_location("tempo_run_woof_oracle_v305", TOOL)
     tool = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tool)
-    d = Path(ORACLE)
+    d = Path(oracle or ORACLE)
     args = tool.parse_args([str(d / "columns_in.bin"), str(d / "columns_catalog.json"),
                             str(d / "ref_out.bin"), *source, "--out", str(tmp_path / "summary.json"),
-                            "--mode", "both", "--version", "v3.0.5"])
+                            "--mode", "both", "--version", "v3.0.5", "--aware", aware])
     result = tool.run(args)
     for mode, m in result["modes"].items():
         assert m["mismatched"] == 0, (mode, m["max_ulp"], m["first_miss"])
@@ -129,3 +129,15 @@ def test_v305_column_oracle_fortran_init_blob_is_bitwise(tmp_path):
 @pytest.mark.skipif(os.environ.get("GPUWM_WRF_EXACT") != "1", reason="the oracle is word-exact in strict numerics")
 def test_v305_column_oracle_engine_init_is_bitwise(tmp_path):
     _oracle(tmp_path, ["--tables", TABLES])
+
+
+ORACLE_OFF = os.environ.get("TEMPO_ORACLE_DIR_V305_OFF")
+
+
+@pytest.mark.gpu
+@pytest.mark.skipif(not (ORACLE_OFF and TABLES), reason="TEMPO_ORACLE_DIR_V305_OFF / TEMPO_TABLE_DIR not set")
+@pytest.mark.skipif(os.environ.get("GPUWM_WRF_EXACT") != "1", reason="the oracle is word-exact in strict numerics")
+def test_v305_column_oracle_switches_off_is_bitwise(tmp_path):
+    """WRF v4.8's mp_physics = 88 default (tempo_aerosolaware = tempo_hailaware = 0) as TEMPO documents it:
+    build_reference_v305.sh with TEMPO_ORACLE_AWARE=off."""
+    _oracle(tmp_path, ["--tables", TABLES], oracle=ORACLE_OFF, aware="off")

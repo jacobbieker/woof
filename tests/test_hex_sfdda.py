@@ -149,7 +149,7 @@ def test_window_end_and_observation_distance(tmp_path):
 
 
 def test_refusals_by_name(tmp_path):
-    from woof.hex import nudging
+    from woof.hex import fdda_nudging as nudging
 
     codes = [r.code for r in nudging.refusals(_config(), limited_area=False)]
     assert codes == ["HEX_NUDGING_SFDDA"]
@@ -165,7 +165,7 @@ def test_add_takes_the_suite_seat_s_arguments(tmp_path, monkeypatch):
     import ast
     from pathlib import Path
 
-    from woof.hex import nudging
+    from woof.hex import fdda_nudging as nudging
 
     cp = pytest.importorskip("cupy")
     frames = sfdda.surface_frames(_frames(tmp_path), start_time="2026-01-01_00:00:00")
@@ -190,5 +190,5 @@ def test_add_takes_the_suite_seat_s_arguments(tmp_path, monkeypatch):
 
     runtime = Path(nudging.__file__).parent / "mpasphys" / "runtime_v842.py"
     calls = [node for node in ast.walk(ast.parse(runtime.read_text())) if isinstance(node, ast.Call)
-             and ast.unparse(node.func) == "self.nudging.add"]
+             and ast.unparse(node.func) == "self.fdda.add"]
     assert calls and all("driver" in {k.arg for k in call.keywords} for call in calls)

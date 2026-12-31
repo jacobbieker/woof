@@ -3,7 +3,7 @@
 ``--physics solar_tsi_opt=1`` (``solar_tsi_source``, ``solar_tsi_mode``)
     The WRF route's TSI forcing (woof.spacewx.solar_irradiance.SolarVariability): every flux and heating rate of an
     RRTMG shortwave call is multiplied by ``TSI(t) / reference`` at the call's time.  MPAS's ``solcon`` is WRF's
-    ``1370 * eccfac``, so the two modes mean what they mean there.  A series that misses the run is refused before
+    ``1370 * eccfac``, so the two modes mean what they mean there (RP14's 1361 is allowed for).  A series that misses the run is refused before
     the first step; a moving run checks each segment as it starts.  The ``&radtran`` diagnostic is not scaled.
 
 ``--physics alb_sol=1`` (service ``solar_albedo``, ``config_alb_sol_backend``)
@@ -109,7 +109,14 @@ def segment_seconds(session) -> float:
 def call_factor(session, call) -> float:
     """``TSI(t) / reference`` at a shortwave call.  ``call.time_seconds`` is not the time to ask for: see
     :func:`segment_seconds`."""
-    return variability(session).factor(segment_seconds(session))
+    held = variability(session)
+    factor = held.factor(segment_seconds(session))
+    if held.mode == "absolute" and "RP14" in getattr(call, "corrections", ()):
+        # correct mode's sun is the almanac's 1361 W m-2 already, not MPAS's 1370: TSI(t) replaces that one
+        from woof.spacewx.solar_irradiance import WRF_SOLAR_CONSTANT
+        from .almanac_sun import SOLAR_CONSTANT
+        factor *= WRF_SOLAR_CONSTANT / SOLAR_CONSTANT
+    return factor
 
 
 def scale_shortwave(out: dict[str, Any], factor: float) -> dict[str, Any]:

@@ -250,6 +250,7 @@ def test_native_held_sources_upload_before_contiguous_and_are_cached():
     coupling.sources=None
     coupling.widen_sources=None  # one card: no multi-card source widening
     coupling.exchange_sources=None  # nor halo exchange of the held sources
+    coupling.fdda=coupling.obs_nudging=None  # stage() reads both; __new__ skips the __init__ that sets them
     kwargs=dict(rk_step=1,dynamics_substep=1,state=SimpleNamespace(rho=host),
                 saved=None,diagnostics=SimpleNamespace(h_edge=host))
     result=coupling.stage(**kwargs)
@@ -279,7 +280,7 @@ def test_regional_staging_reuses_padded_assembly_outputs():
     coupling.regional = object()
     coupling.sources = None
     coupling.widen_sources = coupling.exchange_sources = None
-    coupling.nudging = coupling.obs_nudging = None  # fork-only forcings read by stage(); __new__ skips __init__ (1.2.4 merge)
+    coupling.fdda = coupling.obs_nudging = None  # fork-only forcings read by stage(); __new__ skips __init__ (1.2.4 merge)
     coupling.session = SimpleNamespace(put=lambda *args, **kwargs: None,
         driver=SimpleNamespace(physics_get_tend=lambda **kwargs: sources), field=lambda *args: heating)
 
@@ -502,3 +503,21 @@ def test_an_init_from_the_other_rrfs_pin_runs_with_one_line_under_fast_numerics(
     monkeypatch.setattr(numerics, 'is_strict', lambda: False)
     init_pin_refusal(_rrfs_init(tmp_path, 'rrfs-mpas-1d6e370e'), key, load_table()[key], 'hrrrv5')
     assert 'rrfs-mpas-1d6e370e' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('suite', ['convection_permitting', 'hrrrv5'])
+@pytest.mark.parametrize('namelist,said', [
+    ('&damping\n config_rayleigh_dampu = true\n/\n', 'Did you mean config_rayleigh_damp_u?'),
+    ('&damping\n config_zdd = 5000.0\n/\n', 'Did you mean config_zd?'),
+    ('&nhyd_model\n config_number_of_substeps = 6\n/\n', 'Did you mean config_number_of_sub_steps?'),
+    ('&nhyd_modle\n config_dt = 18.0\n/\n', 'Did you mean nhyd_model?'),
+    ('&nhyd_model\n config_zd = 16000.0\n/\n', 'config_zd belongs in &damping')])
+def test_a_misspelt_namelist_name_is_refused_before_anything_is_built(tmp_path, suite, namelist, said):
+    # 0.7.13 kept the misspelt name beside the real one and ran on the default value without a word.
+    from woof.hex.mpasphys.forecast_v842 import forecast_args_slot_refusal
+    path = tmp_path / 'namelist.atmosphere'
+    flags = [f'--physics-suite={suite}', f'--physics-namelist={path}']
+    path.write_text(namelist)
+    assert said in str(forecast_args_slot_refusal(flags, limited_area=True))
+    path.write_text('&nhyd_model\n config_number_of_sub_steps = 6\n/\n&damping\n Config_ZD = 16000.0\n/\n')
+    assert forecast_args_slot_refusal(flags, limited_area=True) is None

@@ -704,12 +704,17 @@ def test_shifted_child_coordinate_departs_by_rounding_only():
     of the re-expressed mass coupling (bounded here); the word-exact oracle
     above therefore runs the child in the parent's own variables."""
     _skip_strict()
+    import dataclasses
+
     import cupy as cp
     from woof.core.acoustic import acoustic_substep, prepare_acoustic_coefficients
     from woof.core.grid import finalize_vertical_coord, make_vertical_coord
     from woof.core.partial_nest_dyn import (Interface, TopForcing, column_sums,
                                             prepare_top_substep, truncate_state)
     parent, cfg = _parent(23)
+    # The bound was measured on this column under the closed lid, RunConfig's default until 1.2.12.  Under either lid
+    # the 31 columns of other seeds reach 1.4e-4 in th_pp (median 7e-5): the lid only draws another rounding.
+    cfg = dataclasses.replace(cfg, top_lid=True)
     k = K_TOP
     coord = make_vertical_coord(NZ, hybrid_opt=2, etac=cfg.etac)
     finalize_vertical_coord(coord, float(parent.p_top))

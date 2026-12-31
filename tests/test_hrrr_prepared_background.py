@@ -173,7 +173,9 @@ def _write_prepared_cache(cache: Path, identity, forcing_hours, exp,
     metadata["user"].update(user_receipts or {})
     basis = {"schema": PREPARED_CACHE_SCHEMA, "identity": identity,
              "metadata": metadata, "arrays": arrays, "payload_bytes": 4}
+    from woof import __version__
     header = {**basis, "status": "READY",
+              "writer": {"gpuwm_version": __version__},
               "created_utc": "2026-08-05T00:00:00+00:00",
               "content_sha256": hashlib.sha256(
                   _canonical(basis).encode()).hexdigest()}

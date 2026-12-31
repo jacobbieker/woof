@@ -1,6 +1,6 @@
 """A region nudged toward its own boundary series (``woof hex regional --forecast-arg=--nudging=F``).
 
-Host-only: the boundary frames as nudging analyses (woof.hex.nudging reads lbc_theta / lbc_qv / lbc_u), the plan's
+Host-only: the boundary frames as nudging analyses (woof.hex.fdda_nudging reads lbc_theta / lbc_qv / lbc_u), the plan's
 refusals before any download, and the frames the forecast stage hands the door on the analysis clock."""
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from woof.hex import nudging, regional_door
+from woof.hex import fdda_nudging as nudging, regional_door
 
 TABLE = '[nudging]\nmode = "grid"\nguv = 3e-4\ngt = 3e-4\ngq = 1e-5\ngfdda_interval_m = {interval}\n'
 

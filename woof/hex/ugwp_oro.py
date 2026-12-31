@@ -31,8 +31,8 @@ MPAS's ``len_disp / meshDensity**0.25`` (``nominalMinDc`` and
 a grid carries no usable density the cell's own mean ``dcEdge`` is used.
 
 Validated against RRFS's published files on RRFS's own meshes (conus12km,
-157,859 cells; conus3km, 2,341,818 cells): docs/physics-suites.md has the
-table.  The file is a product of the mesh and the terrain alone, so it is
+157,859 cells; conus3km, 2,341,818 cells) and MPAS-A v8.4.2's own file for the
+120 km globe: docs/physics-suites.md has the table.  The file is a product of the mesh and the terrain alone, so it is
 stored in the per-mesh preparation store with the static
 (``woof.hex.prep_store``, kind ``ugwp_oro``) and fetched, never rebuilt, where
 the store holds it.
@@ -55,11 +55,9 @@ import numpy as np
 
 SCHEMA = "gpuwm-hex.ugwp-oro-data/v1"
 #: Bump when the method (rust/ugwp-oro defaults) changes: it keys the store, and a file an older one made is made anew.
-#: 2: "ls" from unfiltered 2.5-arc-minute terrain less the grid's own resolved terrain, as MPAS-A v8.4.2's
-#: mpas_gsl_oro_data_lg_scale.F makes it.  1 took it from terrain less its 20 km mean, so a coarse cell kept a fraction
-#: of its mountains (x1.2562: land-mean var2dls 44.8 m where the mesh's MPAS-built var2d is 338 m).
-#: 3 (gpuwm-hex 0.8.0, rust/ugwp-oro): a box an even number of pixels wide or high lies about its cell (2 laid it half a
-#: pixel east or north), and the generator writes elvmax after RRFS's twenty fields and says which method it runs.
+#: 2: "ls" from unfiltered 2.5-arc-minute terrain less the grid's own resolved terrain, as MPAS-A v8.4.2 and RRFS make
+#: it.  1 took it from terrain less its 20 km mean, so a 120 km cell kept a third of its mountains (42 m for 135 m).
+#: 3: a box an even number of pixels wide or high lies about its cell; 2 laid it half a pixel (0.46 km) east or north.
 METHOD_NAME = "hex-ugwp-oro"
 METHOD = f"{METHOD_NAME}/3"
 TOPO_DATASET = "topo_gmted2010_30s"
@@ -78,7 +76,11 @@ for _scale, _what in (("ls", "meso-scale GWD"), ("ss", "small-scale GWD")):
     for _k, _flow in enumerate(("westerly", "southerly", "south-westerly", "north-westerly"), start=1):
         VARIABLES[f"ol{_k}{_scale}"] = ("unitless", f"effective orographic length for {_flow} flow ({_what})")
 ORDER = tuple(VARIABLES)
-#: The generator's own field after RRFS's twenty: the highest 30" terrain in the cell's box (m above sea level).
+#: The generator's own field after RRFS's twenty: the blocking height of the GFS v17 form of the drag.
+#: THE BREAKAGE THIS PREVENTS (2026-12-21): that drag took its elvmax from the KIM drag's statistics, whose box is
+#: twice the cell each way (config_gwd_cell_scaling 2.0), so a peak in a neighbouring cell blocked the flow here: over
+#: the mountains of a 120 km globe 1902 m above the surface where the cell's own terrain reaches 1454 m, and the drag of
+#: blocked flow over land came out twice its size.
 CELL_MAXIMUM = "elvmax"
 FIELDS = ORDER + (CELL_MAXIMUM,)
 
@@ -322,6 +324,19 @@ def _recorded(path: Path) -> tuple[int | None, dict[str, Any] | None, str | None
     except (TypeError, ValueError):
         provenance = None
     return cells, provenance if isinstance(provenance, dict) else None, None
+
+
+def cell_maximum_for(grid: str | Path, statistics: str | Path) -> Path:
+    """The file that carries each cell's own highest terrain (``elvmax``) for ``grid``: ``statistics`` itself where this
+    module made it, else (a published or native file holds RRFS's twenty fields alone) this module's file for the mesh,
+    kept beside the grid as ``<mesh>.cell_terrain.nc``."""
+    from woof.netcdf_bridge import open_dataset
+    if CELL_MAXIMUM in open_dataset(Path(statistics)).variables:
+        return Path(statistics)
+    grid = Path(grid)
+    own = grid.with_name(grid.name.split(".grid.nc")[0] + ".cell_terrain.nc")
+    ensure(grid, own)
+    return own
 
 
 def superseded(path: str | Path) -> bool:

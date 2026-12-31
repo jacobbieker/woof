@@ -445,6 +445,9 @@ static inline f32s __logf(f32s a) { return f32s(__logf(a.v)); }
 static inline f32s __sinf(f32s a) { return f32s(__sinf(a.v)); }
 static inline f32s __cosf(f32s a) { return f32s(__cosf(a.v)); }
 static inline f32s __tanf(f32s a) { return f32s(__tanf(a.v)); }
+static inline f32s sinpif(f32s a) { return f32s(sinpif(a.v)); }
+static inline f32s cospif(f32s a) { return f32s(cospif(a.v)); }
+static inline f32s lgammaf(f32s a) { return f32s(lgammaf(a.v)); }
 #define WOOF_F32S_SINCOSF(AS) \
   static inline void __sincosf(f32s a, AS f32s* s, AS f32s* c) { *s = f32s(__sinf(a.v)); *c = f32s(__cosf(a.v)); }
 WOOF_F32S_SINCOSF(thread) WOOF_F32S_SINCOSF(device) WOOF_F32S_SINCOSF(threadgroup)

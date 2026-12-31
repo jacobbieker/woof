@@ -640,6 +640,8 @@ MARKER_FILES: dict[str, str] = {
        for name in ("asin", "asinf", "asincos_tbl", "atan", "atan2", "branred", "dla",
                     "exp", "log", "log10", "pow", "sincos", "sincostab", "tan",
                     "uatan_tbl", "utan_tbl")},
+    "tools/rustwx/crates/rw-post/src/severe/sharppy.rs":
+        "tools/rustwx/crates/rw-post/src/severe/sharppy.rs",
 }
 
 
@@ -1322,6 +1324,14 @@ def test_the_sounding_notice_generator_is_idempotent_on_the_tree() -> None:
         assert result.returncode == 0, (
             f"PYTHONHASHSEED={seed}: the sounding notices are not what the generator writes; "
             f"run python tools/update_soundings_license_notice.py\n{result.stderr[-2000:]}")
+
+
+def test_the_notices_of_the_further_crates_are_current() -> None:
+    """14 crates linked into programs the wheels carry (crc and lzma-rust2 in rw_p3, csv in the forcing reader, ...)
+    were in no inventory, so the wheels shipped without their licence texts."""
+    _requires_source_tree()
+    tool = _notice_tool("update_added_crates_license_notice.py")
+    assert tool.main(["--check"]) == 0
 
 
 def test_the_hydro_output_notice_generator_is_current_on_the_tree() -> None:

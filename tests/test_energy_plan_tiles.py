@@ -174,9 +174,10 @@ def test_wales_plan_is_valid(wales):
         assert args[args.index("--out") + 1] == domain.run_dir
         assert spec["parent_frames_glob"] == "runs/parent/run-*/run/wrfout"
         assert spec["physics_overrides"]["applied"] is True
-        assert spec["physics_overrides"]["recipe"] == tiles.LES_PHYSICS_RECIPE
-        assert spec["physics_overrides"]["verified_keys"] == sorted(
-            tiles.LES_PHYSICS_RECIPE)
+        # The wizard's parent runs the drag suite, which a leaf cannot.
+        recipe = {**tiles.LES_PHYSICS_RECIPE, "gwd_opt": 0}
+        assert spec["physics_overrides"]["recipe"] == recipe
+        assert spec["physics_overrides"]["verified_keys"] == sorted(recipe)
         assert spec["history"] == {**spec["history"], "preset": "energy",
                                    "applied": True}
         assert spec["child_levels"]["applied"] is True
@@ -598,10 +599,11 @@ def test_intermediate_tiles_keep_parent_physics_and_full_history(tmp_path,
         spec = json.loads((outdir / domain.config).read_text())
         path = outdir / spec["child_config"]["path"]
         raw = tomllib.loads(path.read_text())
-        assert "output" not in raw
+        assert raw["output"] == {"preset": "full"}
         assert load_history_selection(path).preset == "full"
         assert raw["run"]["km_opt"] == parent_cfg["km_opt"] != 3
         assert raw["run"]["bl_pbl_physics"] == parent_cfg["bl_pbl_physics"]
+        assert raw["run"]["gwd_opt"] == parent_cfg["gwd_opt"] != 0
         assert spec["physics_overrides"]["applied"] is None
         assert spec["physics_overrides"]["recipe"] == {}
         assert spec["history"]["preset"] == "full"
@@ -688,7 +690,7 @@ def test_preset_lost_on_read_back_refuses_the_plan(tmp_path, cover,
 
     monkeypatch.setattr(tiles, "_child_config_text", no_output)
     with pytest.raises(tiles.TilePlanRefusal,
-                       match="preset = 'energy' planned, 'full' read back"):
+                       match="preset = 'energy' planned, 'standard' read back"):
         tiles.build_plan(load_sites(SITES_WALES), outdir=tmp_path / "plan",
                          dx_m=100.0, start=START, hours=6)
 
@@ -756,6 +758,19 @@ def test_tile_toml_header_does_not_claim_restart_evidence(wales):
 def test_tile_overrides(parent_cu, dx, leaf, expected):
     assert tiles.tile_overrides({"cu_physics": parent_cu}, child_dx_m=dx,
                                 leaf=leaf) == expected
+
+
+@pytest.mark.parametrize("drag", [
+    {"gwd_opt": 1}, {"gwd_opt": 3}, {"topo_wind": 1}, {"topo_wind": 2, "gwd_opt": 3}])
+def test_les_leaf_turns_the_parents_terrain_drag_off(drag, monkeypatch):
+    said = []
+    monkeypatch.setattr(tiles, "warn", lambda action, *a, **k: said.append(action))
+    assert tiles.tile_overrides(drag, child_dx_m=100.0, leaf=True) == {
+        **tiles.LES_PHYSICS_RECIPE, **dict.fromkeys(drag, 0)}
+    assert len(said) == 1 and all(f"{key} = {value}" in said[0] for key, value in drag.items())
+    # Boundary-layer tiles keep it.
+    assert tiles.tile_overrides(drag, child_dx_m=300.0, leaf=True) == {}
+    assert tiles.tile_overrides(drag, child_dx_m=500.0, leaf=False) == {}
 
 
 def test_grell_parent_les_leaf_validates(wales):

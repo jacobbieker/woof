@@ -228,7 +228,7 @@ def driver_clouds(state, cfg, atmosphere, fields, *, cldfra_out, qc_out, qi_out)
     import cupy as cp
     from woof.core.rrtmg_legacy import legacy_cloud_fraction_flags
     from woof.core import rrtmgp as _rrtmgp
-    from woof.core.mynn_radiation import (merge_mynn_bl_clouds,
+    from woof.core.mynn_radiation import (merge_mynn_bl_clouds, resolved_cloud_kept,
                                           mynn_bl_cloud_active, phase_elapsed, wrf_itimestep)
     nz, ny, nx = atmosphere["pressure"].shape
     ncol = ny * nx
@@ -297,7 +297,7 @@ def driver_clouds(state, cfg, atmosphere, fields, *, cldfra_out, qc_out, qi_out)
             icloud_bl=getattr(cfg, "icloud_bl", 0),
             itimestep=wrf_itimestep(phase_elapsed(state), cfg.dt),
             bl_mynn_version=getattr(cfg, "bl_mynn_version", "wrf_461"),
-            temperature=t)
+            temperature=t, keep_resolved=resolved_cloud_kept(cfg))
     if int(getattr(cfg, "shcu_physics", 0)) == 5:
         c2, a = _curad.merge_deng_cloud(cf, qc, cldfra_sh=cu["cldfra_sh"],
                                         cw_rad=cu["cw_rad"])

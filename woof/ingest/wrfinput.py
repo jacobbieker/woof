@@ -730,6 +730,11 @@ SUPPORTED_MICROPHYSICS: Mapping[int, str] = MappingProxyType({
     # (QNCLOUD/QNRAIN/QNICE/QNWFA/QNIFA) was refused at the start state
     # under mp_physics = "tempo", so TEMPO could not start from HRRR/RAP.
     900: "TEMPO (woof id; aerosol- and hail-aware)",
+    # WRF v4.8 TEMPO (Registry.EM_COMMON:3095): woof's TEMPO at tempo_v3.0.5
+    # with WRF's tempo_aerosolaware / tempo_hailaware (the namelist door's
+    # mp_physics = 88 row).  The packages are optional, so the inventory is
+    # the run's (active_moisture_inventory).
+    88: "TEMPO (WRF v4.8)",
 })
 
 #: ``mp_physics`` values that are real WRF v4.6.1 packages this port does
@@ -1098,6 +1103,10 @@ def _explicit_wrfinput_dimensions(
     return MappingProxyType(normalized)
 
 
+#: WRF v4.8 TEMPO (mp_physics = 88) inputs accepted only as real.exe writes them, all zero.
+TEMPO_ZERO_ONLY_WRFINPUT = ("QVGRAUPEL",)
+
+
 def active_moisture_inventory(cfg) -> tuple[frozenset[str], frozenset[str]]:
     """Return required/allowed wrfinput moisture names for ``cfg``.
 
@@ -1145,8 +1154,23 @@ def active_moisture_inventory(cfg) -> tuple[frozenset[str], frozenset[str]]:
         by_state = {state: wrf for wrf, state in MOISTURE_MAP.items()}
         species = (named.ice_mass_species + named.moment_species
                    + named.aerosol_species)
+        # WRF v4.8 TEMPO's optional packages (Registry.EM_COMMON:3118-3119): without
+        # tempo_aerosol the file carries no QNCLOUD/QNWFA/QNIFA, without tempo_hail no
+        # QNGRAUPEL/QVGRAUPEL.  On (woof's TEMPO) the inventory is unchanged.
+        if not getattr(cfg, "tempo_aerosolaware", True):
+            species = tuple(s for s in species if s not in ("nc",) + named.aerosol_species)
+        if not getattr(cfg, "tempo_hailaware", True):
+            species = tuple(s for s in species if s not in ("ng", "volg"))
         required = frozenset(BASE_MOISTURE_WRFINPUT + tuple(
             by_state[name] for name in species if name in by_state))
+        if (getattr(cfg, "tempo_version", "") == "v3.0.5"
+                and getattr(cfg, "tempo_hailaware", True)):
+            # WRF v4.8 TEMPO's hail package (mp_physics = 88) writes QVGRAUPEL
+            # (L kg-1).  real.exe writes it as zero; the adapter forms the
+            # volume from graupel mass on the first call, as tempo_main does
+            # for zero graupel number and volume.  A non-zero start is
+            # refused where the file is read (TEMPO_ZERO_ONLY_WRFINPUT).
+            return required, required | frozenset(TEMPO_ZERO_ONLY_WRFINPUT)
         return required, required
     from woof.physics_registry import consumer_row_for_selector
     column = consumer_row_for_selector("microphysics", "column_kernel", mp_physics)
@@ -1542,6 +1566,14 @@ def read_wrfinput(path: str | Path, *, require_complete: bool = True,
             "wif_input_opt=1 with aer_init_opt=1 for the ported monthly "
             "climatology, or remove QNBCA from the supplied wrfinput.")
     present_moisture = set(raw) & ALL_MOISTURE_WRFINPUT
+    for _zero_only in TEMPO_ZERO_ONLY_WRFINPUT:
+        if (_zero_only in raw and _zero_only in allowed_moisture
+                and np.any(np.asarray(raw[_zero_only]) != 0)):
+            raise ConfigurationRefused(
+                f"{path} carries a non-zero {_zero_only}; WRF v4.8 TEMPO's graupel "
+                "volume is formed from graupel mass on the first call here, so a "
+                "cycled or analysed volume would be dropped.  Start from real.exe's "
+                "zero field.")
     extra_moisture = sorted(present_moisture - allowed_moisture)
     if extra_moisture:
         raise ConfigurationRefused(
@@ -1757,8 +1789,9 @@ def _restore_active_moisture(state, raw: Mapping[str, np.ndarray], cfg,
         state.nn[...] = array_module.float32(cfg.wdm6_ccn_conc)
 
     from woof.boundary_fields import HANDOVER_SEEDED_NUMBERS
+    from woof.ingest.handover_numbers import MORRISON_FAMILY_NUMBERS
     if not warm and cfg is not None and int(cfg.mp_physics) in (
-            10, *HANDOVER_SEEDED_NUMBERS):
+            *MORRISON_FAMILY_NUMBERS, *HANDOVER_SEEDED_NUMBERS):
         # A supplied analysis can add condensate after preparation without
         # adding its particle number. Close the restored state before both
         # the RK copies and the first history. Leave the input words intact.
@@ -1768,7 +1801,7 @@ def _restore_active_moisture(state, raw: Mapping[str, np.ndarray], cfg,
             xland = raw.get("XLAND")
             _close_input_numbers(
                 state, cfg, hn, pairs,
-                xland=None if xland is None or int(cfg.mp_physics) == 10
+                xland=None if xland is None or int(cfg.mp_physics) in MORRISON_FAMILY_NUMBERS
                 else np.asarray(xland, dtype=np.float32).reshape(1, *state.qv.shape[1:]))
 
     # DomainState owns RK-beginning copies only for prognostic fields.  Sync
@@ -2067,9 +2100,16 @@ def restore_domain_state(restored: RestoredDomain, cfg, *, scratch_arena=None,
             source = np.asarray(raw[name]).reshape(-1)
             _expect_shape(name, source, (1,))
             setattr(state, name.lower(), cp.float32(source[0]))
+    from woof.static.projection import stored_sinalpha
+    attributes = restored.global_attributes
+    sina = raw["SINALPHA"]
+    if "XLONG" in raw and "STAND_LON" in attributes:
+        sina = stored_sinalpha(
+            sina, raw["XLONG"], map_proj=attributes.get("MAP_PROJ", 0),
+            truelat1=attributes.get("TRUELAT1", 0.0), stand_lon=attributes["STAND_LON"])
     state.set_map_coriolis(
         raw["MAPFAC_M"], raw["MAPFAC_U"], raw["MAPFAC_V"], raw["F"],
-        raw["E"], sina=raw["SINALPHA"], cosa=raw["COSALPHA"],
+        raw["E"], sina=sina, cosa=raw["COSALPHA"],
         msfv_inv=raw.get("MF_VX_INV"))
     warm = getattr(restored, "warm_start", None) is not None
     _restore_active_moisture(state, raw, cfg, cp, warm=warm)
@@ -2351,11 +2391,11 @@ def initialize_wrfinput_physics(state, restored, cfg, *, radiation=None,
         # lakeini runs after the input is read.  The pass above put the file's
         # own XLAND, IVGTYP and SEAICE back on the lake cells real.exe froze,
         # so the land model ran their ice beside the lake columns that hold it.
-        from woof.core.lake import hand_frozen_lakes_to_water
+        from woof.core.lake import hand_frozen_lakes_to_water, runs_as_ice
+        share = driver.fields["xice"].reshape(-1)[lake.indices]
         hand_frozen_lakes_to_water(
             driver.fields, lake.indices,
-            driver.fields["xice"].reshape(-1)[lake.indices]
-            > cp.float32(lake.xice_threshold), lake.iswater)
+            runs_as_ice(driver.fields, lake.indices, share, lake.xice_threshold), lake.iswater)
     if not warm and int(cfg.sf_sfclay_physics) in (2, 4):
         # WRF module_physics_init.F:1324-1325 seeds these diagnostics
         # from the input winds before the first surface-layer call.
@@ -3167,8 +3207,9 @@ def read_wrfbdy(path: str | Path, *, run_seconds: float,
             for name in _linear_export_fields(statement, by_state):
                 layouts[name] = (by_state[name], "bottom_top", "south_north", "west_east")
                 field_names[name] = by_state[name]
-            if int(cfg.mp_physics) in (10, *HANDOVER_SEEDED_NUMBERS) and not WRF_EXACT:
-                from woof.ingest.handover_numbers import handover_number_pairs
+            from woof.ingest.handover_numbers import MORRISON_FAMILY_NUMBERS, handover_number_pairs
+            if (int(cfg.mp_physics) in (*MORRISON_FAMILY_NUMBERS, *HANDOVER_SEEDED_NUMBERS)
+                    and not WRF_EXACT):
                 missing = {n: q for q, n in (
                                *handover_number_pairs(int(cfg.mp_physics), cfg),
                                *(("qg", n) for n in handover_graupel_moments(cfg)))

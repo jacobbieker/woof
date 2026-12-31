@@ -4,23 +4,19 @@ The hex kernels (woof/hex/obs_nudging.cu) are WRF v4.7.1 ERROB and NUDOB with th
 grid.  On a WRF grid whose cells are hex cells, with each report at a mass point (WRF's bilinear weights
 are then (1, 0), hex's barycentric (1, 0, 0)) and the hex squared distance equal to WRF's planar
 (i - ri)^2 + (j - rj)^2 (dx = the hex distance unit), the hex innovations and weights must be WRF's words.
-WRF's fddaobs_nudob_rows does not translate to MSL (it assigns through a conditional thread/device
-lvalue), so the word-for-word comparison runs on CUDA; every backend runs the analytic single-report
-check on a mesh.  All observations are synthetic.
+Every backend runs this comparison and the analytic single-report check on a mesh.  All observations are
+synthetic.
 """
-from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from woof import backend
 from woof.hex import obs_nudging as obs
 
 cp = None
 NX, NY, NZ = 11, 9, 8
 NC = NX * NY
-FDDAOBS = Path(obs.__file__).resolve().parents[1] / "fddaobs"
 
 
 @pytest.fixture(autouse=True)
@@ -37,11 +33,8 @@ def _same_words(a, b) -> bool:
 
 
 def _wrf_module():
-    if backend.active() in backend.FACADE_BACKENDS:
-        pytest.skip("WRF's fddaobs_nudob_rows does not translate to MSL (a conditional thread/device lvalue); "
-                    "the word-for-word comparison runs on CUDA")
-    source = (FDDAOBS / "kernels.cu").read_text() + "\n" + (FDDAOBS / "forecast.cu").read_text()
-    return cp.RawModule(code=source, options=obs.OPTIONS)
+    from woof.fddaobs.forecast import kernel_source
+    return cp.RawModule(code=kernel_source(), options=obs.OPTIONS)
 
 
 def _cfg(**over):
@@ -286,7 +279,7 @@ def test_nudob_weights_and_tendencies_equal_wrf(over):
             rio = cp.asarray(np.array([r["i"] + gx for r in rows], dtype=np.float32))
             rjo = cp.asarray(np.array([r["j"] + gy for r in rows], dtype=np.float32))
             wrf(((NX + 31) // 32, NY, (NZ + 3) // 4), (32, 1, 4), (
-                wrf_t, wrf_s, cp.zeros(1, cp.float32), cp.zeros(1, cp.float32), one,
+                wrf_t, wrf_s, cp.zeros(volume, cp.float32), cp.zeros(volume, cp.float32), one,
                 cp.zeros(NZ, cp.float32), cp.ones(NZ, cp.float32), one, one, rio, rjo,
                 common["rko"], common["timeob"], common["obs"], common["err"], common["nlev"], common["lev"],
                 wpb, wpp, wplane["kpbl"], wh1, wh2, wplane["ht"], wz, cp.zeros(volume, cp.float32),

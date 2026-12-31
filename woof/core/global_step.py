@@ -239,6 +239,10 @@ class GlobalHydrostaticStepper:
             self.fields[name][...]=saved[name]
         self.work['heat'][...]=saved_heat
         cp.cuda.get_current_stream().synchronize()
+        from woof.hip_backend import DirectSteps, supports_graphs
+        if not supports_graphs():
+            self.graph=DirectSteps(self._enqueue)
+            return
         stream=cp.cuda.Stream(non_blocking=True)
         with stream:
             stream.begin_capture()

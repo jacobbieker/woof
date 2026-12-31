@@ -22,8 +22,8 @@ def _block(**corridor):
 def test_a_default_corridor_is_built_as_it_always_was() -> None:
     assert moving_members.mesh_words(_block()) == []
     assert moving_members.corridor_seam_finish(_block()) is None
-    with pytest.raises(MovingCaseError, match="geometry 2 is not built for a corridor case"):
-        moving_members.mesh_words({"mesh": {**_block()["mesh"], "generator": {"geometry": 2}}})
+    # Asked for (1.2.12), geometry 2 keeps the corridor's fixed rings as regions.
+    assert moving_members.mesh_words({"mesh": {**_block()["mesh"], "generator": {"geometry": 2}}})[-2:] == ["--rings", "keep"]
 
 
 def test_the_opt_in_builds_geometry_2_on_the_stepped_rings() -> None:

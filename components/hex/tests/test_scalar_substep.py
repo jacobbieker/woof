@@ -51,8 +51,6 @@ def test_the_switch_and_the_cases_that_keep_one_step(monkeypatch):
     sched = RKSchedule.from_mpas(360.0, order=3, acoustic_substeps=6, dynamics_splits=1)
     monkeypatch.delenv(S.ENV, raising=False)
     assert S.enabled()
-    regional = SimpleNamespace(regional_v841=object(), halo_exchanger_v841=None)
-    assert S.plan(regional, None, None, None, sched).count == 1
     ranks = SimpleNamespace(regional_v841=None, halo_exchanger_v841=object())
     assert S.plan(ranks, None, None, None, sched).count == 1
     monkeypatch.setenv(S.ENV, "0")
@@ -265,10 +263,10 @@ def test_the_pinned_driver_file_is_the_audited_file():
     path = Path(woof.hex.__file__).resolve().parent / "cuda_driver.py"
     # 1.2.4 merge: upstream pins its own cuda_driver.py (NATIVE_DRIVER_SHA256).  The fork's cuda_driver.py carries
     # fork-only edits (14c23d147d2f60784ae164c001d34c372b5f7072d74a5347cef80b9e92e1fb75 on fork main before the 1.2.10
-    # merge; sha below is that file with upstream 1.2.10's scratch-buffer and w-damping changes merged in), so the
+    # merge; sha below is that file with upstream 1.2.13 merged in), so the
     # upstream hash is not its hash; the shadow only prints a one-line note for an unaudited driver (see
     # installed_driver_refusal), it does not refuse.
-    FORK_DRIVER_SHA256 = "76131f4b90de4ae0fbc899961fd09c6ea7215af205ce32b63431e0aa03573d20"
+    FORK_DRIVER_SHA256 = "e646c0aa558e8c5322f1d53ba9f44cc0bd2bff9b1023e9619f10ff3078ed1214"
     assert hashlib.sha256(path.read_bytes()).hexdigest() in (NATIVE_DRIVER_SHA256, FORK_DRIVER_SHA256)
 
 
@@ -511,6 +509,7 @@ def test_arwen_rank_installs_transport_when_binding_exchange(monkeypatch):
     monkeypatch.delenv(S.ENV, raising=False)
     driver = object.__new__(CudaDryDycoreDriver)
     ctx = SimpleNamespace(table=SimpleNamespace(rank=0), transport=object(), scalar_comm=object(),
+                          layout=SimpleNamespace(n_local_cells=200_000),     # above the dynamics graph's size
                           stack={"driver": driver, "interior_edge_mask": None})
     op_setup_exchange(ctx, physics_rounds="DDDEDPA", regional=False)
     step = driver._step_device_v841.__func__

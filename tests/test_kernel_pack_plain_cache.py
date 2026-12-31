@@ -47,12 +47,12 @@ def test_a_tampered_copy_is_never_believed(tmp_path, cache):
     path = _pack(tmp_path)
     kp.read(path, {"nvrtc": [12, 8]})
     (copy,) = cache.glob("*.json")
-    honest = copy.read_bytes()
-    tampered = honest.replace(b'"a": 1', b'"a": 2').replace(b'"a":1', b'"a":2')
-    assert tampered != honest
+    written = copy.read_bytes()
+    tampered = written.replace(b'"a": 1', b'"a": 2').replace(b'"a":1', b'"a":2')
+    assert tampered != written
     copy.write_bytes(tampered)
     assert kp.read(path, {"nvrtc": [12, 8]}) == [{"a": 1}, {"b": "x"}]
-    assert copy.read_bytes() == honest
+    assert copy.read_bytes() == written
 
 
 def test_an_unwritable_cache_still_reads_the_pack(tmp_path, cache):

@@ -129,11 +129,15 @@ def manifest(*, route, session, layout, partitions, mesh, vertical, names, step,
     """Rank 0's manifest at the seal: everything but the ranks' words (taken now, pickled by the writer)."""
     from copy import copy
     from datetime import timedelta
+    from ..restart_fast_path import KEY, mark
     from .moving_v842 import TIME_FORMAT, _manager_state
     frozen = copy(route)
     # The run's cycling hooks and controller hold live objects and play no part in the payload; earlier receipts
-    # are this run's, not the checkpoint's.
+    # and the rolling checkpoints' roster are this run's, not the checkpoint's (a resumed run reads the roster from
+    # its folder).
     frozen.cycling, frozen.control, frozen.checkpoints = None, None, []
+    if hasattr(frozen, '_rolling_files'):
+        frozen._rolling_files = None
     model_seconds = route.offset_seconds + step * dt
     valid = (datetime.strptime(route.origin_time, TIME_FORMAT)
              + timedelta(seconds=model_seconds)).strftime(TIME_FORMAT)
@@ -141,7 +145,7 @@ def manifest(*, route, session, layout, partitions, mesh, vertical, names, step,
                 time_seconds=float(model_seconds), origin_time=route.origin_time, valid_time=valid,
                 route=pickle.dumps(frozen, protocol=5), suite=getattr(session.config, 'suite', None),
                 manager=_manager_state(session), names=list(names), layout=layout, partitions=list(partitions),
-                mesh=mesh, vertical=vertical, n_cells=int(layout.dimensions['nCells']), metadata=metadata)
+                mesh=mesh, vertical=vertical, n_cells=int(layout.dimensions['nCells']), metadata=metadata, **{KEY: mark()})
 
 
 class ShardWriter:

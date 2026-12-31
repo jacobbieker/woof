@@ -24,7 +24,10 @@ def _owner(packages):
 
 
 def test_no_optional_package_adds_nothing():
-    assert _owner(()).produced == rod.PRODUCED
+    owner = _owner(())
+    assert owner.produced == rod.PRODUCED
+    # What the first frame reads (before_write): the constructor sets it, whatever the packages.
+    assert owner.hold_period_totals is False and owner._period_resume == {}
 
 
 @pytest.mark.parametrize("packages, names", [

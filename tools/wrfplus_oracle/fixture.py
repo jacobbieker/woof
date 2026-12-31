@@ -1522,17 +1522,20 @@ def _rp_fold2(L, x, shape, end):
 
 def _rp_record(geom, tr, pe, seed, tl_only=0):
     """rhsph.F90's input.  Every halo wraps the periodic woof field, open
-    and specified axes included: woof's strict slow_geopotential reads the
-    wrapped field wherever a stencil leaves the domain (only the specified
-    order-3/4 x edges do), so WRF then reads the same values.  The u (v)
-    end face keeps woof's own index n on a bounded axis, where woof reads
-    it, and wraps to 0 on a periodic one."""
+    and specified axes included, except ph's x halo outside a specified
+    order-3/4 edge: there it holds the edge column (set_physical_bc3d), as
+    woof's strict slow_geopotential reads it
+    (wrf_phi_field_difference, specified_x4); no other stencil leaves the
+    domain.  The u (v) end face keeps woof's own index n on a bounded axis,
+    where woof reads it, and wraps to 0 on a periodic one."""
     from types import SimpleNamespace as NS
     assert np.all(tr["c1f"] == 1) and not np.any(tr["c2f"]), "oracle needs c1f=1, c2f=0"
     nz, ny, nx = geom.nz, geom.ny, geom.nx
     bx, by = geom.boundary_x, geom.boundary_y
     L = AdvLayout(NS(nz=nz, ny=ny, nx=nx, open_x=0, open_y=0))
     flags = int(not bx) | (int(not by) << 1) | (int(bool(geom.specified)) << 2)
+    held = geom.specified & 1 and geom.order in (3, 4)
+    H = AdvLayout(NS(nz=nz, ny=ny, nx=nx, open_x=int(held), open_y=0))
     if geom.open_x and not geom.specified:
         flags |= (1 << 4) | (1 << 5)
     if geom.open_y and not geom.specified:
@@ -1547,8 +1550,8 @@ def _rp_record(geom, tr, pe, seed, tl_only=0):
     a3 = [L.place3(tr["rph_t"]), L.place3(seed["rph_t"]),
           L.pad3(tr["u"], end=bx), L.pad3(pe["u"], end=bx),
           L.pad3(tr["v"], end=by), L.pad3(pe["v"], end=by),
-          L.pad3(tr["ww"]), L.pad3(pe["ww"]), L.pad3(tr["php"]), L.pad3(pe["php"]),
-          L.pad3(tr["phb"]), L.pad3(tr["w"]), L.pad3(pe["w"])]
+          L.pad3(tr["ww"]), L.pad3(pe["ww"]), H.pad3(tr["php"]), H.pad3(pe["php"]),
+          H.pad3(tr["phb"]), L.pad3(tr["w"]), L.pad3(pe["w"])]
     a2 = [L.pad2(mut), L.pad2(pe["mup"]),
           _rp_pad2(L, _bs_faces(mut, 1, nx), bx), _rp_pad2(L, _bs_faces(pe["mup"], 1, nx), bx),
           _rp_pad2(L, _bs_faces(mut, 0, ny), by), _rp_pad2(L, _bs_faces(pe["mup"], 0, ny), by),

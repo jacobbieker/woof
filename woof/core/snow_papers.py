@@ -7,6 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 import ctypes
 import numpy as np
+from woof import shared_data
 
 TABLE_SHA256 = "0e0a377955e78f6762d6d1a3318d9715fc8fffbd213b9645be88523e1fa2bce8"
 TABLE_WORDS = 283703
@@ -111,7 +112,7 @@ def settings(cfg):
 def _host_spectra():
     """(mu nodes f32[nmu], spectra f32[6,nmu,480,2]) from the packaged asset."""
     import hashlib
-    path = Path(__file__).resolve().parents[1]/"data"/"snow_papers"/"solar_spectra.bin"
+    path = shared_data.path("data/snow_papers")/"solar_spectra.bin"
     blob = path.read_bytes()
     if hashlib.sha256(blob).hexdigest() != SPECTRA_SHA256:
         raise RuntimeError(f"{path.name}: digest differs from the packaged incident spectra")
@@ -263,7 +264,7 @@ def _host_table(ice=DEFAULT_ICE_RI):
     reader.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ptr, ctypes.c_size_t]
     reader.restype = ctypes.c_int32
     name, digest = ICE_TABLES[ice]
-    path = Path(__file__).resolve().parents[1]/"data"/"snow_papers"/name
+    path = shared_data.path("data/snow_papers")/name
     code = reader(str(path).encode(), digest.encode(), values.ctypes.data_as(ptr), values.size)
     _check(library, code, "generated snow optics")
     values.flags.writeable = False
@@ -282,7 +283,7 @@ def _host_dust_rows():
     ptr = ctypes.POINTER(ctypes.c_float)
     reader.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ptr, ctypes.c_size_t]
     reader.restype = ctypes.c_int32
-    path = Path(__file__).resolve().parents[1]/"data"/"snow_papers"/DUST_ROWS_FILE
+    path = shared_data.path("data/snow_papers")/DUST_ROWS_FILE
     code = reader(str(path).encode(), DUST_ROWS_SHA256.encode(), values.ctypes.data_as(ptr), values.size)
     _check(library, code, "generated snow dust rows")
     values.flags.writeable = False
@@ -516,7 +517,7 @@ def lap_settings(cfg):
 
 
 def _lap_data():
-    return Path(__file__).resolve().parents[1]/"data"/"snow_papers"
+    return shared_data.path("data/snow_papers")
 
 
 @lru_cache(maxsize=1)

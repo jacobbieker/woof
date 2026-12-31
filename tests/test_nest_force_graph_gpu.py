@@ -10,11 +10,11 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from conftest import requires_gpu
+from conftest import requires_gpu, requires_graphs
 
 from test_nest_coupler import _DeviceState, _State, _clock, _run
 
-pytestmark = [requires_gpu, pytest.mark.gpu]
+pytestmark = [requires_gpu, requires_graphs, pytest.mark.gpu]
 
 
 @pytest.fixture(autouse=True)

@@ -40,8 +40,9 @@ from woof.config import ConfigurationRefused, RunConfig, validate_run_config
 ROOT = Path(__file__).resolve().parents[1]
 KDIR = ROOT / "woof" / "core" / "kernels"
 #: sha256 of each kernel before the option (golden: the default program)
+# noah.cu's moved with WOOF 1.2.0 (the pin was left behind then).
 BEFORE = {
-    "noah.cu": "3736ba8f07a6ff915255159e6fec8b29a617e76465364d99d276c0795470e17d",
+    "noah.cu": "3ec348981817bad27ebd7f25de61375e7baeab218b363d05c029591362b51bb5",
     "noah_mosaic.cu": "5c09214c29f2c9f6b01bec651281778b8d759facfc6c755cbb9cd02bd7237b00",
 }
 BLOCK = re.compile(r"#ifdef NOAH_LAND_ICE_RAIN_RUNOFF\n.*?#endif\n", re.S)

@@ -114,6 +114,54 @@ def test_parent_terrain_cannot_supply_new_drag_statistics(tmp_path):
     assert not geography.load_child_static_policy(config, _cfg()).own
 
 
+def test_a_derived_child_drops_drag_it_cannot_run(capsys):
+    """The suite's drag made a --parent-terrain child, and one on the LES
+    closure, refuse itself."""
+    from woof.downscale import _on_parent_terrain, child_physics_config
+
+    parent = {"gwd_opt": 3, "topo_wind": 0, "dx": 3000.0}
+    assert _on_parent_terrain(parent)["gwd_opt"] == 0
+    assert "without gwd_opt" in capsys.readouterr().err
+    assert _on_parent_terrain({"gwd_opt": 0}) == {"gwd_opt": 0}
+    assert _on_parent_terrain({"mosaic_lu": 1, "mosaic_soil": 1}) == {"mosaic_lu": 0, "mosaic_soil": 0}
+    assert _on_parent_terrain({"sf_lake_physics": 1})["use_lakedepth"] == 0
+    les, _, _ = child_physics_config(parent, child_dx_m=200.0, requested="parent", les_below_m=250.0)
+    assert (les["bl_pbl_physics"], les["gwd_opt"]) == (0, 0)
+    assert "200 m child runs without gwd_opt = 3" in capsys.readouterr().err
+    child_physics_config({"gwd_opt": 0}, child_dx_m=200.0, requested="parent", les_below_m=250.0)
+    assert "runs without" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("keys, named", [
+    ({"gwd_opt": 3}, "gwd_opt = 3 .*Set gwd_opt = 0.*--child-config"),
+    ({"shcu_physics": 3}, "shcu_physics=3 with bl_pbl_physics=0: set shcu_physics=0.*--child-config"),
+    ({"shcu_physics": 5}, "shcu_physics=5 with bl_pbl_physics=0: set shcu_physics=0.*--child-config"),
+])
+def test_a_setting_that_needs_a_boundary_layer_is_refused_by_name_with_the_way_out(keys, named):
+    """An LES child of a parent with terrain drag or a shallow scheme was refused without the setting's value or remedy."""
+    from woof.config import terrain_drag_refusal
+    from woof.shallow_cumulus import shallow_refusal
+    import re
+
+    if "gwd_opt" in keys:
+        why = terrain_drag_refusal(topo_wind=0, bl_pbl_physics=0, **keys)
+    else:
+        why = shallow_refusal(keys["shcu_physics"], 0, 0, 0)
+    assert re.search(named, why), why
+
+
+def test_a_nest_without_a_boundary_layer_says_which_shared_drag_it_leaves(capsys):
+    from woof.experiment import _leave_unusable_tree_settings_off
+
+    for dom, left in (({"bl_pbl_physics": 0}, True), ({"bl_pbl_physics": 0, "gwd_opt": 3}, False),
+                      ({"bl_pbl_physics": 1}, False)):
+        kw = {"gwd_opt": 3}
+        _leave_unusable_tree_settings_off({}, dom, 2, kw, f"drag-{left}-{len(dom)}.toml")
+        said = capsys.readouterr().err
+        assert kw["gwd_opt"] == (0 if left else 3)
+        assert ("grid_id = 2" in said and "runs without gwd_opt = 3" in said) is left, said
+
+
 def test_missing_drag_dataset_is_named_at_child_admission(tmp_path, monkeypatch):
     selection = GeogSelection.fallback(tmp_path)
     for field in ("terrain", "landuse", "soil_top", "soil_bottom", "greenfrac",

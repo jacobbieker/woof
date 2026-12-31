@@ -77,14 +77,18 @@ def helicity_weights(mesh: Any, cells: np.ndarray, *, owned_cells: int) -> tuple
     return vertex.astype(np.int64), weight.astype(np.float32)
 
 
-def updraft_helicity(w: Any, zgrid: Any, vorticity: Any, vertex: Any, weight: Any, xp: Any = np) -> Any:
+def updraft_helicity(w: Any, zgrid: Any, vorticity: Any, vertex: Any, weight: Any, xp: Any = np,
+                     cyclonic: Any = None) -> Any:
     """2-5 km updraft helicity (m2/s2) of the columns ``w`` and ``zgrid`` (levels+1, columns) hold.
 
-    ``vorticity``: (levels, nVertices).  ``vertex``, ``weight``: :func:`helicity_weights` for the same columns."""
+    ``vorticity``: (levels, nVertices).  ``vertex``, ``weight``: :func:`helicity_weights` for the same columns.  ``cyclonic``: each column's sign of
+    cyclonic rotation, -1 south of the equator (None: north everywhere)."""
 
     zeta = xp.zeros((int(vorticity.shape[0]), int(vertex.shape[0])), dtype=xp.float32)
     for slot in range(int(vertex.shape[1])):
         zeta += weight[:, slot][None, :] * vorticity[:, vertex[:, slot]]
+    if cyclonic is not None:
+        zeta = zeta * cyclonic[None, :]
     above = zgrid - zgrid[0:1]
     bottom = xp.maximum(above[:-1], 2000.0)
     top = xp.minimum(above[1:], 5000.0)
@@ -113,6 +117,10 @@ class DycoreLookSources:
                 raise ValueError("[hex_nests] updraft helicity needs the mesh's vertices and kite areas")
             vertex, weight = helicity_weights(mesh, self.cells_host, owned_cells=self.owned_cells)
             self._helicity = (cp.asarray(vertex), cp.asarray(weight))
+            # A storm turns with its hemisphere: cyclonic vorticity is negative south of the equator (uh_layers.py).
+            # THE BREAKAGE THIS PREVENTS: uh25 read 0 at a storm of 269 m2/s2 over South Africa, so no nest was placed.
+            latitude = np.asarray(mesh.latCell)[:self.owned_cells][self.cells_host]
+            self._cyclonic = cp.asarray(np.where(latitude < 0.0, np.float32(-1.0), np.float32(1.0)))
         self._cape_module = None
         if "cape" in self.needed and cp is not np:
             # Compiled at arm time, so a missing compiler or header fails before step 1.
@@ -202,7 +210,8 @@ class DycoreLookSources:
                 normal_velocity=saved.normal_velocity, rk_step=3).vorticity
         target = self._target("updraft_helicity_max")
         target[self.cells] = updraft_helicity(saved.vertical_velocity[:, self.cells],
-                                              atmosphere.vertical.zgrid[:, self.cells], vorticity, *self._helicity, cp)
+                                              atmosphere.vertical.zgrid[:, self.cells], vorticity, *self._helicity, cp,
+                                              cyclonic=self._cyclonic)
         return target
 
 

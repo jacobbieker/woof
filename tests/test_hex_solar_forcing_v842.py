@@ -128,6 +128,14 @@ def test_a_resumed_run_takes_the_straight_runs_irradiance(tmp_path):
     assert at("2026-06-21_00:00:00", 144 + 6) == at("2026-06-22_00:00:00", 6) != at("2026-06-21_00:00:00", 6)
 
 
+def test_correct_modes_own_sun_is_not_lowered_twice(tmp_path):
+    """RP14's sun is 1361 W m-2, not MPAS's 1370: an absolute series of 1361 leaves it as it is."""
+    session, stop = _session(_csv(tmp_path), "2026-06-22_12:00:00"), 12 * 3600.0
+    session.native.clock_state.elapsed = stop
+    assert sf.call_factor(session, SimpleNamespace(corrections=())) == pytest.approx(1361.0 / 1370.0)
+    assert sf.call_factor(session, SimpleNamespace(corrections=("RP14",))) == pytest.approx(1.0)
+
+
 def test_a_calls_words_are_scaled_as_the_wrf_route_scales_them(tmp_path):
     from woof.core.physics import RadiationResult
     held = sf.variability(_session(_csv(tmp_path), "2026-06-22_12:00:00"))

@@ -543,6 +543,32 @@ def test_every_static_job_of_the_hrrr_recipe_has_a_loader_route():
         assert _loader_route_exists(factory, (name,)), name
 
 
+@pytest.mark.parametrize("mode,fast_libm,mp,option", [
+    ("fast", "1", 50, "-DP3_FAST_F32=1"), ("fast", "1", 52, "-DP3_FAST_F32=1"), ("fast", "0", 50, None),
+    ("fast", "0", 52, "-DP3_FAST_2CAT=1"), ("strict", "1", 50, None), ("strict", "1", 53, "-DP3_NATIVE_GNU239=1")])
+def test_p3_is_compiled_ahead_with_the_options_its_step_uses(monkeypatch, mode, fast_libm, mp, option):
+    """THE BREAKAGE THIS PREVENTS (3.0.20): the plain image was compiled ahead and never used; the image of the run,
+    the largest single compile of a P3 forecast, was made inside the first step."""
+    from woof import numerics
+    from woof.config import P3_VARIANTS
+    from woof.core import p3_device, regional_speed
+
+    monkeypatch.setattr(numerics, "is_strict", lambda: mode == "strict")
+    monkeypatch.setattr(regional_speed, "fast_libm_enabled", lambda: fast_libm == "1")
+    monkeypatch.setattr(kernel_prewarm, "static_modules", lambda _experiment: ("p3_composed",))
+    monkeypatch.setattr(kernel_prewarm, "_inline_jobs", lambda _modules: [])
+    monkeypatch.setattr(kernel_prewarm, "_variant_jobs", lambda *_args: [])
+    compiled = []
+    monkeypatch.setattr(p3_device, "p3_module", lambda options=p3_device.DEFAULT_OPTIONS: compiled.append(options))
+    experiment = SimpleNamespace(domains=[SimpleNamespace(run=SimpleNamespace(mp_physics=mp))] * 2)
+    for _label, factory, args in kernel_prewarm.static_jobs(experiment):
+        factory(*args)
+    package = P3_VARIANTS[mp]
+    assert compiled == [p3_device.forecast_options(package.n_cat, package.three_moment_ice)]
+    extra = [o for o in compiled[0] if o not in p3_device.DEFAULT_OPTIONS]
+    assert (option in extra) if option else extra == []
+
+
 @pytest.mark.parametrize("name,trigger", [("kf", 1), ("kf_trigger2", 2), ("kf_trigger3", 3)])
 def test_kf_prewarm_uses_the_production_trigger_variant(monkeypatch, name, trigger):
     from woof.core import kf
@@ -562,19 +588,20 @@ def test_kf_prewarm_uses_the_production_trigger_variant(monkeypatch, name, trigg
 
 
 def test_parallel_plan_covers_selected_physics_and_code_dependent_shapes():
-    experiment = _hrrr_recipe_experiment()
+    from woof.core.mynn_pbl_gpu import mynn_pbl_defines
+    experiment, mynn = _hrrr_recipe_experiment(), mynn_pbl_defines("gsd_41")       # fast numerics have a text of their own
     jobs = kernel_prewarm.static_jobs(experiment)
     tiers = {(args[0], args[1]) for _, _, args in jobs
              if len(args) == 2 and isinstance(args[1], tuple)}
     assert ("thompson_aerosol_sed", (("THOMPSON_AA_WRF39", 1),)) in tiers
-    assert ("mynn_pbl", (("MYNN_GSD41", 1),)) in tiers
+    assert ("mynn_pbl", mynn) in tiers
     for cfg in [experiment.domains[0].run, *kernel_prewarm.forecast_columns(experiment)]:
         dims = (("GPUWM_SHAPE_NZ", cfg.nz), ("GPUWM_SHAPE_NY", cfg.ny),
                 ("GPUWM_SHAPE_NX", cfg.nx))
         assert ("acoustic", dims) in tiers
         columns = (("GPUWM_SHAPE_NZ", cfg.nz), ("GPUWM_SHAPE_NY", 1),
                    ("GPUWM_SHAPE_NX", cfg.ny * cfg.nx))
-        shaped = ("mynn_pbl", (("MYNN_GSD41", 1),) + columns)
+        shaped = ("mynn_pbl", mynn + columns)
         # A column count whose 80 x (nz + 1) plume offsets pass int32 keeps
         # the generic MYNN tier asserted above: NVRTC 12.9 segfaults on the
         # shaped one (kernel_shape._COLUMN_VECTORS; full CONUS is 1.9 M
@@ -826,6 +853,7 @@ def test_les_nest_column_drops_inflow_perturbation():
 def test_the_booking_variants_the_run_launches_are_warmed(mode):
     """FQ1 (GF) and FQ4 (Noah UA) compile their own units where they are on."""
     from woof import correct_mode
+    from woof.core.gf import wrf_publication
     from woof.config import RunConfig, validate_run_config
     run = validate_run_config(RunConfig(
         nx=8, ny=8, nz=12, dx=3000.0, dy=3000.0, ztop=12000.0, dt=10.0, run_seconds=60.0, moist=True,
@@ -834,7 +862,11 @@ def test_the_booking_variants_the_run_launches_are_warmed(mode):
     experiment = SimpleNamespace(domains=(SimpleNamespace(run=run),))
     labels = {job[0] for job in kernel_prewarm._variant_jobs(experiment, ("gf", "noah_ua"))}
     on = mode == "correct"
-    assert any("GF_DEEP_EVAP_BOOKING=1" in label for label in labels) is on
+    # GF1's closed column books the evaporated rain itself, so FQ1's tier is not launched beside it
+    from woof.core.gf_closed_column import closes_column
+    assert closes_column(run) is (on and not wrf_publication())
+    assert any("GF_CLOSED_BUDGET=1" in label for label in labels) is closes_column(run)
+    assert not any("GF_DEEP_EVAP_BOOKING=1" in label for label in labels)
     # FQ4, FQ8 and FQ9 compose in one unit (woof.core.noah.noah_define_tier)
     assert ("noah_ua[NOAH_SMC_FLOOR_BOOKING=1,NOAH_LAND_ICE_RAIN_RUNOFF=1,"
             "NOAH_SNOW_SERIES_CONDUCTIVITY=1]" in labels) is on
@@ -865,9 +897,10 @@ def test_the_noah_corrections_compose_in_the_warmed_tier(floor, rain, snow):
 
 
 @pytest.mark.parametrize("mode", ["correct", "exact"])
-def test_the_thompson_closure_variants_the_run_launches_are_warmed(mode):
+def test_the_thompson_closure_variants_the_run_launches_are_warmed(monkeypatch, mode):
     """FQ5 compiles the Thompson units with the rain-snow closure define
     where it is on (mp_physics = 8 here)."""
+    monkeypatch.setenv("WOOF_THOMPSON_CLOSED", "0")     # a fast forecast's closed limiter stands in for the closure
     from woof import correct_mode
     from woof.config import RunConfig, validate_run_config
     run = validate_run_config(RunConfig(
@@ -889,6 +922,18 @@ def test_the_thompson_closure_variants_the_run_launches_are_warmed(mode):
     assert not any("THOMPSON_LAMC_UPDATED_RC" in label for label in labels)
 
 
+def test_a_fast_forecast_warms_no_closure_variant_it_never_launches(monkeypatch):
+    """The closed limiter (on by default in a fast forecast) stands in for the rain-snow closure and the warm rime."""
+    from woof.core import thompson_closed
+    monkeypatch.setattr(thompson_closed, "enabled", lambda: True)
+    for mp in (8, 28):
+        experiment = SimpleNamespace(domains=(SimpleNamespace(run=_thompson_run(mp, "correct")),))
+        labels = {job[0] for job in kernel_prewarm._variant_jobs(
+            experiment, ("thompson", "thompson_aerosol_warm", "thompson_aerosol_cold"))}
+        assert not any("CLOSURE" in label or "WARM_RIME" in label for label in labels), labels
+        assert ("thompson_aerosol_warm[THOMPSON_LAMC_UPDATED_RC=1]" in labels) is (mp == 28)
+
+
 def _thompson_run(mp, mode, **extra):
     from woof import correct_mode
     from woof.config import RunConfig, validate_run_config
@@ -898,10 +943,11 @@ def _thompson_run(mp, mode, **extra):
 
 
 @pytest.mark.parametrize("mode", ["correct", "exact"])
-def test_the_thompson_lamc_variant_the_run_launches_is_warmed(mode):
+def test_the_thompson_lamc_variant_the_run_launches_is_warmed(monkeypatch, mode):
     """FQ7 compiles the aerosol warm unit with the lamc define, composed with
     the FQ5 closure define, where it is on (mp_physics = 28 here); the
     closure-only warm unit is then never launched, so it is not warmed."""
+    monkeypatch.setenv("WOOF_THOMPSON_CLOSED", "0")     # a fast forecast's closed limiter stands in for the closure
     experiment = SimpleNamespace(domains=(SimpleNamespace(run=_thompson_run(28, mode)),))
     labels = {job[0] for job in kernel_prewarm._variant_jobs(
         experiment, ("thompson_aerosol_warm", "thompson_aerosol_cold"))}
@@ -916,9 +962,10 @@ def test_the_thompson_lamc_variant_the_run_launches_is_warmed(mode):
 
 
 @pytest.mark.parametrize("mode", ["correct", "exact"])
-def test_the_hail_aware_thompson_warms_the_hail_images_the_run_launches(mode):
+def test_the_hail_aware_thompson_warms_the_hail_images_the_run_launches(monkeypatch, mode):
     """mp_physics = 38 launches thompson_aerosol_launch._hail_module's image,
     so that is what the pre-warm compiles, never the plain unit."""
+    monkeypatch.setenv("WOOF_THOMPSON_CLOSED", "0")     # a fast forecast's closed limiter stands in for the closure
     from woof.core.thompson_aerosol_launch import _hail_module
     experiment = SimpleNamespace(domains=(SimpleNamespace(run=_thompson_run(38, mode)),))
     jobs = kernel_prewarm._variant_jobs(
@@ -974,7 +1021,7 @@ def test_the_mynn_surface_q2_land_cap_variant_the_run_launches_is_warmed(mode):
 @pytest.mark.parametrize("mode", ["correct", "exact"])
 @pytest.mark.parametrize("cu, name, label", [
     (1, "kf", "kf[KF_CAPPED_DOWNDRAFT_RAIN_FLOOR=1]"),
-    (11, "mskf", "mskf[GPUWM_MSKF_NO_AEROSOL=1,KF_CAPPED_DOWNDRAFT_RAIN_FLOOR=1]"),
+    (11, "mskf", "mskf[GPUWM_MSKF_NO_AEROSOL=1,KF_CAPPED_DOWNDRAFT_RAIN_FLOOR=1,KF_CLOSED_HEAT=1]"),
 ])
 def test_the_kf_rain_floor_variants_the_run_launches_are_warmed(monkeypatch, mode, cu, name, label):
     """FQ11 compiles kf.cu and mskf.cu with the capped-downdraft rain floor
@@ -991,6 +1038,7 @@ def test_the_kf_rain_floor_variants_the_run_launches_are_warmed(monkeypatch, mod
         SimpleNamespace(domains=(SimpleNamespace(run=run),)))}
     on = mode == "correct"
     assert labels == ({label} if on else {label.replace(",KF_CAPPED_DOWNDRAFT_RAIN_FLOOR=1", "")
+                                          .replace(",KF_CLOSED_HEAT=1", "")
                                           .replace("[KF_CAPPED_DOWNDRAFT_RAIN_FLOOR=1]", "")})
 
 
@@ -1010,7 +1058,7 @@ def test_the_kf_rain_floor_tier_follows_each_trigger_units_domains(monkeypatch):
     experiment = SimpleNamespace(domains=(SimpleNamespace(run=run(1, "correct")),
                                           SimpleNamespace(run=run(2, "exact"))))
     jobs = {job[0]: job[2] for job in kernel_prewarm.static_jobs(experiment)}
-    assert jobs == {"kf": (1, False), "kf[KF_CAPPED_DOWNDRAFT_RAIN_FLOOR=1]": (1, True),
+    assert jobs == {"kf": (1, False), "kf[KF_CAPPED_DOWNDRAFT_RAIN_FLOOR=1]": (1, True, True),
                     "kf_trigger2": (2, False)}
 
 
@@ -1082,3 +1130,92 @@ def test_prewarm_column_steps_a_synthetic_fire_run(monkeypatch):
 
     monkeypatch.setattr(static_sfire, "load_fire_static", bundle)
     run_column(forecast_column_config(run))
+
+
+@pytest.mark.parametrize("settings, unit, tier", [
+    ({"h_mom_adv_order": 3}, "advection", (("GPUWM_HORDER", 3),)),
+    ({"h_mom_adv_order": 0}, "advection", (("GPUWM_NO_HADV", 1),)),
+    ({"scalar_adv_opt": 4}, "advection", (("GPUWM_WENO_SCALAR", 1),)),
+    ({"scalar_adv_opt": 4}, "pd_advection", (("GPUWM_WENO_SCALAR", 1),)),
+    ({"chem_sets": "tracer_test", "chem_adv_opt": 3}, "advection", (("GPUWM_WENO_SCALAR", 1),)),
+    ({"chem_sets": "tracer_test", "chem_adv_opt": 4}, "pd_advection", (("GPUWM_WENO_SCALAR", 1),)),
+    ({"tracer_opt": 2, "tracer_adv_opt": 3}, "advection", (("GPUWM_WENO_SCALAR", 1),)),
+    ({"tracer_opt": 2, "tracer_adv_opt": 4}, "pd_advection", (("GPUWM_WENO_SCALAR", 1),)),
+    ({"km_opt": 2, "tke_adv_opt": 3}, "advection", (("GPUWM_WENO_SCALAR", 1),)),
+    ({"km_opt": 5, "tke_adv_opt": 4}, "pd_advection", (("GPUWM_WENO_SCALAR", 1),)),
+])
+def test_the_transport_kernels_of_a_chosen_order_are_in_the_static_plan(settings, unit, tier):
+    """A plan that names another transport kernel than the run's leaves the first step to compile it."""
+    run = SimpleNamespace(h_sca_adv_order=5, **settings)
+    jobs = kernel_prewarm._variant_jobs(SimpleNamespace(domains=[SimpleNamespace(run=run)]), {"advection", "pd_advection"})
+    assert (unit, tier) in {args[:2] for _label, _factory, args in jobs}
+
+
+@pytest.mark.parametrize("settings", [
+    {}, {"chem_adv_opt": 4}, {"tracer_adv_opt": 4}, {"km_opt": 4, "tke_adv_opt": 4}])
+def test_an_array_the_run_does_not_carry_adds_no_transport_kernel(settings):
+    """The option of an absent array launches nothing, so its kernel would be compiled for no step."""
+    run = SimpleNamespace(h_sca_adv_order=5, **settings)
+    jobs = kernel_prewarm._variant_jobs(SimpleNamespace(domains=[SimpleNamespace(run=run)]), {"advection", "pd_advection"})
+    assert (("GPUWM_WENO_SCALAR", 1),) not in {args[1] for _label, _factory, args in jobs}
+
+
+def test_the_child_compiles_what_the_forecast_of_its_configuration_loads(monkeypatch, tmp_path):
+    """THE BREAKAGE THIS PREVENTS (Iowa at 3 km, HRRR recipe, 3.0.20, no ready-made kernels): the process ``woof go``
+    starts beside its fetch compiled the ordinary MYNN and RUC units under a plan of another name; the forecast, which
+    takes WOOF-ArWen+ at its door, compiled its own texts again in its first step."""
+    from test_arwen_plus import CASE
+
+    from woof import kernel_plan, numerics
+    from woof.core import arwen_plus
+    from woof.experiment import load_experiment
+
+    config = tmp_path / "case.toml"
+    config.write_text(CASE, encoding="utf-8")
+    monkeypatch.setenv("GPUWM_NUMERICS", "fast")
+    monkeypatch.setattr(numerics, "_mode", "fast")
+    monkeypatch.setattr("woof.forecast_gpu.kernel_device_gap", lambda: None)
+    monkeypatch.setattr(kernel_prewarm, "_report_pack", lambda: None)
+    monkeypatch.setattr(kernel_plan, "default_tag_text", lambda argv=None: " ".join(arwen_plus.plan_words()))
+
+    def seen(experiment):
+        return (kernel_prewarm.plan_tag(experiment), arwen_plus.on("ARWEN_PLUS_LAND"),
+                {args for _label, _factory, args in kernel_prewarm.static_jobs(experiment, columns=True)
+                 if args[0] == "mynn_pbl"})
+
+    # The forecast at its door ...
+    monkeypatch.setenv("WOOF_FAST_DEFAULTS", "1")
+    monkeypatch.setenv("WOOF_REGIONAL_FAST_LIBM", "1")          # off by default on Metal
+    monkeypatch.delenv(arwen_plus.ENV, raising=False)
+    experiment = load_experiment(config)
+    with arwen_plus.environment_scope():
+        arwen_plus.validate_experiment(experiment)
+        forecast = seen(experiment)
+    assert forecast[1] and any(("ARWEN_PLUS_MYNN", 1) in args[1] for args in forecast[2] if len(args) == 2)
+    # ... and the process that compiles ahead of it.
+    child = []
+    monkeypatch.setattr(kernel_prewarm, "warm_static",
+                        lambda exp, **_: child.append(seen(exp)) or {"errors": {}})
+    with arwen_plus.environment_scope():
+        assert arwen_plus.ENV not in __import__("os").environ
+        assert kernel_prewarm.main([str(config)]) == 0
+    assert child == [forecast]
+
+
+def test_the_static_plan_names_the_texts_the_mynn_launcher_loads(monkeypatch):
+    """In fast numerics the launcher compiles with MYNN_FAST_MATH (and ARWEN_PLUS_MYNN); the static plan named the units
+    without either, so a cold first run compiled them for nothing and its own inside the first step."""
+    from woof import numerics
+    from woof.core import mynn_pbl_gpu
+
+    monkeypatch.setenv("GPUWM_NUMERICS", "fast")
+    monkeypatch.setattr(numerics, "_mode", "fast")
+    monkeypatch.setenv("WOOF_FAST_DEFAULTS", "1")
+    monkeypatch.setenv("WOOF_REGIONAL_FAST_LIBM", "1")          # off by default on Metal
+    loaded = []
+    monkeypatch.setattr(mynn_pbl_gpu, "get_kernel_int_defines",
+                        lambda module, func, defines, shape=None: loaded.append((module, tuple(defines))))
+    mynn_pbl_gpu.mynn_pbl_kernel("mym_level2_columns", bl_mynn_version="gsd_41")
+    assert ("MYNN_FAST_MATH", 1) in loaded[0][1]
+    planned = {args for _label, _factory, args in kernel_prewarm.static_jobs(_hrrr_recipe_experiment())}
+    assert loaded[0] in planned

@@ -91,6 +91,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
+from woof import shared_data
 from woof.tables import table_errors
 
 #: Environment override for the table root (byte-identical mirrors only:
@@ -279,7 +280,7 @@ FORTRAN_ITABCOLL_SHA256 = (
 
 def packaged_p3_table_root() -> Path:
     """The in-package canonical P3 table directory."""
-    return Path(__file__).resolve().parent.parent / "data" / "p3" / "tables"
+    return shared_data.path("data/p3/tables")
 
 
 def p3_table_root() -> str:

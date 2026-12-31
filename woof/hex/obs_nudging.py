@@ -51,7 +51,7 @@ the kernel file too):
   nudging.
 * **Tendencies.** WRF's coupled tendency (mu/msf, c1h mu + c2h) is the rate
   coefficient * weight * tfaci, added at the IAU seat through the same coupling
-  as grid nudging (:meth:`woof.hex.nudging.HexNudging.couple`).
+  as grid nudging (:meth:`woof.hex.fdda_nudging.HexNudging.couple`).
 * **Clock.** The hex step is WRF's step: xtime is the step's start, ktau the
   step index (obs_ionf counts hex steps).  Hex steps are fixed, so an adaptive
   or local time step is refused by name.
@@ -508,7 +508,7 @@ def _admit_reach(cp, required: int) -> None:
 class HexObsNudging:
     """WRF observation nudging on hex cell columns, added at the IAU seat.
 
-    ``add`` has the held-forcing signature of woof.hex.iau_native / woof.hex.nudging;
+    ``add`` has the held-forcing signature of woof.hex.iau_native / woof.hex.fdda_nudging;
     ``step_tendencies`` runs one WRF fddaobs call and returns the per-cell
     tendencies (du, dv in m s-2, dtheta in K s-1, dqv in kg kg-1 s-1).
     """
@@ -664,7 +664,7 @@ class HexObsNudging:
 
     # -- model fields --------------------------------------------------------
     def _reconstruct(self, normal_velocity):
-        from .nudging import HexNudging
+        from .fdda_nudging import HexNudging
 
         return HexNudging._reconstruct(self, normal_velocity)
 
@@ -672,7 +672,7 @@ class HexObsNudging:
         cp = self.cp
         key = ("obs-theta", cp.cuda.Device().id)
         if key not in _MODULES:
-            # forecast.cu pack_fields' theta_m conversion (woof.hex.nudging), and fddaobs_pack's theta - 300.
+            # forecast.cu pack_fields' theta_m conversion (woof.hex.fdda_nudging), and fddaobs_pack's theta - 300.
             _MODULES[key] = cp.ElementwiseKernel(
                 "float32 theta_m, float32 qv", "float32 theta, float32 tb",
                 "theta = theta_m/(1.f+(461.6f/287.f)*qv); tb = theta-300.f;", "hex_obs_nudging_theta")
@@ -733,7 +733,7 @@ class HexObsNudging:
             rho_edge: Any, normal_velocity: Any, state: Any, theta_m: Any = None, **_unused: Any) -> None:
         """This step's observation-nudging tendencies onto the held physics tendencies (in place).
 
-        ``theta_m`` is the suite route's saved theta_m (as for woof.hex.nudging); the column route derives it
+        ``theta_m`` is the suite route's saved theta_m (as for woof.hex.fdda_nudging); the column route derives it
         from the state.
         """
         cp = self.cp
@@ -746,7 +746,7 @@ class HexObsNudging:
             time_seconds=start, theta_m=theta_m, qv=state.scalars[self.index_qv], normal_velocity=normal_velocity,
             pressure_base=atmosphere.reference.pressure_base,
             pressure_perturbation=atmosphere.saved.pressure_perturbation, surface=self.surface())
-        from .nudging import HexNudging
+        from .fdda_nudging import HexNudging
 
         cache = self.cache if driver is None else driver.cache
         HexNudging.couple(self, tend, held=held, rho_zz=state.rho, theta_m=theta_m, scalars=state.scalars,
@@ -767,7 +767,7 @@ class HexObsNudging:
                          if key.startswith("obs_") or key in ("max_obs", "fdda_start", "fdda_end")},
             "distance": f"great-circle on the mesh sphere, in {DISTANCE_UNIT_M:g} m units (rindx = obs_rinxy)",
             "kernels": "woof/fddaobs kernels.cu (timewt, fddaobs_vif) and forecast.cu (fddaobs_clock), "
-                       "woof/hex/obs_nudging.cu (ERROB, NUDOB on cells); coupling woof.hex.nudging.HexNudging.couple",
+                       "woof/hex/obs_nudging.cu (ERROB, NUDOB on cells); coupling woof.hex.fdda_nudging.HexNudging.couple",
             "seat": "held physics tendencies after the coupling, before the dynamics (the IAU seat)",
             "identity": self.identity, "calls": self.calls, "forced_steps": self.forced_steps,
             "first_time_seconds": self.first_time, "last_time_seconds": self.last_time,
