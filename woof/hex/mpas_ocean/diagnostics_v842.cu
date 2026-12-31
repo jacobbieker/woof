@@ -47,14 +47,16 @@ typedef float rk;
 #endif
 
 #define GRAVITY C(9.80616)            // mpas_constants gravity
-// -1e34 is a default-real literal in ocn_diagnostic_solve's sentinels:
+// -1e34 and -9.e30 are default-real literals in ocn_diagnostic_solve's sentinels:
 // binary32 (its RKIND 8 word the binary32 word widened) as the routines
 // compile verbatim, binary64 in MPAS's double build, which promotes the
 // default real (-fdefault-real-8)
 #ifdef MPAS_DEFAULT_REAL8
 #define SENTINEL_DEFAULT C(-1e34)
+#define NO_SURFACE_LAYER C(-9.e30)
 #else
 #define SENTINEL_DEFAULT ((rk)-1e34f)
+#define NO_SURFACE_LAYER ((rk)-9.e30f)
 #endif
 
 __device__ __forceinline__ int diag_thread() { return blockIdx.x * blockDim.x + threadIdx.x; }
@@ -438,7 +440,7 @@ extern "C" __global__ void ocn_diag_kpp_cells_v842(
     const rk *tr = tracers + iCell * nl * nTracers;
     rk *out = tracersSurfaceLayerValue + iCell * nTracers;
     rk sum = C(0.0), rSurfaceLayer = C(0.0);
-    indexSurfaceLayerDepth[iCell] = (rk)-9.e30f;
+    indexSurfaceLayerDepth[iCell] = NO_SURFACE_LAYER;
     for (int k = 0; k < top; ++k) {
         sum = A(sum, h[k]);
         rSurfaceLayer = (rk)top;

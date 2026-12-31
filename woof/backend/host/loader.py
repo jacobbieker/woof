@@ -37,6 +37,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import threading
 from functools import lru_cache
 from pathlib import Path
@@ -54,6 +55,9 @@ INCLUDE = HERE / "include"
 OPT_FLAGS = ("-O2",)
 CXX_FLAGS = ("-std=c++17", "-fPIC", "-ffp-contract=off", "-fno-fast-math", "-fno-math-errno",
              "-fwrapv", "-fno-strict-aliasing", "-w")
+#: A unit's own names win over the process's.  Without it the kernels ``advance`` and ``step`` were glibc's old
+#: regular-expression functions of those names, and the launch never returned.  A Mac library binds its own already.
+LINK_FLAGS = () if sys.platform == "darwin" else ("-Wl,-Bsymbolic",)
 ENV_CACHE = "WOOF_HOST_CACHE"
 ENV_THREADS = "WOOF_HOST_THREADS"
 
@@ -70,6 +74,8 @@ _KERNEL = re.compile(r"\b__woof_kernel__\b")
 _STDINT_TYPEDEF = re.compile(
     r"\btypedef\s+(?:(?:un)?signed\s+)?(?:long\s+long|long|int|short|char)(?:\s+int)?\s+"
     r"u?int(?:8|16|32|64)_t\s*;")
+#: An unroll hint with no loop under it: NVRTC ignores it, clang refuses the unit (MYNN 4.8.0).
+_LOOSE_UNROLL = re.compile(r"^[ \t]*#[ \t]*pragma[ \t]+unroll\b[^\n]*\n(?!\s*(?:for|while|do|#)\b|\s*#)", re.M)
 _UNIT_BEGIN = "#pragma woof_host_unit_begin"
 
 
@@ -180,6 +186,19 @@ def rewrite_extern_shared(text: str) -> str:
     worker's dynamic shared buffer, 64-byte aligned."""
     return _EXTERN_SHARED.sub(
         lambda m: f"{m.group(2)} *const {m.group(3)} = ({m.group(2)} *)__woof_dynamic_shared();", text)
+
+
+def _overloaded_kernels(unit: str, names: list[str]) -> tuple[str, dict[str, str]]:
+    """The unit with each kernel that shares its name with a device function renamed, and those new names.
+
+    ``&name`` of an overloaded name has no one type, so the launchers below would not compile."""
+    renamed = {}
+    for name in names:
+        if len(re.findall(rf"\bvoid\s+{name}\s*\(", unit)) > 1:
+            unit, count = re.subn(rf"(\b__woof_kernel__\s+void\s+){name}(\s*\()", rf"\g<1>{name}__kernel\2", unit)
+            if count == 1:
+                renamed[name] = f"{name}__kernel"
+    return unit, renamed
 
 
 def _kernel_names(unit: str) -> list[str]:
@@ -320,7 +339,7 @@ class HostModule:
         expressions = tuple(str(e) for e in (name_expressions or ()))
         key = hashlib.sha256("\0".join((
             source, repr(defines), repr(include_dirs), *(_tree_digest(d) for d in include_dirs),
-            RT_HEADER.read_text(), _compiler_identity(), " ".join(CXX_FLAGS + _opt_flags()),
+            RT_HEADER.read_text(), _compiler_identity(), " ".join(CXX_FLAGS + _opt_flags() + LINK_FLAGS),
             repr(expressions))).encode()).hexdigest()[:24]
         cache = _cache_dir()
         cache.mkdir(parents=True, exist_ok=True)
@@ -358,24 +377,27 @@ class HostModule:
             raise CompileError(str(exc)) from None
         unit = rewrite_extern_shared(unit)
         unit = _STDINT_TYPEDEF.sub("", unit)
+        unit = _LOOSE_UNROLL.sub("\n", unit)   # the line stays, for the compiler's line numbers
         names = _kernel_names(unit)
+        unit, renamed = _overloaded_kernels(unit, names)
         fibers = bool(_BARRIER.search(unit))
         kernels = {}
         tail = ["\n// ---- woof host launchers ----\n"]
         for i, expr in enumerate([*names, *expressions]):
             ident = f"{i}_{_sanitize(expr)[:40]}"
             kernels[expr] = ident
+            symbol = renamed.get(expr, expr)
             tail.append(f'extern "C" int __woof_launch_{ident}(const woof_host::Launch *L, void **argv)'
-                        f" {{ return woof_host::launch(&{expr}, L, argv); }}\n"
+                        f" {{ return woof_host::launch(&{symbol}, L, argv); }}\n"
                         f'extern "C" const char *__woof_sig_{ident}()'
-                        f" {{ return woof_host::signature(&{expr}); }}\n")
+                        f" {{ return woof_host::signature(&{symbol}); }}\n")
         full = "#define __woof_kernel__\n" + head + unit + "".join(tail)
         cpp = so.with_name(f"{so.stem}.{os.getpid()}.cpp")
         cpp.write_text(full, encoding="utf-8")
         tmp = so.with_name(f"{so.stem}.{os.getpid()}.tmp.so")
         rt = runtime()
         cmd = [cxx, *_opt_flags(), *CXX_FLAGS, "-shared", "-Wno-unknown-pragmas", str(cpp), "-o", str(tmp),
-               str(rt), f"-Wl,-rpath,{rt.parent}", "-lm"]
+               str(rt), f"-Wl,-rpath,{rt.parent}", *LINK_FLAGS, "-lm"]
         done = subprocess.run(cmd, capture_output=True, text=True)
         if done.returncode != 0:
             errors = [ln for ln in done.stderr.splitlines() if "error" in ln][:20] or \

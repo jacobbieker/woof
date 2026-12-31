@@ -58,7 +58,8 @@ class RadtranRun:
         from woof.core.swint import calendar_scalars
         julian, xtime, gmt = calendar_scalars(self.start_time, elapsed_seconds)
         cz = solar_geometry_device(julian, xtime, gmt, cp.asarray(self.latitude), cp.asarray(self.longitude),
-                                   generation=generation)[1]
+                                   generation=generation,
+                                   year=(self.start_time + timedelta(seconds=float(elapsed_seconds))).year)[1]
         return np.asarray(cp.asnumpy(cz), dtype=np.float64)
 
     def run(self, driver, state, cfg, atmosphere) -> None:

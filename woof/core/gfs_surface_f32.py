@@ -27,7 +27,7 @@ _NSST_CU = Path(__file__).resolve().parent.parent / "ocean" / "nsst" / "nsst.cu"
 
 _SFC_F32_MODS: dict[tuple[int, bool], object] = {}
 _SFC_RESET_MODS: dict[int, object] = {}
-_NSST_F32_MODS: dict[tuple[int, bool], object] = {}
+_NSST_F32_MODS: dict[tuple[int, bool, str], object] = {}
 _FPVS_F32_CACHE: dict[int, object] = {}
 
 
@@ -305,7 +305,8 @@ class GfsSurfaceF32:
 # Pure-FP32 NSST (float* pointers directly into the FP32 pool, float fpvs table, 0 FP64 arithmetic)
 # ---------------------------------------------------------------------------------------------------
 def _build_nsst_f32_source(fast_fwd: bool = False) -> str:
-    src = _NSST_CU.read_text(encoding="utf-8")
+    from woof.ocean.nsst import in_mode
+    src = in_mode(_NSST_CU.read_text(encoding="utf-8"))
     # Replace double pointer/table interfaces and casts in nsst_point/nsst_pass with float
     w = "the NSST pointer and scalar types"
     src = _must_replace(src, "const double* __restrict__ tb", "const float* __restrict__ tb", w)
@@ -427,7 +428,8 @@ extern "C" __global__ void gfs_nsst_pass_box_f32(
 def _nsst_f32_module(fast_fwd: bool = False):
     import cupy as cp
     dev = int(cp.cuda.Device().id)
-    key = (dev, bool(fast_fwd))
+    from woof.physics_repairs import process_mode
+    key = (dev, bool(fast_fwd), process_mode())
     mod = _NSST_F32_MODS.get(key)
     if mod is None:
         code = _build_nsst_f32_source(fast_fwd=bool(fast_fwd))

@@ -7,19 +7,27 @@ from functools import lru_cache
 from pathlib import Path
 import hashlib,json
 import numpy as np
+from woof.core.device_cache import module_cache
 from woof.core.fast_sbm_contract import (CUDA_OPTIONS,FLAG_FIELDS,TABLE_ORDER,
                                         EXTRA_TABLES,STATE_FIELDS,corrected_flags)
 
 KERNEL_DIR=Path(__file__).parent/"kernels"
 DATA=Path(__file__).parents[1]/"data/fast_sbm"
 
-@lru_cache(maxsize=None)
+@module_cache(maxsize=None)
 def module(device):
     import cupy as cp
     from woof import nvrtc_ptx_cache as compiler
+    from woof.core.kernels import fast_fix_text
+    from woof.core.pass_bound import bounded
     options=CUDA_OPTIONS+(f"-I{KERNEL_DIR}",)
+    source=(KERNEL_DIR/"fast_sbm.cu").read_text()
+    column='#include "fast_sbm_column.cuh"\n'
+    text=(KERNEL_DIR/"fast_sbm_column.cuh").read_text()
+    if bounded(text)!=text:
+        source=source.replace(column,bounded(text)+"\n")
     with cp.cuda.Device(device):
-        ptx,_=compiler.compile_using_nvrtc((KERNEL_DIR/"fast_sbm.cu").read_text(),
+        ptx,_=compiler.compile_using_nvrtc(fast_fix_text("fast_sbm")+source,
                                          options,None,"fast_sbm.cu")
         result=cp.cuda.function.Module()
         result.load(ptx.encode() if isinstance(ptx,str) else ptx)

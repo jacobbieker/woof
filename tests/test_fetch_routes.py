@@ -346,15 +346,36 @@ def test_aigfs_is_nomads_only_and_says_why_the_s3_copy_is_not_a_mirror():
     assert "subCentre" in route.host_note
 
 
-def test_aigfs_plans_its_declared_same_cycle_gdas_donor():
+@pytest.mark.parametrize("source", ["aigfs", "aigefs", "hafs-a", "hafs-b"])
+def test_a_land_surface_donor_is_the_gfs_analysis_by_its_index(source):
+    """The GDAS file these routes took posts from + 6 h 48 min, three hours
+    after AIGFS's first lead, so "latest" was an older run, and all 470 MB of
+    it moved for a few surface records.  GFS f000 is out from + 3 h 31 min."""
     plan = fetch_routes.resolve_request(
-        "aigfs", cycle=datetime(2026, 8, 17, 0), hours=6)
+        source, cycle=datetime(2026, 8, 17, 0), hours=6,
+        source_parameters="STORM=09l" if source.startswith("hafs") else None)
     assert len(plan.donors) == 1
     donor = plan.donors[0]
-    assert donor.source == "gdas"
+    assert donor.source == "gfs"
     assert donor.leads == (0,)
     assert donor.cycle == datetime(2026, 8, 17, 0)
     assert donor.role == "physical_analysis_surface_data"
+    assert fetch_routes.posting_for(source).streams
+    # The donor's own first lead is due before the source's.
+    from woof import source_posting
+    assert source_posting.expected_at("gfs", donor.cycle, 0) < (
+        source_posting.expected_at(source, donor.cycle, 0))
+    from woof.record_index import select_ncep
+    published = [("PRMSL", "mean sea level"), ("HGT", "500 mb"), ("HGT", "surface"), ("TMP", "surface"),
+                 ("TSOIL", "0-0.1 m below ground"), ("SOILW", "0-0.1 m below ground"),
+                 ("SOILL", "0-0.1 m below ground"), ("WEASD", "surface"), ("SNOD", "surface"),
+                 ("TMP", "2 m above ground"), ("SPFH", "2 m above ground"), ("LAND", "surface"),
+                 ("ICEC", "surface"), ("PRES", "surface"), ("ICETK", "surface")]
+    index = "\n".join(f"{n}:{n * 100}:d=2026081700:{var}:{level}:anl:"
+                      for n, (var, level) in enumerate(published)).encode()
+    ranges, _ = select_ncep(index, donor.records["select"], len(published) * 100)
+    assert [published[offset // 100] for offset, _length in ranges] == [
+        published[n] for n in (2, 3, 4, 5, 7, 8, 10, 11, 12, 14)]
 
 
 def test_ecmwf_open_data_stamps_the_full_cycle_and_an_unpadded_lead():
@@ -447,12 +468,12 @@ def test_the_step0_object_is_priced_as_one_more_object_of_its_kind():
     first = download_budget.download_estimate(request)
     later = download_budget.download_estimate(
         dict(request, forecast_start_hour=12))
-    # Each estimate also carries the same cycle's GFS f000 ICEC record, the
+    # Each estimate also carries the same cycle's GFS f000 sea-ice records, the
     # declared sea-ice donor (AIFS publishes no sea-ice field), once: taken
     # by the .idx (fix/ecmwf-record-subset), not the whole 513 MB object.
     assert (first["objects"], later["objects"]) == (3, 4)
     aifs_object = later["bytes"] - first["bytes"]
-    assert aifs_object and first["bytes"] == 2 * aifs_object + 101_000
+    assert aifs_object and first["bytes"] == 2 * aifs_object + 225_000
 
 
 def test_only_producers_with_step0_statics_declare_them():
@@ -482,12 +503,12 @@ def test_only_producers_with_step0_statics_declare_them():
                           "hrrr-prs", "met-office-global", "narr"]
 
 
-def test_icon_eu_expands_125_field_objects_a_lead_plus_four_invariants():
+def test_icon_eu_expands_132_field_objects_a_lead_plus_four_invariants():
     plan = fetch_routes.resolve_request(
         "icon-eu", cycle=datetime(2026, 8, 17, 0), hours=6)
-    # 125 field objects at each of 7 leads, FR_LAND and HSURF, and the
-    # native grid's CLAT and CLON: 125 x 7 + 4.
-    assert len(plan.objects) == 879
+    # 132 field objects at each of 7 leads, FR_LAND and HSURF, and the
+    # native grid's CLAT and CLON: 132 x 7 + 4.
+    assert len(plan.objects) == 928
     by_url = {obj.url: obj.relpath for obj in plan.objects}
     base = "https://opendata.dwd.de/weather/nwp/v1/m/icon-eu/p"
     run = "r/2026-08-17T00:00/s"
@@ -548,7 +569,7 @@ def test_icon_d2_expands_model_levels_and_all_height_interfaces():
     # 10 fields x 65 model levels + 8 single-level + 9 T_SO + 8 W_SO
     # per lead, then 66 height interfaces and five other invariants.
     assert plan.leads == (0, 1, 2, 3)
-    assert len(plan.objects) == 675 * 4 + 71
+    assert len(plan.objects) == 675 * 4 + 72
     by_url = {obj.url: obj.relpath for obj in plan.objects}
     urls = set(by_url)
     base = "https://opendata.dwd.de/weather/nwp/v1/m/icon-d2/p"
@@ -582,13 +603,12 @@ def test_icon_d2_aliases_resolve_to_its_route():
         assert fetch_routes.route_for(alias).source_id == "icon-d2"
 
 
-def test_gem_gdps_expands_174_a_lead_with_analysis_only_invariants():
+def test_gem_gdps_expands_175_a_lead_with_analysis_only_invariants():
     plan = fetch_routes.resolve_request(
         "gem-gdps", cycle=datetime(2026, 8, 16, 0), hours=3)
-    # 174 state files at each of two leads, plus the two analysis-only
-    # invariants and the terrain supplement, all at PT000H: 351 -- the
-    # exact count the GEM staging lane fetched.
-    assert len(plan.objects) == 351
+    # 176 state files at each of two leads, plus the two analysis-only
+    # invariants and the terrain supplement, all at PT000H.
+    assert len(plan.objects) == 355
     urls = {obj.url for obj in plan.objects}
     stem = "https://dd.weather.gc.ca/20260816/WXO-DD/model_gdps/15km/00"
     assert (f"{stem}/000/20260816T00Z_MSC_GDPS_AirTemp_IsbL-0850_"
@@ -624,7 +644,7 @@ def test_a_gdps_window_past_f000_takes_its_analysis_invariants_from_pt000h():
     plan = fetch_routes.resolve_request(
         "gem-gdps", cycle=datetime(2026, 8, 16, 0), hours=3, start_hour=12)
     assert plan.leads == (12, 15)
-    assert len(plan.objects) == 351
+    assert len(plan.objects) == 355
     stem = "https://dd.weather.gc.ca/20260816/WXO-DD/model_gdps/15km/00"
     urls = {obj.url for obj in plan.objects}
     for name in ("LandWaterProportion_Sfc", "SeaIceFraction_Sfc",
@@ -971,7 +991,7 @@ def test_the_handoff_binds_a_donor_that_was_fetched(tmp_path):
     fetch_routes.run_plan(plan, out=tmp_path,
                           downloader=_fake_downloader([]),
                           progress=lambda *_: None)
-    donor = tmp_path / "donor-gdas" / "gdas.t00z.pgrb2.0p25.f000"
+    donor = tmp_path / "donor-gfs" / "gfs.t00z.pgrb2.0p25.f000.records.grib2"
     donor.parent.mkdir(parents=True, exist_ok=True)
     donor.write_bytes(_grib())
     _, command = fetch_routes.write_handoff(
@@ -1306,8 +1326,8 @@ def test_v1_keys_spell_the_run_colon_and_the_remote_levels():
     assert "p/T_SO/lvt1/106/lv1/0.0/r/2026-10-11T18:00/s/PT000H00M.grib2" in keys
     assert "p/W_SO/lvt1/106/lv1/0.01/r/2026-10-11T18:00/s/PT000H00M.grib2" in keys
     assert "p/T_SO/lvt1/106/lv1/14.58/r/2026-10-11T18:00/s/PT003H00M.grib2" in keys
-    # 116 objects a lead (90 pressure, 9 single, 17 soil) and four invariants.
-    assert len(plan.objects) == 2 * 116 + 4
+    # 124 objects a lead (90 pressure, 17 single, 17 soil) and four invariants.
+    assert len(plan.objects) == 2 * 124 + 4
     # The local `local` names are flat and colon-free, one per object.
     assert len({obj.relpath for obj in plan.objects}) == len(plan.objects)
     assert not any(":" in obj.relpath or "/" in obj.relpath for obj in plan.objects)
@@ -1334,7 +1354,7 @@ def test_a_whole_mirror_run_is_listed_then_fetched_with_its_receipts(tmp_path):
     assert all(url.startswith("https://data.source.coop/bkr/icon/icon/p/")
                for url in seen)
     assert payload["endpoints"]["run_listing"] == {
-        "endpoint": "source-coop", "directories": 120,
+        "endpoint": "source-coop", "directories": 128,
         "objects": len(plan.objects), "complete": True}
     assert payload["attribution"] == "Source: Deutscher Wetterdienst (DWD), CC BY 4.0"
     assert any("holds run 2026-10-08T00:00 whole" in line for line in lines)
@@ -1356,7 +1376,7 @@ def test_a_part_run_on_the_mirror_is_refused_naming_what_is_missing(tmp_path):
                               lister=_held(plan, drop=gone),
                               progress=lambda *_: None)
     text = str(refusal.value)
-    assert "holds run 2026-10-08T00:00 only in part: 4 of 236" in text
+    assert "holds run 2026-10-08T00:00 only in part: 4 of 252" in text
     assert "missing by field: HSURF 1, FI 3" in text
     for key in gone:
         assert key in text
@@ -1371,7 +1391,7 @@ def test_a_run_the_mirror_has_not_copied_is_refused_as_not_held(tmp_path):
                               lister=_held(plan, drop=[o.key for o in plan.objects]),
                               progress=lambda *_: None)
     text = str(refusal.value)
-    assert "holds none of the 236 requested objects of run 2026-10-10T00:00" in text
+    assert "holds none of the 252 requested objects of run 2026-10-10T00:00" in text
     assert "has not copied this one" in text
     assert "dwd keeps about 27 h" in text
 

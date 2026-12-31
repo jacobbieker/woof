@@ -31,7 +31,7 @@ for mode in (0, 1):
     atm["p_interface"] = cp.asarray(big["psfc"], dtype=cp.float32)[None]
     cfg = SimpleNamespace(dx=3000.0, fractional_seaice=mode, sf_surface_physics=3, isfflx=1, spp_pbl=0,
                           sf_mynn_sfcflux_land=0, sf_mynn_sfcflux_water=1, shalwater_z0=0)
-    owner = SimpleNamespace(fields=f, spp_patterns={})
+    owner = SimpleNamespace(fields=f, spp_patterns={}, cell_spacing=lambda cfg: cfg.dx)
     ice = cp.zeros(f["xland"].shape, dtype=cp.bool_)
     call = lambda: PhysicsDriver._run_mynnsfc_b66187f(owner, atm, cfg, itimestep=50,
         ice_params=SimpleNamespace(xice_threshold=0.02 if mode else 0.5), ice_component=ice, carriers=True)

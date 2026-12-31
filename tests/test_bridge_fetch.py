@@ -28,6 +28,11 @@ import zipfile
 
 import pytest
 
+try:  # A test here changes sys.platform; CuPy's path finder reads it once, at its first import in the process.
+    import cuda.pathfinder  # noqa: F401
+except ImportError:
+    pass
+
 from woof import bridge_assets, bridges
 
 # CuPy's library loader chooses its platform when it is first imported. The tests below change sys.platform, so it is
@@ -933,10 +938,10 @@ def test_an_unsupported_platform_is_told_so_and_sent_to_the_build(
         monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(bridge_assets.sys, "platform", "darwin")
     monkeypatch.setattr(bridge_assets.platform_module, "machine",
-                        lambda: "arm64")
+                        lambda: "x86_64")
     assert bridge_assets.fetch_bridges_main(_args(dest=str(tmp_path))) == 2
     out = capsys.readouterr().out
-    assert "darwin/arm64" in out
+    assert "darwin/x86_64" in out
     assert "build the artifacts from a clone" in out
     assert not bridge_assets.staging_available()
 
@@ -1115,7 +1120,7 @@ def test_the_cli_dispatches_fetch_bridges_for_real(monkeypatch, capsys,
 
     monkeypatch.setattr(bridge_assets.sys, "platform", "darwin")
     monkeypatch.setattr(bridge_assets.platform_module, "machine",
-                        lambda: "arm64")
+                        lambda: "x86_64")
     assert main(["fetch-bridges", "--dest", str(tmp_path)]) == 2
     assert "no bundle is published for" in capsys.readouterr().out
 

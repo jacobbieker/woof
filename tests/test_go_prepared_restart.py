@@ -208,6 +208,27 @@ def test_prepared_dry_run_replays_real_parser_and_preserves_config(tmp_path, cap
     assert "verify prepared bundle -> restore" in out and "fetch ->" not in out
     assert not (tmp_path / "unused").exists() and config.read_bytes() == before
 
+
+@pytest.mark.parametrize("earlier", [False, True])
+def test_a_dry_run_refuses_a_start_the_forecast_would_refuse(tmp_path, capsys, earlier):
+    """A start prepared by an earlier version passed the dry run, and the forecast then refused it."""
+    from woof.experiment import load_experiment
+    from woof.physics_compat import single_domain_physics_selection
+    config = case(tmp_path, source="gfs")
+    prepared = _single_domain_bundle(tmp_path / "prepared")
+    proof = json.loads((prepared / "proof.json").read_text())
+    proof["physics"] = json.loads(json.dumps(single_domain_physics_selection(load_experiment(config).root.run)))
+    if earlier:         # what 3.0.20's registry said of the moisture transport
+        proof["physics"]["registry_physics"]["parts"]["parameters.moist_adv_opt"] = "0" * 64
+    (prepared / "proof.json").write_text(json.dumps(proof))
+    (tmp_path / "namelist.wps").write_text("&share /\n")
+    code = main(["go", str(config), "--prepared-root", str(prepared), "--wps-namelist", str(tmp_path / "namelist.wps"),
+                 "--outdir", str(tmp_path / "unused"), "--products", "none", "--dry-run"])
+    said = capsys.readouterr()
+    assert code == (2 if earlier else 0), said.err
+    assert ("moist_adv_opt (changed)" in said.err and f"Next: woof go {config} without --prepared-root" in said.err) is earlier
+
+
 @pytest.mark.parametrize("damage", ["source", "child missing"])
 def test_public_prepared_launch_retains_strict_child_source_and_identity_checks(
         tmp_path, monkeypatch, capsys, no_preparation, damage):
@@ -400,3 +421,21 @@ def test_chain_summary_prefers_an_unstamped_run_where_one_exists(tmp_path):
     summary = runplan._chain_summary(chain)
     assert summary["forecast_root"] == str(chain / "run")
     assert summary["status"] == "PASS"
+
+
+@pytest.mark.parametrize("writer,old", [("1.2.10", True), ("1.2.11", True), (None, True), ("3.0.20", True),
+                                        ("1.2.12", False), ("3.1.0", False), ("0+unknown", False)])
+def test_a_start_of_an_earlier_release_is_refused_at_the_front_door(tmp_path, writer, old):
+    """A 1.2.10 start passed every check of 1.2.13 and ran."""
+    prepared = _tree_bundle(tmp_path / "prepared", domains=2)
+    header = {"identity": {}, "content_sha256": "0" * 64,
+              **({} if writer is None else {"writer": {"gpuwm_version": writer}})}
+    cache = prepared / "hierarchy-artifacts" / "domains" / "d02" / "prepared-cache"
+    cache.mkdir(parents=True)
+    (cache / "header.json").write_text(json.dumps(header))
+    bundle = {"document": prepared / "proof.json"}
+    if not old:
+        go_cli._refuse_start_of_earlier_release(bundle, "run.toml")
+        return
+    with pytest.raises(go_cli.GoRefusal, match="woof go run.toml --prepare-only"):
+        go_cli._refuse_start_of_earlier_release(bundle, "run.toml")

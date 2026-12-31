@@ -586,7 +586,7 @@ def test_lakeini_from_the_bound_state_is_wrf_lakeini_from_the_same_source(monkey
            "snow": grid(initial["snow"]), "xice": grid(initial["xice"]), "xicem": grid(initial["xice"]),
            "xland": grid(initial["xland"]), "ivgtyp": grid(initial["ivgtyp"]), "lakemask": grid(LAKES)}
     degrees = np.degrees(lat.astype(np.float64)).astype(np.float32)
-    state, _ = lake_state.initialize_surface(
+    state, _, _ = lake_state.initialize_surface(
         wrf, SimpleNamespace(lake_state_source="era5"), valid_time=datetime(2022, 11, 17, 12),
         latitude=grid(np.degrees(lat.astype(np.float64))), longitude=grid(np.degrees(lon.astype(np.float64))))
     assert state is not None

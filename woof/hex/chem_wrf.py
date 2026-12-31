@@ -263,10 +263,6 @@ def emission_switches(name, block):
                 raise ValueError(f"wrf_chem {key} = {value}: set {name!r} answers {sorted(answered) or 'none'}")
         out[key] = value
     return out
-    if not sources:
-        raise ValueError(f"wrf_chem {[k for k, v in on.items() if v]} asks for input chemistry, and set "
-                         f"{name!r} declares no boundary source for its rows")
-    return sources
 
 
 def load_table(raw):

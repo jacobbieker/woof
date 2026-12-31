@@ -850,7 +850,8 @@ use rw_mpas::mesh::gridread::read_grid_generators;
 /// The `--cull-parent` route: cut a limited-area mesh from a global parent.
 ///
 /// `--region` is a Shape row -- `{"kind": "polygon", "vertices_deg": [...]}`,
-/// `cap` or `lat_lon_box` -- the same rows a resolution spec's regions carry.
+/// `cap` or `lat_lon_box` -- the same rows a resolution spec's regions carry -- or a channel
+/// between two parallels, `{"kind": "channel", "lat_deg": [-23.4, 23.4]}`.
 /// A new region is a JSON row, never a code path.
 fn cull_region(args: &Args, parent: &str) -> Result<String, String> {
     for named in [
@@ -880,7 +881,7 @@ fn cull_region(args: &Args, parent: &str) -> Result<String, String> {
     let region = args.get("region").ok_or_else(|| {
         format!(
             "--cull-parent needs --region SHAPE.json naming the piece to keep: a \
-             cap, lat_lon_box or polygon row, e.g. \
+             cap, lat_lon_box, polygon or channel row, e.g. \
              {{\"kind\": \"polygon\", \"vertices_deg\": [[50,-129],[50,-65],[20,-65],[20,-129]]}}\n\n{}",
             usage()
         )
@@ -891,10 +892,10 @@ fn cull_region(args: &Args, parent: &str) -> Result<String, String> {
         .into();
     let text = std::fs::read_to_string(region)
         .map_err(|e| format!("cannot read the region row {region}: {e}"))?;
-    let shape: rw_mpas::mesh::Shape = serde_json::from_str(&text).map_err(|e| {
+    let shape = rw_mpas::mesh::cull::CullRegion::from_json(&text).map_err(|e| {
         format!(
             "the region row {region} is not a Shape: {e}. A row is \
-             {{\"kind\": \"cap\"|\"lat_lon_box\"|\"polygon\", ...}}"
+             {{\"kind\": \"cap\"|\"lat_lon_box\"|\"polygon\"|\"channel\", ...}}"
         )
     })?;
     if out.exists() {
@@ -926,7 +927,7 @@ fn cull_region(args: &Args, parent: &str) -> Result<String, String> {
     if let Some(digest) = args.get("cull-parent-sha256") {
         rw_mpas::mesh::cull::declare_parent_sha256(Path::new(parent), digest).map_err(|e| e.to_string())?;
     }
-    let receipt = rw_mpas::mesh::cull::cull_file_marked_on(
+    let receipt = rw_mpas::mesh::cull::cull_region_marked_on(
         Path::new(parent),
         &shape,
         &out,

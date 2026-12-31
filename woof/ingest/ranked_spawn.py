@@ -36,32 +36,51 @@ def _static_window(fields, cfg, window):
     }
 
 
-def _clamp_moments(slabs, specs):
-    """Use the whole field's rounding bound and count only owned cells."""
-    report = {}
+def _moment_extrema(state):
+    """``{moment: (minimum, largest magnitude)}`` of one window."""
+    out = {}
     for name in POSITIVE_DEFINITE_MOMENTS:
-        fields = [getattr(slab.state, name, None) for slab in slabs]
-        if fields[0] is None:
-            continue
-        minima, peaks = [], []
-        for value in fields:
+        value = getattr(state, name, None)
+        if value is not None:
             with value.device:
-                minima.append(float(value.min()))
-                peaks.append(float(abs(value).max()))
-        minimum, peak = min(minima), max(peaks)
+                out[name] = (float(value.min()), float(abs(value).max()))
+    return out
+
+
+def _clamp_window(state, spec, extrema, report):
+    """Zero one window's undershoots under the whole field's rounding bound
+    (``extrema``: every window's), counting owned cells into ``report``."""
+    for name, (minimum, peak) in extrema.items():
         if minimum >= 0.0:
             continue
+        value = getattr(state, name)
         tolerance = positive_definite_clamp_tolerance(peak)
-        cells = 0
-        for value, spec in zip(fields, specs):
-            with value.device:
-                mask = (value < 0.0) & (value >= -tolerance)
-                owned = spec.interior_in_tile("mass")
-                cells += int(mask[(...,) + owned].sum())
-                value[mask] = 0.0
+        with value.device:
+            mask = (value < 0.0) & (value >= -tolerance)
+            cells = int(mask[(...,) + spec.interior_in_tile("mass")].sum())
+            value[mask] = 0.0
         if cells:
-            report[name] = dict(cells=cells, tolerance=tolerance, peak=peak,
-                                reference_peak=peak, most_negative=minimum)
+            row = report.setdefault(name, dict(
+                cells=0, tolerance=tolerance, peak=peak,
+                reference_peak=peak, most_negative=minimum))
+            row["cells"] += cells
+
+
+def _join_extrema(rows):
+    out = {}
+    for row in rows:
+        for name, (minimum, peak) in row.items():
+            low, high = out.get(name, (minimum, peak))
+            out[name] = (min(low, minimum), max(high, peak))
+    return out
+
+
+def _clamp_moments(slabs, specs):
+    """Use the whole field's rounding bound and count only owned cells."""
+    extrema = _join_extrema(_moment_extrema(slab.state) for slab in slabs)
+    report = {}
+    for slab, spec in zip(slabs, specs):
+        _clamp_window(slab.state, spec, extrema, report)
     return report
 
 
@@ -112,12 +131,12 @@ def fit_birth_cut(cfg, gid, options, admission, reprice):
     import cupy as cp
 
     from woof.core.devices import fit_split_cut
-    from woof.core.devices_memory import birth_need_bytes
+    from woof.core.devices_memory import birth_minimum_bytes, birth_need_bytes
 
     admitted = admission.get("shares")
     if reprice is None or (options.shares is not None and admitted is None):
         return options, admission
-    need, free = birth_need_bytes(admission), {}
+    need, free, least = birth_need_bytes(admission), {}, birth_minimum_bytes(admission)
     for card in need:
         with cp.cuda.Device(card):
             free[card] = int(card_free_bytes())
@@ -133,6 +152,11 @@ def fit_birth_cut(cfg, gid, options, admission, reprice):
                               for c in need) + ")", flush=True)
         return fitted, admission
     row = {**reprice(fitted), "shares": list(fitted.shares)}
+    if (all(least[card] <= free[card] for card in least)
+            and any(size > free[card] for card, size in birth_minimum_bytes(row).items())):
+        # The cut in hand runs here and the reweighted one does not.
+        return (options if admitted is None
+                else replace(options, shares=tuple(admitted))), admission
     print(f"[devices] d{gid:02d} birth: the "
           + ("even cut" if admitted is None else f"admitted cut {list(admitted)}") + " needs "
           + ", ".join(f"card {c} {size_text(need[c])} ({size_text(free[c])} free)" for c in need)
@@ -167,9 +191,10 @@ def materialize_ranked_spawn(child_dc, parent_node, *, static_fields,
         raise SpawnInitRefusal(
             f"d{gid:02d} spawn needs halo {decision.halo}, above the admitted "
             f"halo {admission['halo']}; leave this grid resident or lower its acoustic reach")
-    card_admission = []
-    from woof.core.devices_memory import birth_need_bytes
-    for card, need in birth_need_bytes(admission).items():
+    card_admission, short_cards = [], []
+    from woof.core.devices_memory import birth_minimum_bytes, birth_need_bytes
+    full = birth_need_bytes(admission)
+    for card, need in birth_minimum_bytes(admission).items():
         with cp.cuda.Device(card):
             free = card_free_bytes()
         if free < need:
@@ -177,7 +202,10 @@ def materialize_ranked_spawn(child_dc, parent_node, *, static_fields,
                 f"d{gid:02d} spawn on card {card} needs {size_text(need)} "
                 f"and only {size_text(free)} is free; choose cards with more "
                 "available memory or reduce the spawned footprint")
-        card_admission.append(dict(card=card, need_bytes=need, free_bytes=free))
+        if free < full[card]:
+            short_cards.append(card)
+        card_admission.append(dict(card=card, need_bytes=full[card], minimum_bytes=need,
+                                   free_bytes=free))
     specs = streaming.ranked_specs(cfg, options, halo=decision.halo)
     fields = static_fields["static_fields"]
     devices = options.device_ids()
@@ -248,7 +276,8 @@ def materialize_ranked_spawn(child_dc, parent_node, *, static_fields,
                     static_fields=fields, positive_definite_clamp=clamped)
     preparer.publish(child, child_dc, parent_node)
     bundle = SimpleNamespace(store=store, geography=geography, scalars=scalars,
-                             template=template, boundaries=None, devices=options)
+                             template=template, boundaries=None, devices=options,
+                             short_cards=tuple(short_cards))
     birth = (bundle, decision, tuple(slab.state for slab in slabs))
     births = getattr(preparer, "ranked_births", None)
     if births is not None:

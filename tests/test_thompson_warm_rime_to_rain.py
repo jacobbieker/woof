@@ -52,14 +52,14 @@ DEFINE = "THOMPSON_WARM_RIME_TO_RAIN"
 #: Each unit: (blocks, sha256 of the unit with them removed, which is the
 #: unit's source before the correction).
 UNITS = {
-    "thompson.cu": (1, "0eab875d9757311f1bbed3b66b28e067535e1eec8fd30bdbb93d8e05ee746042"),
+    "thompson.cu": (1, "3b730dafb0a2263503249f7b3fc2c9cce8954b6750adc0d601a02e4f91f610b5"),
     # Two: the WRF 3.9 / hail-aware network's, and the v4.6.1 level body's
     # (after the shared header's frozen block: the header is assembled ahead
     # of the module's defines, so it carries none).
-    "thompson_aerosol_warm.cu": (2, "6339fdd602cdf97b86ac2219e90c7d8ef7880872bf11d69c672633ff8767b467"),
+    "thompson_aerosol_warm.cu": (2, "895587b36437fcbbd8d636a4576579b84931789147ef38e4111ffd0a45c21d6a"),
     "thompson_classic.cu": (1, "fb2b28c86cbda0092a0dfb63b0de363de3e1da5a22c53dbba7aab1a967790582"),
     "thompson_fork.cu": (1, "3f3c7f12faa3f42d125b442c6ee72906c70baf642e55c66ca9a7c1f3f2fed4be"),
-    "thompson_column_generated.cuh": (1, "739a44fb3c4826ab031a516d4194884b8ca67ca837b8aef1a98d36737da30c2a"),
+    "thompson_column_generated.cuh": (1, "bcb032d479c11c0b6f090f1643130605f8fcf0b433c1b1f571c9d5e7adbcc295"),
 }
 
 

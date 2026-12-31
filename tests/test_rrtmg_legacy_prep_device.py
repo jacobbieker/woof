@@ -175,7 +175,9 @@ def test_preflight_and_numpy_minmax():
         expected = np.where(cmp(a,b), a,b)
         expected[np.isnan(a)] = a[np.isnan(a)]
         expected[np.isnan(b)] = b[np.isnan(b)]
-        np.testing.assert_array_equal(actual.view(np.uint32), expected.view(np.uint32))
+        tie = (a == 0) & (b == 0)       # 0 against -0: x86 NumPy returns b, ARM NumPy orders the signs
+        assert (actual[tie] == 0).all()
+        np.testing.assert_array_equal(actual[~tie].view(np.uint32), expected[~tie].view(np.uint32))
     for _ in range(2):
         dev.gpu_preflight(force=True)
         frames = dev.gpu_local_frame_bytes()
@@ -383,3 +385,11 @@ def test_ssib_four_albedos_reach_the_device_engine_bitwise():
         broken = device_kwargs(kw); broken['spectral_albedo'] = bad
         with pytest.raises(ValueError,match='four spectral albedos'):
             dev.swrad_prep_batch_device(**broken)
+
+
+@pytest.mark.parametrize("zero", [0.0, -0.0])
+def test_the_first_use_check_takes_either_zero(monkeypatch, zero):
+    """NumPy's maximum(0, -0) is -0 on x86 and +0 on ARM; the check compares the card with either."""
+    pytest.importorskip("cupy")
+    monkeypatch.setattr(dev.np, "maximum", lambda a, b: np.float32(zero))
+    dev.gpu_preflight(force=True)

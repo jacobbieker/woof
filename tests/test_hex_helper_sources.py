@@ -13,13 +13,13 @@ REPO = Path(__file__).resolve().parents[1]
 RUST = REPO / "rust"
 
 #: Every file of the three crates: host-prep and physics-tables from gpuwm_hex-0.4.14.tar.gz, ugwp-oro from
-#: gpuwm_hex-0.8.0.tar.gz (rust/PROVENANCE.md).
+#: gpuwm_hex-0.8.0.tar.gz (rust/PROVENANCE.md); own_atan.rs is this project's.
 VENDORED = {
     "host-prep": ("Cargo.lock", "Cargo.toml", "README.md", "src/main.rs"),
     "physics-tables": (".gitignore", "Cargo.lock", "Cargo.toml", "src/bin/ruc_table_decode.rs",
                        "src/bin/rw_mpas_rrtmg_lw_tables.rs", "src/bin/rw_mpas_rrtmg_sw_tables.rs",
                        "src/bin/table_decode.rs", "src/bin/table_schema.rs", "src/bin/tempo_table_compute.rs",
-                       "src/bin/tempo_table_init.rs", "src/lookup_decode.rs", "src/own_gamma.rs",
+                       "src/bin/tempo_table_init.rs", "src/lookup_decode.rs", "src/own_atan.rs", "src/own_gamma.rs",
                        "src/rrtmg_sw_tables.rs"),
     "ugwp-oro": ("Cargo.lock", "Cargo.toml", "src/main.rs", "tests/box_place.rs", "tests/large_scale.rs"),
 }

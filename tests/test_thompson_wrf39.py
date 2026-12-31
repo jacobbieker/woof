@@ -135,6 +135,8 @@ def test_a_missing_fork_table_set_is_refused_with_the_build_command(
     def unavailable(*args):
         raise FileNotFoundError("GNU Fortran is unavailable for this control")
     monkeypatch.setattr(thompson_fork_assets, "_build_source", unavailable)
+    # A card (the host tier's too) would make the set itself; this control has none.
+    monkeypatch.setattr(thompson_fork_assets, "_make_on_card", lambda *a: "no card in this control")
     # The published route is a real download once a release carries the
     # set (2.8.7 on); this control is about the refusal, not the network.
     monkeypatch.setenv(thompson_fork_assets.FORK_RELEASE_BASE_ENV, "")
@@ -211,7 +213,9 @@ V461_STRIPPED_SHA256 = {
     "thompson_aerosol_state.cu":
         "a3684f1d40d790e8d63633b2312d037aabc9f4e609930410c85a1038c0fbfe15",
     "thompson_aerosol_sed.cu":
-        "f276c8443fc981d1c29c3b17eb10e657195a80d79c14337e98c7dd1ad932a306",
+        # 2026-12-21: only the comment on mp=8's droplet number moved.  Previously f276c8443fc981d1.
+        # 2026-12-23: the fast-only bound on the droplets that freeze last (THOMPSON_AA_COUNTS_ITS_DROPS). Previously 39146296ea6173fa.
+        "bd628f2793239df866e2758f7977ec6254b6d443d27846d62e0a47b519a97a10",
 }
 
 

@@ -95,6 +95,9 @@ def test_capture_retains_more_than_256_descriptor_tables():
         pytest.skip("no CUDA device")
     if not available:
         pytest.skip("no CUDA device")
+    from woof.hip_backend import supports_graphs
+    if not supports_graphs():
+        pytest.skip("this backend records no CUDA graph")
 
     from woof.hex.cuda_solve_region_v841 import SolveRegionKernels
 

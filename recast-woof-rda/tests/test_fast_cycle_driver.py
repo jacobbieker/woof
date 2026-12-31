@@ -339,7 +339,7 @@ def test_status_json_failed_state_passes_word_guard(tmp_path):
     t0 = dt.datetime(2026, 12, 6, 19, 0, tzinfo=dt.timezone.utc)
     W.write_status_files(
         tmp_path, "c_20261206T1900Z", t0, "failed", {},
-        {"radar_z": 100, "radar_vr": 50, "radar_wind_profile_obs": 25, "asos": 10},
+        {"radar_z": 100, "radar_vr": 50, "asos": 10},
         "National hourly analysis (2026-12-06 18:00Z)",
         done=False,
         public_label="Rapid-Update Forecast",
@@ -358,7 +358,7 @@ def test_midrun_failure_writes_failed_status_and_cleans_shm(tmp_path):
     grid = tmp_path / "g.nc"; grid.write_bytes(b"x")
     static = tmp_path / "s.nc"; static.write_bytes(b"x")
     mrows = tmp_path / "rows.json"; mrows.write_text("{}")
-    lbc_dir = tmp_path / "lbc"; lbc_dir.mkdir(); (lbc_dir / "lbc.2026-12-06_18.00.00.nc").write_bytes(b"x")
+    lbc_dir = tmp_path / "lbc"; lbc_dir.mkdir(); [(lbc_dir / f"lbc.2026-12-06_{h}.00.00.nc").write_bytes(b"x") for h in range(18, 22)]
     init_nc = tmp_path / "init.nc"
     with nc.Dataset(str(init_nc), "w") as ds:
         ds.createDimension("Time", 1)
@@ -373,8 +373,10 @@ def test_midrun_failure_writes_failed_status_and_cleans_shm(tmp_path):
     obs_dir = tmp_path / "obs"
     for wn in ("w30_1800_1830Z", "w30_1830_1900Z"):
         wd = obs_dir / wn; wd.mkdir(parents=True)
-        (wd / "radar_z.nc4").write_bytes(b"x")
-        (wd / "radar_vr.nc4").write_bytes(b"x")
+        for name in ("radar_z.nc4", "radar_vr.nc4"):
+            with nc.Dataset(wd / name, "w") as ds:
+                ds.createDimension("n", 1)
+                ds.createGroup("MetaData").createVariable("dateTime", "i8", ("n",))[:] = int(dt.datetime(2026, 12, 6, 18, 30, tzinfo=dt.timezone.utc).timestamp())
     (obs_dir / "surface_obs_20261206_19Z.nc4").write_bytes(b"x")
     out_dir = tmp_path / "out_fail"
     cid = "c_20261206T1900Z"
@@ -475,3 +477,37 @@ def test_sweep_orphaned_shm_spares_a_held_lock_naming_a_dead_pid(tmp_path):
         assert run.is_dir() and lock_p.is_file()
     assert sorted(W.sweep_orphaned_shm(tmp_path)) == sorted([run.name, lock_p.name])
     assert list(tmp_path.iterdir()) == []
+
+
+def test_every_temperature_map_of_a_cycle_has_the_scale_of_all_its_hours(tmp_path):
+    import datetime as dt
+
+    import netCDF4 as nc
+    import numpy as np
+
+    from woof_rda.engines.fast.cycle_driver import temperature_scale_of_the_cycle
+
+    t0 = dt.datetime(2026, 1, 5, 18, tzinfo=dt.timezone.utc)
+    with nc.Dataset(tmp_path / "grid.nc", "w") as g:
+        g.createDimension("nCells", 3)
+        g.createVariable("latCell", "f8", ("nCells",))[:] = np.radians([30.0, 31.0, 50.0])
+        g.createVariable("lonCell", "f8", ("nCells",))[:] = np.radians([278.0, 279.0, 279.0])
+
+    def frame(folder, lead, fahrenheit):
+        folder.mkdir(exist_ok=True)
+        with nc.Dataset(folder / f"history.{t0 + dt.timedelta(minutes=lead):%Y-%m-%d_%H.%M.%S}.nc", "w") as g:
+            g.createDimension("Time", 1)
+            g.createDimension("nCells", 3)
+            g.createVariable("t2m", "f4", ("Time", "nCells"))[:] = [[(f - 32) / 1.8 + 273.15 for f in fahrenheit]]
+
+    def scale(*folders):
+        return temperature_scale_of_the_cycle(folders, tmp_path / "grid.nc", (-84.0, -80.0, 28.0, 33.0), t0, (0, 60, 120))
+
+    fc, ctrl = tmp_path / "fc", tmp_path / "ctrl"
+    assert scale(fc, ctrl) is None
+    frame(fc, 0, (71.0, 77.0, -40.0))                         # the cell outside the map does not count
+    assert scale(fc) == "2m_temperature=60:100:1"
+    frame(fc, 120, (28.0, 60.0, -40.0))                       # a later hour colder than the first
+    assert scale(fc, ctrl) == "2m_temperature=20:80:1"
+    frame(ctrl, 60, (30.0, 84.0, -40.0))
+    assert scale(fc, ctrl) == scale(ctrl, fc) == "2m_temperature=20:90:1"

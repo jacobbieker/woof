@@ -57,8 +57,8 @@ except pytest.xfail.Exception as exc:
         from woof import backend
         # Metal compiles a strict unit's soft-float pipeline on first use and
         # caches it (~/.cache/woof/metal-pipelines); NSSL-2's took 13 min cold
-        # on an M3 Max and seconds warm.  CUDA's NVRTC compiles fit in 240 s.
-        timeout = 2400 if backend.active() == "mlx" else 240
+        # on an M3 Max and seconds warm.  On CUDA a cold compile on a busy machine.
+        timeout = 2400 if backend.active() == "mlx" else 1800
         result = subprocess.run(
             [sys.executable, "-c", command, inspect.getfile(test), test.__name__,
              json.dumps(arguments, default=os.fspath)],

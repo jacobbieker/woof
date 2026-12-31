@@ -207,6 +207,7 @@ def gather_initialize_and_sediment(
         predicted_ccn: bool = True,
         nssl_cccn: float = 0.5e9,
         shapes=DEFAULT_SHAPES,
+        fallout_state=None,
         ) -> NSSL2DriverWorkspace:
     """Gather once, initialize moments, diagnose KF numbers, and sediment.
 
@@ -230,6 +231,9 @@ def gather_initialize_and_sediment(
     unactivated CCN from the base concentration every step
     (``module_mp_nssl_2mom.F:2734``).  ``qnn`` is then neither read nor
     written by the scheme.
+
+    ``fallout_state``: the parent state of a partial-depth band
+    (:mod:`woof.core.partial_nest_fall`).
     """
     if not isinstance(first_step, bool):
         raise TypeError("first_step must be bool")
@@ -351,6 +355,10 @@ def gather_initialize_and_sediment(
             (column_blocks,),(_COLUMN_TPB,),
             (state,air_density,drag_cd,np.int32(nz),np.int32(ny),np.int32(nx),np.int32(1)))
 
+    if fallout_state is not None:
+        from woof.core import partial_nest_fall
+        planes = {name: state[index] for name, index in _FIELD_INDEX.items()}
+        partial_nest_fall.before(fallout_state, planes)
     if gamma is not None and nz <= _SHALLOW_KMAX:
         shape_kernel("nssl2_driver_support", "nssl2_sediment_all_parallel_64", shapes)(
             (ncol, 6), (_COLUMN_TPB,),
@@ -387,6 +395,8 @@ def gather_initialize_and_sediment(
             (air_density, temperature_k, state[_QC], state[_NC], dz,
              ignored_accumulator, step,
              np.int32(nz), np.int32(ny), np.int32(nx)))
+    if fallout_state is not None:
+        partial_nest_fall.after(fallout_state, planes)
 
     return NSSL2DriverWorkspace(
         state=state, category_surface_export=category_export,
@@ -397,14 +407,16 @@ def reduce_nssl2_precipitation(
         workspace: NSSL2DriverWorkspace,
         rainnc, rainncv, snownc, snowncv,
         graupelnc, graupelncv, hailnc, hailncv, sr,
-        *, air_density, dt_s: float,
+        *, air_density, dt_s: float, shapes=DEFAULT_SHAPES,
         ) -> None:
     """Apply WRF's four-category surface precipitation reducer and SR.
 
     WRF sums the categories' surface ``xfall`` before multiplying by
     ``dtp*dn1`` (``module_mp_nssl_2mom.F:3008-3061``); the workspace rows
     carry that ``xfall``, so the reducer needs the step and the cell density
-    (only the lowest level is read).
+    (only the lowest level is read).  The default unit's fallout exports mm
+    already; ``shapes`` names the unit that ran the fallout, and the reducer
+    is taken from the same one.
     """
     if not isinstance(workspace, NSSL2DriverWorkspace):
         raise TypeError("workspace must be NSSL2DriverWorkspace")
@@ -428,12 +440,17 @@ def reduce_nssl2_precipitation(
     ncol = ny * nx
     blocks = (ncol + _COLUMN_TPB - 1) // _COLUMN_TPB
     from woof.wrf_exact import ENABLED
-    density_args = (air_density,) if ENABLED else ()
-    step_args = (step,) if ENABLED else ()
-    get_kernel(
-        "nssl2_driver_support", "nssl2_driver_reduce_precipitation",
+    # The units for other graupel and hail shapes are the exact form in every numerics mode.
+    other_shapes = tuple(shapes) != DEFAULT_SHAPES
+    exports_xfall = ENABLED or other_shapes
+    # WRF books neither the cloud drops nor the cloud ice that settle on the ground; a default run books both.
+    cloud_args = (workspace.cloud_surface_export,) if other_shapes or not ENABLED else ()
+    density_args = (air_density,) if exports_xfall else ()
+    step_args = (step,) if exports_xfall else ()
+    shape_kernel(
+        "nssl2_driver_support", "nssl2_driver_reduce_precipitation", shapes,
     )((blocks,), (_COLUMN_TPB,),
-      (workspace.category_surface_export, *density_args,
+      (workspace.category_surface_export, *cloud_args, *density_args,
        rainnc, rainncv, snownc, snowncv,
        graupelnc, graupelncv, hailnc, hailncv, sr, *step_args, np.int32(ncol)))
 

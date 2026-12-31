@@ -23,13 +23,13 @@ def test_root_hydro_cli_selects_compiler_mode_before_stage_prepare(
     config.write_text('[hydro]\nenabled=true\ninterval_seconds=60\n'
                       + (f'numerics="{requested}"\n' if requested else '')
                       + '[[hydro.stages]]\nname="probe"\n'
-                        'factory="gpuwm._nextgen_probe:prepare"\n'
+                        'factory="woof._nextgen_probe:prepare"\n'
                         'launch_method="launch"\nparallelism="1 CUDA thread"\n')
     script = textwrap.dedent('''
         import sys
         from types import ModuleType
         from woof import numerics
-        probe_module = ModuleType("gpuwm._nextgen_probe")
+        probe_module = ModuleType("woof._nextgen_probe")
         class Probe:
             def __init__(self):
                 import cupy as cp

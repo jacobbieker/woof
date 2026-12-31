@@ -241,9 +241,11 @@ def test_an_idealized_state_too_big_for_the_card_is_refused_first(
     cfg = RunConfig(nx=8, ny=8, nz=4, dx=1000.0, dy=1000.0, ztop=10000.0,
                     dt=3.0, run_seconds=3600.0)
     fake = _stand_in_runtime(monkeypatch, free_bytes=64)
-    # init_at_rest asks the module's own CuPy binding before it admits, so
-    # on a host without CuPy the stand-in runtime is that binding too.
-    monkeypatch.setattr(state_module, "cp", fake)
+    # init_at_rest asks state's own ``cp`` for the runtime before it admits,
+    # and on an install without CuPy that is None (the public CPU job raised
+    # ForecastGPURequired here): the stand-in is that runtime too.
+    if state_module.cp is None:
+        monkeypatch.setattr(state_module, "cp", fake)
     monkeypatch.setattr(state_module, "DomainState", _reached)
     with pytest.raises(MemoryError, match=REFUSAL) as refused:
         state_module.init_at_rest(cfg, make_vertical_coord(4, hybrid_opt=0),
@@ -338,8 +340,14 @@ def test_the_prepared_single_domain_door_refuses_a_resident_reload_first(
     # would take the Smagorinsky ladder instead (test_the_next_forecast...).
     from woof.core import preflight
     monkeypatch.setattr(preflight, "fit_resident_smag_rung", lambda *a: None)
+    from woof.boundary_fields import source_boundary_species
+
     exp = _cyclone("off")
-    need = _envelope(exp, forcing_intervals=24)
+    # The stub cache names no boundary fields, so the door prices its
+    # source's own row: GFS's edges carry five masses since 748ded8f62.
+    need = _envelope(exp, forcing_intervals=24,
+                     boundary_species=source_boundary_species("gfs"))
+    assert need > _envelope(exp, forcing_intervals=24)
     _stand_in_card(monkeypatch, need - 1)
     psdf, inputs = _stub_prepared_single_door(monkeypatch, tmp_path, exp,
                                               intervals=24)
@@ -354,8 +362,11 @@ def test_the_prepared_single_domain_door_refuses_a_resident_reload_first(
 
 def test_the_prepared_single_domain_door_restores_a_reload_that_fits(
         tmp_path, monkeypatch):
+    from woof.boundary_fields import source_boundary_species
+
     exp = _cyclone("off")
-    _stand_in_card(monkeypatch, _envelope(exp, forcing_intervals=24))
+    _stand_in_card(monkeypatch, _envelope(
+        exp, forcing_intervals=24, boundary_species=source_boundary_species("gfs")))
     psdf, inputs = _stub_prepared_single_door(monkeypatch, tmp_path, exp,
                                               intervals=24)
     with pytest.raises(_ConstructorReached):
@@ -460,6 +471,28 @@ def test_the_downscale_door_admits_the_resident_child_before_it_interpolates(
     assert "this downscaled child, held resident on the card" in str(
         refused.value)
     assert refused.value.terms["physics"] > 0
+
+
+def test_a_run_that_names_no_road_streams_when_its_card_cannot_hold_it(monkeypatch):
+    """``woof run`` refused what ``woof go`` streams from a fetched source."""
+    from dataclasses import replace
+
+    from woof.core.resident_admission import MEMORY_GATE_OVERRIDE_ENV
+
+    monkeypatch.delenv(MEMORY_GATE_OVERRIDE_ENV, raising=False)
+    said = []
+    declared_off = _cyclone("off")
+    silent = replace(declared_off, tiles=st.OFF)
+    big = ap.Machine(64 * GIB, 256 * GIB)
+    ask = st.streams_when_the_card_cannot_hold_it
+    # It fits: the configuration itself, not a copy.
+    assert ask(silent, machine=big, log=said.append) is silent and not said
+    streamed = ask(silent, machine=_small(), log=said.append)
+    assert streamed.tiles.mode == "auto" and "host memory" in said[-1]
+    # A configuration that says mode = "off" keeps the refusal.
+    assert ask(declared_off, machine=_small()) is declared_off
+    monkeypatch.setenv(MEMORY_GATE_OVERRIDE_ENV, "1")
+    assert ask(silent, machine=_small()) is silent
 
 
 def test_an_admitted_decision_is_not_admitted_twice():
@@ -897,10 +930,12 @@ def test_the_tree_door_prices_the_tables_the_run_holds(tmp_path, monkeypatch):
     """
     exp = _cyclone("off", single=False)
     values = 64 * 1024 ** 2
+    # A FieldBoundary's two tables, by item and by name (the outflow edge's
+    # storage is priced from the named ones since f027342571).
+    table = SimpleNamespace(size=values, shape=(values,))
     side = SimpleNamespace(
-        array_items=lambda: [("value", SimpleNamespace(size=values)),
-                             ("tendency", SimpleNamespace(size=values))],
-        time_law=None)
+        array_items=lambda: [("value", table), ("tendency", table)],
+        value=table, tendency=table, time_law=None)
     interval = SimpleNamespace(fields={"u": SimpleNamespace(
         west=side, east=side, south=side, north=side)})
     boundaries = SimpleNamespace(intervals=[interval] * 6)
@@ -909,7 +944,8 @@ def test_the_tree_door_prices_the_tables_the_run_holds(tmp_path, monkeypatch):
     held = pf.estimate_experiment(
         exp, forcing_interval_seconds=3600, forcing_intervals=6,
         lateral_boundaries=boundaries).peak_envelope_bytes
-    assert held - _envelope(exp, forcing_intervals=6) > 8 * GIB
+    # The card holds one interval of the set, whatever the set's length.
+    assert held - _envelope(exp, forcing_intervals=6) > 2 * GIB
     _stand_in_card(monkeypatch, held - 1)
     tree, inputs = _tree_door(monkeypatch, tmp_path, exp)
     # The PRICE is what this test holds.  Since X12 an external door streams
@@ -964,11 +1000,16 @@ def test_the_run_tree_door_admits_a_resident_tree_before_it_builds(
     assert "this domain tree, held resident on the card" in warned
     assert "--no-memory-gate skips that check" in warned
 def _handed_in_boundaries(fields, *, intervals=6, values=64 * 1024 ** 2):
-    """A root lateral boundary set as the wrfinput and met_em doors hand it in."""
+    """A root lateral boundary set as the wrfinput and met_em doors hand it in.
+
+    Each side holds its ``value`` and ``tendency`` tables as a
+    ``FieldBoundary`` does: the outflow edge's storage is priced from them
+    since f027342571 (``lateral_outflow.table_values``).
+    """
+    table = SimpleNamespace(size=values, shape=(values,))
     side = SimpleNamespace(
-        array_items=lambda: [("value", SimpleNamespace(size=values)),
-                             ("tendency", SimpleNamespace(size=values))],
-        time_law=None)
+        array_items=lambda: [("value", table), ("tendency", table)],
+        value=table, tendency=table, time_law=None)
     boundary = SimpleNamespace(west=side, east=side, south=side, north=side)
     interval = SimpleNamespace(fields={name: boundary for name in fields})
     return SimpleNamespace(intervals=[interval] * intervals)

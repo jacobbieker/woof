@@ -1633,6 +1633,7 @@
   "hex": {
    "dimensions": {},
    "variables": {
+    "canwat": "canopy_water",
     "coszr": "cos_of_solar_zenith_angle",
     "cuprec": "convective_precipitation_rate",
     "divergence": "divergence",
@@ -1642,6 +1643,7 @@
     "dvsfcg": "northward_gravity_wave_surface_stress",
     "glw": "downward_long_wave_flux_at_ground_surface",
     "graupelnc": "accumulated_total_grid_scale_graupel",
+    "grdflx": "ground_heat_flux",
     "gsw": "net_shortwave_flux_at_ground",
     "hfx": "upward_heat_flux_at_the_surface",
     "hpbl": "boundary_layer_height",
@@ -1649,6 +1651,7 @@
     "i_rainnc": "bucket_for_rainnc",
     "ke": "kinetic_energy",
     "kpbl": "level_of_pbl_top",
+    "lai": "leaf_area_index",
     "lh": "latent_heat_flux_at_the_surface",
     "mslp": "mean_sea_level_pressure",
     "nc": "droplet_number_mixing_ratio",
@@ -1682,10 +1685,12 @@
     "rho": "dry_air_density",
     "rubldiff": "eastward_wind_tendency_due_to_boundary_layer_mixing",
     "rvbldiff": "northward_wind_tendency_due_to_boundary_layer_mixing",
+    "sfcrunoff": "sfroff",
     "sh2o": "soil_liquid_water",
     "skintemp": "skin_temperature",
     "smois": "soil_moisture",
     "snow": "snow_water_equivalent",
+    "snowc": "flag_indicating_snow_coverage",
     "snowh": "snow_depth",
     "snownc": "accumulated_total_grid_scale_snow_and_ice",
     "sst": "sea_surface_temperature",
@@ -1711,6 +1716,8 @@
     "uReconstructMeridional": "v_component_of_wind",
     "uReconstructZonal": "u_component_of_wind",
     "u_zonal": "u_component_of_wind",
+    "udrunoff": "underground_runoff",
+    "ust": "friction_velocity",
     "v10": "10m_v_component_of_wind",
     "v_meridional": "v_component_of_wind",
     "vegfra": "vegetation_fraction",
@@ -1718,7 +1725,8 @@
     "w": "geometric_vertical_velocity",
     "xice": "sea_ice_cover",
     "xland": "land_mask",
-    "zgrid": "height_of_model_half_levels"
+    "zgrid": "height_of_model_half_levels",
+    "znt": "forecast_surface_roughness"
    },
    "conversions": {
     "ter": {

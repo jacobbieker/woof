@@ -1,0 +1,73 @@
+metal-woof-data
+
+Data files of metal-woof (https://github.com/jacobbieker/woof), an unofficial
+build of recast-woof for Apple silicon. Files made by the WOOF project itself
+are under the Apache License 2.0 (LICENSE). The sets, and what they come from:
+
+data/p3, data/udm, data/kf_lutab, data/grims, data/deng_tables.bin, data/qnse,
+data/gfdleta
+  Tables that WRF ships, or that WRF's own code computes. WRF was developed at
+  the National Center for Atmospheric Research (NCAR), which is operated by the
+  University Corporation for Atmospheric Research (UCAR), and is in the public
+  domain; the full statement is licenses/LICENSE-WRF-public-domain.txt.
+
+data/tempo
+  Numbers computed by WOOF's port of TEMPO, the Thompson-Eidhammer Microphysics
+  Parameterization for Operations (https://github.com/NCAR/TEMPO), "Copyright
+  2026, NOAA, UCAR/NCAR CU/CIRES", Apache License 2.0.
+
+data/snow_papers
+  Computed by WOOF from published measurements:
+  * Ice refractive indices: Warren and Brandt (2008), doi:10.1029/2007JD009744,
+    and Warren (1984), doi:10.1364/AO.23.001206, from refractiveindex.info,
+    CC0-1.0 (licenses/LICENSE-refractiveindex-CC0.txt).
+  * Ice absorption: Picard, Libois and Arnaud (2016), The Cryosphere 10,
+    2655-2672, doi:10.5194/tc-10-2655-2016, CC BY 3.0
+    (https://creativecommons.org/licenses/by/3.0/). Converted to refractive
+    indices and merged with Warren and Brandt; optics-ice-picard2016.bin
+    retains CC BY 3.0.
+  * Mineral indices: Zhang, Saito, Yang, Schuster and Trepte (2024),
+    doi:10.5281/zenodo.14171144, CC BY 4.0
+    (licenses/LICENSE-mineral-ri-CC-BY-4.0.html). Interpolated, mixed and
+    turned into optical properties; the dust parts retain CC BY 4.0.
+  * Dust indices of the Colorado row: Skiles, Painter and Okin (2017), J.
+    Glaciol. 63(237), 133-147, doi:10.1017/jog.2016.126, CC BY 4.0.
+  * Volume fractions of the Saharan and Greenland rows: published numbers of
+    Balkanski et al. (2007), doi:10.5194/acp-7-81-2007, and Polashenski et al.
+    (2015), doi:10.1002/2015GL065912.
+  * ASTM G173 solar spectra: credit U.S. Department of Energy
+    (DOE)/NLR/ALLIANCE; the data-use notice is licenses/LICENSE-NLR-solar.txt.
+    Binned and split by WOOF, not endorsed by these organisations.
+
+data/chem/modal_optics
+  Computed by WOOF from refractive indices of refractiveindex.info (CC0-1.0,
+  licenses/LICENSE-refractiveindex-CC0.txt) and from numbers published in
+  papers; refractive_index.v1.json names each one.
+
+data/soil
+  * htessel-soil-class-*.npz: the static soil type of ERA5-Land (Munoz Sabater
+    J. 2019, doi:10.24381/cds.e2161bac) and ERA5 (Hersbach H. et al. 2020,
+    doi:10.24381/cds.adbb2d47), Copernicus Climate Change Service (C3S) Climate
+    Data Store, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+    Modified: stored as whole class numbers. Neither the European Commission
+    nor ECMWF is responsible for any use of this information.
+  * terra-soil-class-icon-0p125.npz: the static soil type of the ICON global
+    model, Deutscher Wetterdienst open data, CC BY 4.0. Modified: nearest cell
+    of a 0.125 degree grid.
+  * land-state.v1.json: written by WOOF.
+
+data/gem15_index.v1.json.gz
+  Sizes, checksums and grids of the published files of GEM-15 v1: "This dataset
+  is produced by Google", Batchu et al. (2026), doi:10.31223/X55N75, CC BY 4.0.
+  No elevation data.
+
+data/geog_tiles
+  Made by WOOF: where each tile lies in NCAR's published WPS geography
+  archives, with the archives' index text. No geography data.
+
+data/stations
+  OurAirports (https://ourairports.com/data/), public domain, and NOAA NCEI's
+  IGRA v2 station list, a work of the United States Government.
+
+ad/fixtures
+  Fields of a forecast that WOOF ran for its own self-test.

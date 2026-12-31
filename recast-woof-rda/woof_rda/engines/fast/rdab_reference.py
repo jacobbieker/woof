@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from .mpas_tables import mpas_geometry_tables
+from .mpas_tables import fine_cell_km, mpas_geometry_tables, passes_for_cells
 
 _F = np.float32
 _TINY = np.finfo(np.float32).tiny
@@ -56,9 +56,9 @@ class MultiScaleMpasBReference:
     """``MultiScaleMpasB.apply_sqrt`` on NumPy arrays; same arguments."""
 
     def __init__(self, geom, scales=((0.45, 3, 1), (0.35, 12, 2), (0.20, 64, 4)),
-                 alpha_h: float = 0.45, beta_v: float = 0.25):
+                 alpha_h: float = 0.45, beta_v: float = 0.25, passes_as_given: bool = False):
         self.geom = geom
-        self.scales = scales
+        self.scales = scales if passes_as_given else passes_for_cells(scales, fine_cell_km(geom.areaCell))
         self.alpha_h = float(alpha_h)
         self.beta_v = float(beta_v)
         cells = geom.nCells
