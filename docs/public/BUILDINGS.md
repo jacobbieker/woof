@@ -732,8 +732,19 @@ index) * 5 + slot` (slots x-, x+, y-, y+, roof), sorted by key, in the
 `facets/` namespace. The key names a face of the whole domain, not a rank's
 window, so records from any rank layout gather to the same bytes
 (`obstacle_facets.gather`). A resume installs them by key and refuses
-records of other faces. Obstacles still run resident only, so a two-rank
-facet run waits for multi-card obstacles.
+records of other faces.
+
+**Split grids** (`[devices] count > 1` slabs, streamed `[tiles]`): each
+window builds its facets with the domain's keys and marks the ones its
+interior owns. Their rays cross the whole domain: the window takes the
+domain's level heights from the domain geography (`setup/phb`, `setup/ht`)
+once and the domain's solid mask from the buildings product, so a window's
+facets see the shadows and sky the resident run's do. The sun is computed
+per column. A halo facet steps beside its owner and only heats halo air,
+which the exchange overwrites. A split checkpoint gathers the owned records
+by key into the resident file's `facets/` members and header. A split
+resume hands every window its faces, including the halo ones, from the same
+records.
 
 Exact mode refuses the option by name, because WRF has no resolved-building
 energy balance to match; correct mode runs it. The hex mesh refuses it by
@@ -775,6 +786,12 @@ one per facet.
   above, prescribed and from the driver's fields.
 - The canyon under sun and sky, with the shortwave and longwave above: the
   slabs' heat change matches their surface fluxes to 1e-4.
+- Split equals one card (`tests/test_obstacle_facets_split.py`, under a
+  prescribed sun and sky): two and four slabs in threads mode, two slabs in
+  sequential mode, and four streamed tiles through one buffer. Every
+  carrier word is the resident run's, and the windows' owned facet records
+  gather to the resident records' bytes. A split checkpoint written half
+  way and resumed on two slabs continues to the resident words.
 - With no buildings the run steps to the words of the run without
   obstacles. A checkpoint continues to the words of the unbroken run, the
   facet records included, and records split over two column windows (each

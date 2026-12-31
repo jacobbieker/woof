@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Resolved obstacles, `obstacle_heat_opt = 2`: the facet energy balance runs on split grids (`[devices]` slabs and
+  streamed tiles), no longer refused. Each window keys its facets as the domain does and marches their rays over the
+  whole domain's solid mask and heights. Split checkpoints gather the owned records by face and a split resume hands
+  them back. The sun is now evaluated per column. Split equals one card word for word, including across a split
+  checkpoint and resume. CUDA and Metal.
 - Resolved obstacles, `obstacle_heat_opt = 2`: the facets exchange longwave with the sky (GLW) and the ground (TSK,
   EMISS) through their view factors, the emission linearised implicitly; the walls a facet sees are taken at its
   own temperature. An insulated slab settles at the radiative equilibrium to 1e-5 K. CUDA and Metal.
