@@ -703,8 +703,8 @@ with the radiation driver's direct and diffuse split (SWDDIR, SWDDIF: the
 Ruiz-Arias split for Dudhia and GSFC, which the option turns on, or the
 scheme's own beam), `DNI = SWDDIR / cos(zenith)`, the ground albedo of
 the facet's column, and the sun of WRF's solar geometry (declination and
-hour angle, as the radiation driver computes COSZEN) at the domain's
-centre column, turned by the map rotation. `lit` is a ray marched towards
+hour angle, as the radiation driver computes COSZEN) at the facet's own
+column, turned by the column's map rotation. `lit` is a ray marched towards
 the sun over the solid mask (steps of a quarter of the smallest spacing):
 the facet is lit when the ray climbs above the tallest building without
 entering a solid cell. `F_sky` and `F_ground` are each facet's view factors

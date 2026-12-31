@@ -11441,16 +11441,14 @@ def initialize_physics(
         driver.tc_surface.waves.bind(getattr(driver, "ocean", None))
     if int(getattr(cfg, "obstacle_heat_opt", 0) or 0) == 2 and driver.ra_sw_physics:
         # The facet energy balance's sun (woof.core.obstacle_facets.
-        # update_sun): WRF's solar geometry at the domain's centre column.
+        # update_sun): WRF's solar geometry at each column.
         if radiation_start_time is None:
             raise ValueError("obstacle_heat_opt = 2 with a shortwave scheme "
                              "needs the simulation calendar epoch")
-        ny_, nx_ = state.p.shape[1:]
         driver.obstacle_sun_geography = (
             radiation_start_time,
             np.asarray(radiation_latitude.get() if hasattr(radiation_latitude, "get") else radiation_latitude, np.float32).reshape(-1),
-            np.asarray(radiation_longitude.get() if hasattr(radiation_longitude, "get") else radiation_longitude, np.float32).reshape(-1),
-            (ny_ // 2) * nx_ + nx_ // 2)
+            np.asarray(radiation_longitude.get() if hasattr(radiation_longitude, "get") else radiation_longitude, np.float32).reshape(-1))
     if cfg.mean_diag or cfg.diurnal_diag or cfg.solar_diagnostics:
         if radiation_start_time is None:
             raise ValueError("native RASM requires the simulation calendar epoch")
