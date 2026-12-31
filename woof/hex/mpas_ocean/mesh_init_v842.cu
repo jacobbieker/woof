@@ -112,6 +112,15 @@ __device__ __forceinline__ rk mi_min(rk a, rk b) {
 #define MI_NS (2 * MI_MAXE + 2)
 __device__ __forceinline__ int mi_thread() { return blockIdx.x * blockDim.x + threadIdx.x; }
 
+// cos and sin of angleEdge, edges 1..nEdges (the analysis members' zonal and meridional parts)
+extern "C" __global__ void ocn_mi_edge_angle_v842(rk *cosAngle, rk *sinAngle, const rk *angleEdge, int nEdges)
+{
+    const int e = mi_thread();
+    if (e >= nEdges) return;
+    cosAngle[e] = MI_COS(angleEdge[e]);
+    sinAngle[e] = MI_SIN(angleEdge[e]);
+}
+
 // ------------------------------------------------------------ ocn_init_routines_vert_coord
 
 // the reference grid (one thread): refBottomDepthTopOfCell, refLayerThickness, refZMid

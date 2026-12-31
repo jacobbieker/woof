@@ -1100,8 +1100,12 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_mld_density_gradient_fallback = 'gradient'`,
   `woof_mld_quadratic_endpoints = 'endpoints'`,
   `woof_time_series_stats_first_window = 'reset'`,
-  `woof_time_series_stats_duration_truncation = 'duration'` and
-  `woof_time_series_stats_reset_xtime_end = 'end'`; the E3SM v3.2.0 ocean lane's
+  `woof_time_series_stats_duration_truncation = 'duration'`,
+  `woof_time_series_stats_reset_xtime_end = 'end'`,
+  `woof_hf_level_search = 'grid'`,
+  `woof_hf_layer_average_weight = 'layer'`,
+  `woof_hf_dry_edge_velocity = 'zero'` and
+  `woof_hf_transport_divergence = 'computed'`; the E3SM v3.2.0 ocean lane's
   `woof_e3sm_framework_constants = 'r8'`, `woof_e3sm_ri_unset_levels =
   'fill'`, `woof_e3sm_vmix_bottom_interface = 'zero'`,
   `woof_e3sm_eddy_mld_reference = 'column'`,
@@ -1260,6 +1264,22 @@ bracketing points with the slope at the first. v8.4.2 builds its inverse for
 the right-hand side (y1, y0, slope) but fills it (y0, y1, slope), so its curve
 takes the second point's value at the first and the reverse (`'v842'`, exact
 mode); the cubic fills it in the inverse's order.
+
+The highFrequencyOutput analysis member
+(`config_AM_highFrequencyOutput_enable`) carries four; `'v842'` (exact mode)
+keeps each. `woof_hf_level_search` is `'grid'` in correct mode: a depth (100,
+250, 700 or 2000 m) that the reference grid does not reach takes the deepest
+level. v8.4.2 takes level 1 there, so on a 1000 m grid its averages from
+2000 m to the bottom take in every level from the second down, and those from
+700 to 2000 m only one level. `woof_hf_layer_average_weight` is `'layer'`: the
+100 to 250 m tracer average weights its first level by that level's own
+thickness, not by the one above. `woof_hf_dry_edge_velocity` is `'zero'`:
+a velocity picked below an edge's sea floor is 0, as after any step; v8.4.2
+holds -1e34 there at a cold start and sums it into the startup record's
+rotated and cell-mean velocities (NaN in single precision).
+`woof_hf_transport_divergence` is
+`'computed'`: `divergenceTransportVelAt250m` holds the divergence of the
+transport velocity; v8.4.2 writes this field and never computes it (0).
 
 The timeSeriesStatsCustom analysis member
 (`config_AM_timeSeriesStatsCustom_enable`) carries three.

@@ -123,6 +123,12 @@ releases and is kept as upstream wrote it.
 - A run without a boundary-layer scheme says which settings it cannot use, with their values. Terrain drag (`gwd_opt`,
   `topo_wind`) was turned off without a word on LES nests, `woof downscale` LES children and LES energy tiles; the refusals
   of `gwd_opt`, `shcu_physics = 3` and `5` name the way out, and `woof hex` names `config_gwdo_scheme`. Results are unchanged.
+- `woof hex ocean run`: MPAS-Ocean v8.4.2's `highFrequencyOutput` analysis member
+  (`config_AM_highFrequencyOutput_enable`), 82 fields at the surface, 250 m and the bottom. Four faults of v8.4.2
+  are corrected by default, each with a go-back key: `woof_hf_level_search` (a depth below the grid took level 1),
+  `woof_hf_layer_average_weight` (the 100 to 250 m average weighted its first level by the wrong thickness),
+  `woof_hf_dry_edge_velocity` (-1e34 on edges below the sea floor entered the startup record's means) and
+  `woof_hf_transport_divergence` (`divergenceTransportVelAt250m` was always 0).
 - MPAS-Seaice's column thermodynamics (BL99), delta-Eddington shortwave and ocean mixed layer run in correct mode
   without the LGPL maths opt-in: `sin`, `cos`, `atan` and `asin` are then the correctly rounded functions (MIT), each
   within one unit in the last place of glibc's. Until now these parts refused to run without

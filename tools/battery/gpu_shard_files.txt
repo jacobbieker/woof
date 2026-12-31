@@ -2895,6 +2895,7 @@ tests/test_kernel_pack_other_nvrtc.py
 tests/test_kf_convective_snow_ratio.py
 tests/test_lts_interface_damping_gpu.py
 tests/test_morrison_aero_vapour_limit_gpu.py
+tests/test_mpas_ocean_climate_members.py
 tests/test_mpas_ocean_deriv_two_parity.py
 tests/test_mpas_ocean_split_step_dry_parity.py
 tests/test_mpas_ocean_units_parity.py

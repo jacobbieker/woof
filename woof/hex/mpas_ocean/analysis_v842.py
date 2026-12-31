@@ -112,7 +112,7 @@ import numpy as np
 from woof import quirk_corrections
 from woof.hex.errors import ConfigurationRefusal
 
-from . import stream_io_v842 as sio
+from . import climate_v842, stream_io_v842 as sio
 from .tend_v842 import COMPILE_OPTIONS, PRECISIONS, _precision_of, launch_options
 
 SOURCE_FILES = (
@@ -128,11 +128,12 @@ MODULE_OPTIONS = COMPILE_OPTIONS
 _BLOCK = 128
 #: the analysis members the port runs (their Registry names)
 PORTED = ("globalStats", "surfaceAreaWeightedAverages", "layerVolumeWeightedAverage", "mixedLayerDepths",
-          "timeSeriesStatsCustom")
+          "timeSeriesStatsCustom", *climate_v842.MEMBERS)
 #: each ported member's Registry var_struct
 STRUCTS = {"globalStats": "globalStatsAM", "surfaceAreaWeightedAverages": "surfaceAreaWeightedAveragesAM",
            "layerVolumeWeightedAverage": "layerVolumeWeightedAverageAM", "mixedLayerDepths": "mixedLayerDepthsAM",
-           "timeSeriesStatsCustom": "timeSeriesStatsAM"}
+           "timeSeriesStatsCustom": "timeSeriesStatsAM",
+           **{name: struct for name, (_, struct) in climate_v842.MEMBERS.items()}}
 LAND_ICE_AREA_KEY = "woof_global_stats_land_ice_area"
 LAND_ICE_AREA_VALUES = ("v842", "zero")
 VOLUME_MAX_KEY = "woof_layer_volume_max"
@@ -220,6 +221,7 @@ class Analysis:
         self.alarms: dict[str, tuple[str, int | None, int]] = {}
         self.streams: dict[str, dict | None] = {}
         self.series: dict[str, TimeSeriesStats] = {}
+        self.climate: dict = {}
         precision = _precision_of(pools["state"]["layerThickness"])
         owners: dict[str, str] = {}
         for member in self.members:
@@ -288,7 +290,10 @@ class Analysis:
             struct = STRUCTS[member]
             if struct not in pools:
                 pools[struct] = _member_pool(struct, precision, int(pools["mesh"]["nVertLevels"]),
-                                             int(pools["mesh"]["nCells"]))
+                                             int(pools["mesh"]["nCells"]),
+                                             {d: int(pools["mesh"][d]) for d in ("nEdges", "nVertices")})
+            if member in climate_v842.MEMBERS:
+                self.climate[member] = climate_v842.MEMBERS[member][0](pools=pools, config=config, configs=configs)
             if member == "globalStats":
                 check_global_stats(pools, configs)
             elif member == "surfaceAreaWeightedAverages":
@@ -316,6 +321,8 @@ class Analysis:
     def compute(self, member: str) -> None:
         if member in self.series:
             self.series[member].compute(self.clock)
+        elif member in self.climate:
+            self.climate[member].compute()
         elif member == "surfaceAreaWeightedAverages":
             compute_surface_area_weighted_averages(pools=self.pools, configs=self.configs)
         elif member == "layerVolumeWeightedAverage":
@@ -420,14 +427,23 @@ def _record(values) -> str:
     return "".join(es(v) for v in values)
 
 
-def _member_pool(struct: str, precision: str, n_levels: int, n_cells: int | None = None) -> dict:
-    """A member's Registry var_struct as MPAS allocates it: every real field
-    zero, C order (the Fortran dimensions reversed, without Time; a var_array's
-    constituents last; nCells with the missing-neighbour element)."""
+def _member_pool(struct: str, precision: str, n_levels: int, n_cells: int | None = None,
+                 sizes: dict | None = None) -> dict:
+    """A member's Registry var_struct as MPAS allocates it: every real field zero (:func:`_pool_shapes`)."""
     import cupy as cp
-    real = PRECISIONS[precision]
+    return {name: cp.zeros(shape, PRECISIONS[precision])
+            for name, shape in _pool_shapes(struct, n_levels, n_cells, sizes).items()}
+
+
+def _pool_shapes(struct: str, n_levels: int, n_cells: int | None = None, sizes: dict | None = None) -> dict:
+    """The shape of each of a var_struct's fields: C order (the Fortran
+    dimensions reversed, without Time; a var_array's constituents last;
+    nCells, nEdges and nVertices, the last two from ``sizes``, with the
+    missing-neighbour element)."""
     fixed = {d["name"]: d.get("definition") for d in sio.registry()["dims"]}
-    pool = {}
+    fixed |= {"nVertLevels": n_levels}
+    fixed |= {d: n + 1 for d, n in {"nCells": n_cells, **(sizes or {})}.items() if n is not None}
+    shapes = {}
     for name, entry in sio.registry()["fields"].items():
         if entry["struct"] != struct or "array" in entry:
             continue
@@ -436,12 +452,11 @@ def _member_pool(struct: str, precision: str, n_levels: int, n_cells: int | None
             raise ValueError(f"{struct}/{name}: only real fields with a Time dimension are allocated here")
         if "nCells" in dims and n_cells is None:
             raise ValueError(f"{struct}/{name}: nCells needed")
-        shape = tuple(n_levels if d == "nVertLevels" else n_cells + 1 if d == "nCells" else int(fixed[d])
-                      for d in reversed(dims[:-1]))
+        shape = tuple(int(fixed[d]) for d in reversed(dims[:-1]))
         if "constituents" in entry:
             shape += (len(entry["constituents"]),)
-        pool[name] = cp.zeros(shape, real)
-    return pool
+        shapes[name] = shape
+    return shapes
 
 
 # ---------------------------------------------------------------- globalStats
