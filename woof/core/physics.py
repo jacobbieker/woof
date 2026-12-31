@@ -2581,8 +2581,7 @@ class PhysicsDriver:
     _swdd_from_scheme = False
     #: Whether the last radiation call's SWDDIR/SWDDIF/SWDDNI came from the
     #: driver's Ruiz-Arias split (woof.core.ruiz_arias): every call of a
-    #: split scheme, or on an urban run only for an opt-in consumer
-    #: (:meth:`PhysicsDriver._ruiz_arias_wanted`).
+    #: split scheme (:meth:`PhysicsDriver._ruiz_arias_wanted`).
     _swdd_from_split = False
 
     def __init__(self, state: DomainState, cfg: RunConfig,
@@ -3717,9 +3716,11 @@ class PhysicsDriver:
                 self.radiation_flux_diagnostics[index][...] = _checked_array(result.flux_diagnostics[name], (ny,nx), name)
         if "swddir" in self.fields:
             # BEP+BEM's direct/diffuse split.  A scheme that computes it
-            # hands it over; for any other the urban coupler applies the
-            # radiation driver's Ruiz-Arias split right after this call,
-            # on the same radiation-time sun (UrbanCoupler.update_solar).
+            # hands it over; Dudhia and GSFC take the driver's Ruiz-Arias
+            # split below, which BEP+BEM reads as in WRF.  For any other
+            # scheme the urban coupler applies the same expression after
+            # this call, on the held radiation-time sun
+            # (UrbanCoupler.split_shortwave).
             # A spectrum COMPOSITION carried no SWDDIR here before the
             # history request made it carry one, and its BEP+BEM runs took
             # the Ruiz-Arias split; they still do (swint_opt = 1 aside, which
@@ -3790,8 +3791,8 @@ class PhysicsDriver:
             # WRF 4.8.1 writes the split's SWDDIR/SWDDIF/SWDDNI to history
             # for Dudhia and GSFC; history publishes them on the producer
             # latch the native splits use, so restart and the streamed frame
-            # plan carry them the same way.  An urban run keeps its own split
-            # and its history set (woof.core.ruiz_arias.split_history_default).
+            # plan carry them the same way.  Urban runs too: BEP+BEM reads
+            # this split (woof.core.ruiz_arias.split_history_default).
             from woof.core.ruiz_arias import split_history_default
             if split_history_default(cfg):
                 self._swdd_from_scheme = True
@@ -3927,8 +3928,7 @@ class PhysicsDriver:
         (:data:`woof.core.ruiz_arias.RUIZ_ARIAS_SW_SCHEMES`): on every call
         when history publishes it
         (:func:`woof.core.ruiz_arias.split_history_default`), otherwise
-        (an urban run) only for an opt-in consumer
-        (:meth:`_ruiz_arias_consumer`).
+        only for an opt-in consumer (:meth:`_ruiz_arias_consumer`).
         """
         from woof.core.ruiz_arias import (RUIZ_ARIAS_SW_SCHEMES,
                                           split_history_default)
@@ -8839,6 +8839,9 @@ class PhysicsDriver:
                     if radiation_due:
                         self.urban_coupler.update_solar(
                             now, solar_period_seconds(cfg, self.radt_seconds))
+                        # No radiation call split the shortwave (no
+                        # shortwave scheme, or one outside the split set):
+                        # the coupler applies the driver's expression.
                         if ("swddir" in self.fields
                                 and not self._swdd_from_scheme
                                 and not self._swdd_from_split):
