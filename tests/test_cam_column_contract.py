@@ -91,3 +91,17 @@ def test_cam_local_frames_are_priced_for_the_deepest_selected_domain():
     off = experiment_from_run_config(replace(cfg, ra_lw_physics=0,
                                             ra_sw_physics=0), exp.start_time)
     assert not {'cam3_emissivity', 'cam3_prepare'} & physics_kernel_modules(off)
+
+
+def test_metal_workers_keep_every_cam_arena_in_one_mlx_allocation():
+    """64 x 512 columns of 36 levels asked 2.5 GB of workspace in one array, past MLX's int32 element count."""
+    from woof.core.cam3_memory import (BLOCK_THREADS, DEFAULT_WORKERS, MLX_ALLOCATION_ELEMENTS, expression_count,
+                                       layout, metal_worker_limit, worker_count)
+    column, _ = layout()
+    for nz in (36, 55, 149, 255):
+        workers = worker_count(64 * 512, metal_worker_limit(nz))
+        assert workers % BLOCK_THREADS == 0 and BLOCK_THREADS <= workers <= DEFAULT_WORKERS
+        assert workers * expression_count(column['workspace_expression'], nz) <= MLX_ALLOCATION_ELEMENTS
+        assert workers * expression_count(column['absorption_lanes_expression'], nz) * expression_count(
+            column['absorption_workspace_expression'], nz) <= MLX_ALLOCATION_ELEMENTS
+    assert metal_worker_limit(36, 64) == 64
