@@ -1579,7 +1579,7 @@ oversight, and each says what would close it.
   after DeLeon et al. (2018) and Ma & Senocak (2023, Eq. 8 for the
   amplitude).  The method and its layout choices follow ERF's box
   perturbation (github.com/erf-model/ERF, BSD-3-Clause; notice in NOTICE
-  and licenses/LICENSE-ERF-BSD-3-Clause.txt): corner cells forced once,
+  and licenses/ERF-BSD-3-Clause.txt): corner cells forced once,
   refresh time = box diagonal / box-mean wind with a +/-10 % spread,
   net-zero forcing, and the pseudo-gravity option.  The code is written
   for woof, not copied.  Two deliberate differences: the refresh is per

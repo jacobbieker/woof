@@ -692,3 +692,90 @@ def _kernel(name: str):
 __all__ = ["VerticalNestPlan", "VerticalNestRefused",
            "VerticallyNestedParent", "interp_any",
            "ladders_differ", "module_source", "reference_heights"]
+
+
+# -- log-law share at the lateral faces (nest_loglaw_fill, opt-in) -----------
+
+#: The base state's gas constant over gravity (m K-1), for the reference
+#: heights of :func:`reference_column_heights`.
+_RD_OVER_G = 287.0 / 9.81
+
+
+def reference_column_heights(alt_w, base: dict) -> np.ndarray:
+    """Heights above ground (m) of a ladder's full levels on the reference
+    column of :func:`reference_heights` (surface pressure ``p00``): WRF's
+    base-state temperature ``t00 + tlp ln(p/p00)`` integrated
+    hydrostatically, ``z = (Rd/g) (t00 L - tlp L^2/2)`` with
+    ``L = ln(p00/p) = alt/6.7`` (float64).  The lowest layers this is used
+    for sit far below the base state's isothermal floor."""
+
+    length = np.asarray(alt_w, np.float64) / float(HSCA_M)
+    t00, tlp = float(base["t00"]), float(base["tlp"])
+    return _RD_OVER_G * (t00 * length - 0.5 * tlp * length * length)
+
+
+def _log_integral(z, z0):
+    """``I(Z) = (z0 + Z) ln(1 + Z/z0) - Z``: the integral of ``ln(1 + z/z0)``
+    from the wall to ``Z``."""
+    return (z0 + z) * np.log1p(z / z0) - z
+
+
+@dataclass
+class LogLawShare:
+    """The child levels inside the parent's first layer and their shares.
+
+    At a nest's lateral faces the parent's first layer next to the ground
+    carries a mean of the surface layer's log profile, but the vertical
+    interpolation onto a finer child ladder spreads it with a shape that
+    does not know the wall.  :meth:`apply` keeps the flux the
+    interpolation put through those child layers, ``F = sum |dnw_k| u_k``,
+    and shares it in proportion to each layer's mean of ``ln(1 + z/z0)``:
+    ``u_k = F share_k``, ``share_k = (W_k/dz_k) / sum_j (W_j/dz_j) |dnw_j|``
+    with ``W_k`` the integral of ``ln(1 + z/z0)`` over layer k (the method
+    of ERF's ``cf_loglaw_fill``, BSD-3-Clause; NOTICE).  ``F`` is formed in
+    float32 in level order and each level is one float32 product, so the
+    device and the host give the same words.
+    """
+
+    levels: int
+    weight: np.ndarray
+    share: np.ndarray
+    z0: float
+    receipt: dict = field(default_factory=dict)
+
+    @classmethod
+    def build(cls, plan: "VerticalNestPlan", z0: float) -> "LogLawShare":
+        z0 = float(z0)
+        if not (np.isfinite(z0) and z0 > 0.0):
+            raise VerticalNestRefused(f"nest_loglaw_z0 must be > 0 m, got {z0!r}")
+        z_child = reference_column_heights(plan.alt_w_n, plan.base)
+        z_parent = reference_column_heights(plan.alt_w_c, plan.base)
+        top = z_parent[1] * (1.0 + 1.0e-6)
+        levels = int(np.count_nonzero(z_child[1:] <= top))
+        if levels < 2:
+            raise VerticalNestRefused(
+                "nest_loglaw_fill shares the parent's first layer among the "
+                f"child's layers inside it, but the child has {levels} layer"
+                f"{'' if levels == 1 else 's'} below the parent's first full "
+                f"level ({z_parent[1]:.4g} m on the reference column)")
+        lo, hi = z_child[:levels], z_child[1:levels + 1]
+        dz = hi - lo
+        mean_log = (_log_integral(hi, z0) - _log_integral(lo, z0)) / dz
+        dnw = np.abs(np.asarray(plan.child["dnw"][:levels], np.float64))
+        share = mean_log / float(np.sum(mean_log * dnw))
+        receipt = dict(levels=levels, z0=z0,
+                       parent_first_level_m=float(z_parent[1]),
+                       child_levels_m=[float(v) for v in hi])
+        return cls(levels=levels, weight=dnw.astype(F),
+                   share=share.astype(F), z0=z0, receipt=receipt)
+
+    def apply(self, field):
+        """Share in place along axis 0 of ``field`` (a device or host
+        float32 array of the child's half levels); returns it."""
+
+        flux = field[0] * self.weight[0]
+        for k in range(1, self.levels):
+            flux = flux + field[k] * self.weight[k]
+        for k in range(self.levels):
+            field[k] = flux * self.share[k]
+        return field

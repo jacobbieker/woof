@@ -354,6 +354,13 @@ class NestCoupler:
         self.crosses_ladders = (
             parent.run.nz != child.run.nz
             or _run_ladder(parent.run) != _run_ladder(child.run))
+        if (int(getattr(child.run, "nest_loglaw_fill", 0) or 0)
+                and not self.crosses_ladders):
+            raise ValueError(
+                "nest_loglaw_fill shares the parent's first layer among the "
+                "child's finer layers inside it, which needs the child on its "
+                "own eta ladder (eta_levels, WRF vert_refine_method = 2); "
+                "this child keeps its parent's levels")
         if self.feedback == 1 and self.crosses_ladders:
             raise ValueError(
                 "experimental feedback is horizontal-only and requires "
@@ -426,6 +433,7 @@ class NestCoupler:
         #: built from the two loaded bases at the first force; ``None``
         #: on an edge inside one ladder, which runs exactly as before.
         self._vertical_plan = None
+        self._loglaw_share = None
         self._vertical_windows: dict = {}
         #: The resident FORCE as one CUDA graph (:meth:`_force_resident`):
         #: ``(operand key, graph or None)``; ``None`` until an eager FORCE has
@@ -1090,7 +1098,23 @@ class NestCoupler:
         cropped, donor = self._vertical_window(_STAGGER.get(kind, "m"))
         full = self._coupled_parent_field(kind)
         window = cp.ascontiguousarray(full[(slice(None),) + donor])
-        return plan.interp(window), cropped
+        child = plan.interp(window)
+        if kind in ("u", "v") and self.loglaw_share() is not None:
+            # Opt-in (nest_loglaw_fill): the parent's first layer shared
+            # among the child's layers inside it by the wall's log law.
+            self.loglaw_share().apply(child)
+        return child, cropped
+
+    def loglaw_share(self):
+        """The child's ``nest_loglaw_fill`` shares (built once), or None."""
+        run = self.child_node.cfg.run
+        if not int(getattr(run, "nest_loglaw_fill", 0) or 0):
+            return None
+        if self._loglaw_share is None:
+            from woof.core.nest_vertical import LogLawShare
+            self._loglaw_share = LogLawShare.build(
+                self.vertical_plan(), float(run.nest_loglaw_z0))
+        return self._loglaw_share
 
     def _vertical_forcing(self, node, kinds):
         """t_2, QV and ph_2 interpolated and rebalanced on the child's
