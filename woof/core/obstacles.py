@@ -335,8 +335,8 @@ def configure_window(state, spec, cfg, geography=None) -> None:
         state._obstacle_domain_heights = domain_heights(geography, state, spec)
     window = ObstacleWindow(int(spec.cj0), int(spec.ci0), int(spec.cny),
                             int(spec.cnx), int(spec.ny), int(spec.nx),
-                            int(spec.i0), int(spec.i1), int(spec.j0),
-                            int(spec.j1))
+                            *(int(getattr(spec, name, 0))
+                              for name in ("i0", "i1", "j0", "j1")))
     current = getattr(state, "_obstacle_window", None)
     if current == window:
         return
