@@ -304,6 +304,11 @@ def attach(state, cfg, morph=None) -> ObstacleFaces | None:
     if sum(counts) == 0:
         state._obstacles = None
         state._obstacles_receipt = receipt
+        if int(getattr(cfg, "obstacle_heat_opt", 0)) == 2:
+            # Refuses records a checkpoint carried for facets this domain
+            # does not have.
+            from woof.core import obstacle_facets
+            obstacle_facets.attach(state, cfg, None)
         return None
     if int(cfg.obstacle_opt) == 2:
         # obstacle_opt = 2: chem rows kept out of the solid cells

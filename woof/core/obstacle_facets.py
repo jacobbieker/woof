@@ -212,6 +212,12 @@ def attach(state, cfg, cells) -> Facets | None:
     """Build ``state._obstacle_facets`` from the heat cells; a resumed
     domain installs the records its checkpoint carried."""
     if cells is None or not cells.count:
+        restored = getattr(state, "_obstacle_facets_restored", None)
+        if restored is not None and np.asarray(restored["key"]).size:
+            raise RuntimeError(
+                "the checkpoint carries obstacle facets, but this domain has "
+                "none: the buildings, the solid fraction or the grid differ "
+                "from the run that wrote it")
         state._obstacle_facets = None
         return None
     facets = build(cells, cfg, state.p.shape)
