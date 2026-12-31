@@ -8147,7 +8147,8 @@ others ([docs/public/HARDWARE.md](HARDWARE.md#packing-runs-onto-cards-woof-pack-
   Rust programs (`rw_fetch`, `rw_prepbufr` and the model URL tables) do the
   same: they build NOMADS URLs on that host, pace both names as one service,
   and ask the old host once when the new one will not connect or answers
-  404.
+  404. On macOS the pacing lock now holds: it used to read every lock as
+  abandoned, because it looked for the holder in /proc, which macOS lacks.
 
 ## Licensing and opt-ins
 
