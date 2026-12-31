@@ -558,7 +558,8 @@ def test_the_prepared_cache_identity_needs_no_scheme_entry():
              "urban_param_file": "", "woof_quirk_corrections": None,
              "obstacle_heat_opt": 0, "obstacle_wall_temperature": 0.0,
              "obstacle_roof_temperature": 0.0, "obstacle_diffusion_opt": 0,
-             "nest_loglaw_fill": 0, "nest_loglaw_z0": 0.1}
+             "nest_loglaw_fill": 0, "nest_loglaw_z0": 0.1,
+             "urban_scale_opt": 0, "urban_scale_dx_m": 500.0}
     for name, default in later.items():
         assert expected_run.pop(name) == default, name
     # 2.9.7 tc/nest: the fixed-frame archive is read only on a nested domain;
