@@ -144,7 +144,7 @@ def test_satellite_terms():
 
 
 def test_fci_proxy_defaults_and_overrides(tmp_path):
-    lv = {"mode": "indices", "wv": levels.UPSTREAM_WV_LEVELS, "glm": levels.UPSTREAM_GLM_LEVELS}
+    lv = {"mode": "indices", "wv": levels.UPSTREAM_WV_LEVELS}
     px = levels.fci_proxy({}, lv, tmp_path / "unused.nc")
     assert px == {"a": [9.0, 11.5], "k_ranges": [[30, 38], [15, 22]], "layers_hpa": None}
     with pytest.raises(RefusedInputError, match="fci_wv_proxy.a"):
@@ -188,8 +188,13 @@ def test_the_fci_loader_fills_two_bands(tmp_path):
     fake_cp.log = lambda a: wrap(np.log(np.asarray(a)))
     fake_all7 = types.ModuleType("woof_rda.engines.fourdvar.all7_obs_operators_gpu")
     fake_all7.GoesAbiClearWvObs = lambda **kw: types.SimpleNamespace(**kw)
-    fake_ob = types.ModuleType("woof_rda.engines.fourdvar.obs_and_b_gpu")
-    fake_ob.compute_qvs_gpu = lambda t, p: wrap(np.full_like(np.asarray(t), 0.01))
+
+    def calibrate(ob, temp, qv, pres):                          # saturation 0.01 everywhere
+        t, rh = np.asarray(temp)[:, ob.cell_idx], np.asarray(qv)[:, ob.cell_idx] / 0.01
+        got = {c: float(np.sum(getattr(ob, "tb_" + c) - (t - a * np.log(rh))[k0:k1].mean(axis=0))) for c, k0, k1, a in ob.proxy}
+        return np.array([got.get(c, 0.0) for c in ("c08", "c09", "c10")])
+
+    fake_all7.calibrate_abi = calibrate
 
     class _Tree:
         def query(self, pts, k=1):
@@ -198,24 +203,17 @@ def test_the_fci_loader_fills_two_bands(tmp_path):
     geom = types.SimpleNamespace(bdyWeight=wrap(np.ones(4, dtype=np.float32)))
     temp = wrap(np.repeat(np.arange(40, dtype=np.float32)[:, None] + 275.0, 4, axis=1))
     proxy = {"a": [9.0, 11.5], "k_ranges": [[30, 38], [15, 22]]}
-    with mock.patch.dict(sys.modules, {"cupy": fake_cp, "woof_rda.engines.fourdvar.all7_obs_operators_gpu": fake_all7,
-                                       "woof_rda.engines.fourdvar.obs_and_b_gpu": fake_ob}):
+    with mock.patch.dict(sys.modules, {"cupy": fake_cp, "woof_rda.engines.fourdvar.all7_obs_operators_gpu": fake_all7}):
         ob = R._load_fci_wv_closest(tmp_path, geom, _Tree(), T0, 45.0, temp, wrap(np.full((40, 4), 0.005, np.float32)),
                                     wrap(np.full((40, 4), 50000.0, np.float32)), proxy, stride=1)
         late = R._load_fci_wv_closest(tmp_path, geom, _Tree(), T0 + dt.timedelta(minutes=30), 45.0, temp,
                                       wrap(np.full((40, 4), 0.005, np.float32)),
                                       wrap(np.full((40, 4), 50000.0, np.float32)), proxy, stride=1)
     assert late is None
-    assert ob.n_obs == 3 and ob.tb_c09 is None and ob.coeffs == (9.0, 0.0, 11.5)
-    assert ob.k_ranges == ((30, 38), (30, 38), (15, 22))
+    assert ob.n_obs == 3 and ob.tb_c09 is None and ob.path is None
+    assert ob.proxy == (("c08", 30, 38, 9.0), ("c10", 15, 22, 11.5))
     assert ob.bias_c08 == pytest.approx(235.0 - (275.0 + 33.5 - 9.0 * np.log(0.5)), abs=1e-3)
     assert ob.bias_c10 == pytest.approx(255.0 - (275.0 + 18.0 - 11.5 * np.log(0.5)), abs=1e-3)
-
-
-def test_the_operator_keeps_upstreams_coefficients_and_skips_a_missing_band():
-    src = (Path(R.__file__).parent / "all7_obs_operators_gpu.py").read_text(encoding="utf-8")
-    assert "coeffs: Tuple[float, float, float] = (9.0, 10.5, 11.5)" in src
-    assert "if tb_obs is None:\n                continue" in src
 
 
 @pytest.mark.parametrize("region", ["europe", "southern_africa"])
@@ -232,8 +230,9 @@ def test_upstream_recipes_keep_goes():
         assert levels.satellite_terms(cfg["observations"]) == {"wv": "goes_abi", "lightning": "goes_glm"}
 
 
-def test_the_multi_card_driver_refuses_mtg(tmp_path):
+def test_the_multi_card_driver_refuses_mtg(tmp_path, monkeypatch):
     D = pytest.importorskip("woof_rda.engines.fourdvar.distributed_4dvar")
+    monkeypatch.setattr(D, "refuse_on_metal", lambda *a, **k: None)     # Metal refuses every multi-card run before this
     with pytest.raises(RefusedInputError, match="run on one card"):
         D.run_distributed_phase_da(routing={}, obs_win_dir=tmp_path, aux_obs_root=None, gpu_ids=[0, 1],
                                    cfg={"observations": {"goes_glm_lightning": False, "mtg_li_lightning": True}},

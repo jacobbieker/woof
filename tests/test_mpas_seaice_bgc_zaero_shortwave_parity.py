@@ -179,7 +179,7 @@ def _mismatches(names, fields=SHORTWAVE):
 def test_a_mutated_shortwave_is_caught(monkeypatch, glibc239, names, original, mutated):
     source = crad.module_source
     assert source().count(original) == 1
-    monkeypatch.setattr(crad, "module_source", lambda: source().replace(original, mutated))
+    monkeypatch.setattr(crad, "module_source", lambda *a: source(*a).replace(original, mutated))
     crad._module_on.cache_clear()
     crad._orbit_on.cache_clear()
     try:

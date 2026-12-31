@@ -468,8 +468,9 @@ def test_refusals_name_streamed_and_sealed_domains(monkeypatch):
 
 
 def test_the_switch_resolves_env_then_config_then_default(monkeypatch):
-    from woof.io.history_selection import FULL, HistorySelection
+    from woof.io.history_selection import HistorySelection
 
+    plain = HistorySelection.from_mapping({})
     monkeypatch.delenv(ASYNC_CHECKPOINTS_ENV, raising=False)
     assert resolve_checkpoint_mode(None) == {
         "requested": "async", "source": "default"}
@@ -487,7 +488,7 @@ def test_the_switch_resolves_env_then_config_then_default(monkeypatch):
         resolve_checkpoint_mode(None)
 
     # The key binds no identity: it is not a field of the selection.
-    assert off == FULL and asdict(off) == asdict(FULL)
+    assert off == plain and asdict(off) == asdict(plain)
     assert "async_checkpoints" not in asdict(off)
     with pytest.raises(ValueError, match="true or false"):
         HistorySelection.from_mapping({"async_checkpoints": "no"})
@@ -570,6 +571,7 @@ def _materialising_write(path, state, cfg):
 def test_the_streamed_writer_is_byte_identical_to_the_materialising_one(
         monkeypatch, tmp_path):
     _FrozenClock.install(monkeypatch)
+    monkeypatch.setenv("WOOF_RESTART_COMPRESS", "0")
     monkeypatch.setattr(restart, "_device_array_type", lambda: _FakeDevice)
     sizes = []
     real_buffer = restart.HostBuffer

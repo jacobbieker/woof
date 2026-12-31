@@ -158,7 +158,7 @@ def test_the_opt_in_carries_the_delta_eddington_shortwave(glibc239):
 
 def test_the_default_build_refuses_the_orbit(default_build):
     with pytest.raises(ConfigurationRefusal, match="sin, cos and atan.*WOOF_GLIBC239_LIBM64=1"):
-        crad._orbit()
+        crad._orbit(_case("dedd_default_level_ponds")["config"])
 
 
 @requires_gpu
@@ -225,7 +225,7 @@ def test_fast_and_strict_numerics_both_match_the_oracle(glibc239):
 def test_a_mutated_evaluation_order_is_caught(monkeypatch, glibc239, original, mutated, field, case):
     source = crad.module_source
     assert source().count(original) == 1
-    monkeypatch.setattr(crad, "module_source", lambda: source().replace(original, mutated))
+    monkeypatch.setattr(crad, "module_source", lambda *a: source(*a).replace(original, mutated))
     crad._module_on.cache_clear()
     try:
         got, _ = co.run_gpu(_case(case))

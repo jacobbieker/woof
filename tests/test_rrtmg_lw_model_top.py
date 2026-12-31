@@ -44,8 +44,8 @@ ROOT = Path(__file__).resolve().parents[1]
 KERNEL = ROOT / "woof" / "core" / "kernels" / "rrtmg_legacy_prep.cu"
 KEY = "rrtmg_lw_model_top"
 
-#: sha256 of rrtmg_legacy_prep.cu at 51cad4fdf, before the correction.
-SOURCE_BEFORE = "bb6fb8f5194954d6208f66069b3259b02881d2220f22ec4437b66c9544ab7563"
+#: sha256 of rrtmg_legacy_prep.cu before the correction: WOOF 1.2.13's own file, word for word.
+SOURCE_BEFORE = "d9a82219ee6d750287f5eea377b519f7a7efb5f64c4def4ccac590467f103799"
 _ARM = re.compile(r"#ifdef RRTMG_LW_MODEL_TOP\n.*?#else\n(.*?)#endif\n", re.S)
 
 _LEGACY = dict(ra_lw_physics=4, ra_sw_physics=4, ra_rrtmg_variant="rrtmg_legacy")

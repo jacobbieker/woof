@@ -20,7 +20,7 @@ import pytest
 from conftest import requires_gpu
 
 D = Path(__file__).resolve().parents[1] / "components/hex/tests/binary32_words"
-NAMES = ("nsst", "samf", "satmedmf")
+NAMES = ("nsst", "nsst_exact", "samf", "satmedmf")
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -44,8 +44,9 @@ def test_fixture_is_small_and_names_its_source(name):
     assert meta["numerics"] == "fast" and meta["woof_dirty"] is False
 
 
-def test_nsst_fixture_reaches_the_warm_layer_and_the_other_paths():
-    with np.load(D / "nsst.npz") as z:
+@pytest.mark.parametrize("name", ("nsst", "nsst_exact"))
+def test_nsst_fixture_reaches_the_warm_layer_and_the_other_paths(name):
+    with np.load(D / f"{name}.npz") as z:
         wet, lake = z["init/mask/wet"], z["init/mask/lake"]
         assert (~wet).any() and lake.any()
         assert (z["init/state/xt"][wet & ~lake] > 0).sum() >= 5, "warm layer"
@@ -57,6 +58,19 @@ def test_nsst_fixture_reaches_the_warm_layer_and_the_other_paths():
             assert np.isfinite(got).all() and not np.array_equal(got, z["init/state/tsfc_wat"].astype(got.dtype))
         assert z[f"{last}/out/pool_f32/xt"].dtype == np.float32
         assert z[f"{last}/out/f32/xt"].dtype == np.float64  # binary32 arithmetic on the binary64 state
+
+
+def test_exact_mode_takes_no_nsst_repair(monkeypatch):
+    from woof import physics_repairs
+    from woof.core import gfs_surface_f32
+    from woof.ocean import nsst
+
+    repaired = {f: gfs_surface_f32._build_nsst_f32_source(f) for f in (False, True)} | {"f64": nsst.module_source(True)}
+    monkeypatch.setattr(physics_repairs, "process_mode", lambda: "exact")
+    plain = {f: gfs_surface_f32._build_nsst_f32_source(f) for f in (False, True)} | {"f64": nsst.module_source(True)}
+    for k, text in plain.items():
+        assert text != repaired[k] and text.replace("#if 0\n", "#if NSST_FAST\n") == repaired[k]
+        assert text.count("#if 0\n") == 3 and "#define NSST_FAST 1" in text
 
 
 def test_samf_fixture_convects_deep_and_shallow():

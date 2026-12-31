@@ -195,16 +195,16 @@ def test_qnse_256_tier_reproduces_the_unchanged_kernel(nz, mfshconv,
                                                       monkeypatch):
     import cupy as cp
 
-    from woof.core import pbl_level_tiers
+    from woof.core import myjpbl, pbl_level_tiers
 
     calls = []
     real = pbl_level_tiers.kmax_tier
-    monkeypatch.setattr(pbl_level_tiers, "kmax_tier",
+    monkeypatch.setattr(myjpbl, "kmax_tier",
                         lambda n: calls.append(real(n)) or real(n))
     shipped = _run_qnse(cp, nz, mfshconv)
     assert set(calls) == {SHIPPED}, "nz <= 128 must take the unchanged tier"
     _assert_ran(shipped, ("rublten", "rthblten", "exch_h"))
-    monkeypatch.setattr(pbl_level_tiers, "kmax_tier", lambda n: DEEP)
+    monkeypatch.setattr(myjpbl, "kmax_tier", lambda n: DEEP)
     deep = _run_qnse(cp, nz, mfshconv)
     _assert_bitwise(deep, shipped, f"QNSE_KMAX 128 -> 256 at nz={nz}")
 
@@ -224,15 +224,15 @@ def test_boulac_runs_a_256_level_column_to_a_1_hpa_top():
 def test_boulac_256_tier_reproduces_the_unchanged_kernel(nz, monkeypatch):
     import cupy as cp
 
-    from woof.core import pbl_level_tiers
+    from woof.core import boulac, pbl_level_tiers
 
     calls = []
     real = pbl_level_tiers.kmax_tier
-    monkeypatch.setattr(pbl_level_tiers, "kmax_tier",
+    monkeypatch.setattr(boulac, "kmax_tier",
                         lambda n: calls.append(real(n)) or real(n))
     shipped = _run_boulac(cp, nz)
     assert set(calls) == {SHIPPED}, "nz <= 128 must take the unchanged tier"
     _assert_ran(shipped, ("rublten", "rthblten"))
-    monkeypatch.setattr(pbl_level_tiers, "kmax_tier", lambda n: DEEP)
+    monkeypatch.setattr(boulac, "kmax_tier", lambda n: DEEP)
     deep = _run_boulac(cp, nz)
     _assert_bitwise(deep, shipped, f"BOULAC_KMAX 128 -> 256 at nz={nz}")

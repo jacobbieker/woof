@@ -87,6 +87,14 @@ Stacks: workers get 64 MiB (`WOOF_HOST_THREAD_STACK_KB`) and fibers 4 MiB
 guard page below them. A kernel whose locals overflow its stack ends the
 process with SIGSEGV.
 
+The backend records no CUDA graph: `woof.hip_backend.supports_graphs()` is
+false, so every caller launches its steps directly, and `begin_capture`
+raises `GraphCaptureUnsupported`. A capture once ran the work and its graph
+then launched nothing, without an error. CPU results made before this fix
+are wrong, and should be rerun, for Noah-MP and nested domains (from
+`metal-v1.2.4.1`), `woof hydro`'s river routing (from `metal-v1.1.6.1`) and
+the speed switches that replay a graph.
+
 ## Numerics: what each CUDA arithmetic rule becomes
 
 | CUDA | host |
@@ -194,8 +202,6 @@ other jobs were running, so treat them as approximate:
   fails to build, naming the line.
 * Template kernels, except those named by `name_expressions`. Kernels in
   namespaces, and overloaded C++-linkage kernels.
-* Partial warp masks. A warp collective waits for every live lane of the
-  warp, whatever the mask says.
 * The ternary max/min idiom on signed zeros (`a > b ? a : b`). NVRTC may
   compile it to `max.f32`, and the host keeps C++'s answer; the Metal
   translator spells that idiom out.

@@ -49,6 +49,7 @@ def _run(monkeypatch, cp, rng_seed, use_scheme_sr):
         "dz": cp.asarray(_salted(rng, (nz, ny, nx), 20.0, 400.0)),
     }
     driver = physics.PhysicsDriver.__new__(physics.PhysicsDriver)
+    driver.multi_perturb = None
     fields = {name: cp.full(shape, np.float32(-7.0), dtype=cp.float32)
               for name in _WRITTEN + ("tsk",)}
     fields["br"] = cp.asarray(_salted(rng, shape, -5.0, 5.0))

@@ -1,0 +1,26 @@
+imod i4 0
+sf_surface_physics i4 0
+drysmc_noah_before f4 1 12
+drysmc_ruc f4 1 12
+dt f4 0
+g f4 0
+chem_before f4 4 40 3 2 7
+edust_before f4 4 40 1 2 6
+rho_phy f4 3 40 3 2
+dz8w f4 3 40 3 2
+smois_before f4 3 40 4 2
+ust f4 2 40 2
+isltyp i4 2 40 2
+vegfra f4 2 40 2
+soil_top_cat f4 3 40 16 2
+erod f4 3 40 2 3
+ust_t_before f4 2 40 2
+rough_cor_before f4 2 40 2
+smois_cor_before f4 2 40 2
+drysmc_used f4 1 12
+chem_after f4 4 40 3 2 7
+edust_after f4 4 40 1 2 6
+smois_after f4 3 40 4 2
+ust_t_after f4 2 40 2
+rough_cor_after f4 2 40 2
+smois_cor_after f4 2 40 2

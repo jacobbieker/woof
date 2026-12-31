@@ -83,6 +83,10 @@ RUN pixi run -e "$(cat /opt/woof/.woof-pixi-env)" build-native \
 RUN env="$(cat /opt/woof/.woof-pixi-env)" \
  && pixi run -e "${env}" woof fetch-tables \
  && if [ "${PREFETCH_WIF}" = "1" ]; then pixi run -e "${env}" woof fetch-tables --wif --wif-only; fi
+# The image carries no NCCL, last here because `pixi run` may restore a locked package.  A hex run over several cards
+# needs it: `pip install nvidia-nccl-cu12` (-cu13) in the container.
+RUN /opt/woof/env/bin/python -m pip uninstall --yes nvidia-nccl-cu12 nvidia-nccl-cu13 \
+ && ! /opt/woof/env/bin/python -c "import nvidia.nccl" 2>/dev/null
 
 # ---------------------------------------------------------------------------
 FROM ${CUDA_BASE} AS runtime

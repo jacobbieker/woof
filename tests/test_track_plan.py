@@ -602,7 +602,7 @@ def test_generated_config_passes_woof_go_dry_run(tmp_path, monkeypatch, capsys):
         run = tp.plan_track(_track(), f"dry-{source}", tmp_path / "plans",
                             tp.PlanOptions(source=source))
         capsys.readouterr()
-        code = main(["go", str(run.config), "--dry-run", "--products",
+        code = main(["go", str(run.config), "--dry-run", "--stages", "--products",
                      "none", "--outdir", str(tmp_path / "go")])
         printed = capsys.readouterr().out
         assert code == 0, printed

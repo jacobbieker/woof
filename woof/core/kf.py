@@ -17,11 +17,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import IntEnum
 from functools import lru_cache
+from woof import shared_data
 from woof.config import P3_MP_PHYSICS as _P3_MP_PHYSICS
-from woof.core.device_cache import cuda_cache
+from woof.core.device_cache import cuda_cache, module_cache
 from woof.core.mp_column_schemes import (SIX_MASS_TABLE_SCHEMES,
                                          TABLE_SCHEMES)
-from pathlib import Path
 
 import numpy as np
 
@@ -313,8 +313,7 @@ def load_kf_table() -> KFTable:
     The generating transcription and SHA-256 provenance live beside the
     table in ``woof/data/kf_lutab``.
     """
-    path = (Path(__file__).parents[1] / "data" / "kf_lutab" /
-            "kf_lutab.npz")
+    path = shared_data.path("data/kf_lutab/kf_lutab.npz")
     from woof.tables import table_path
     path = table_path("kf", path)
     with np.load(path, allow_pickle=False) as data:
@@ -383,6 +382,10 @@ def _device_table():
 #: ULP in RTHCUTEN, 1,042 of 1,270 deep columns), and 0 unflushed.
 KF_MODULE_OPTIONS = ("-std=c++17", "--fmad=false", "--ftz=false")
 KF_MODULE_KEY = "woof.core.kernels:kf"
+#: What compiles the closed heat budget (correct mode, finding KF2) into
+#: kf.cu, mskf.cu and kf_old.cu; kfcup.cu takes KFCUP_CLOSED_HEAT_FLAG.
+KF_CLOSED_HEAT = ("KF_CLOSED_HEAT", 1)
+KFCUP_CLOSED_HEAT_FLAG = 16
 
 #: RunConfig.kf_capped_downdraft_rain_floor (finding FQ11): kf.cu, kfcup.cu
 #: and mskf.cu each carry one #ifdef block that floors the capped
@@ -432,13 +435,15 @@ def capped_downdraft_rain_floor_due(cfg) -> bool:
     return run_reads(cfg, "kf_capped_downdraft_rain_floor")
 
 
-@lru_cache(maxsize=None)
+@module_cache(maxsize=None)
 def _kf_module(device, trigger=1, rain_floor=False, kmax=None, cell_dx=False,
-               snow_ratio=False):
+               closed_heat=False, snow_ratio=False):
     """kernels/kf.cu for one device, compiled unflushed and uncontracted.
     ``rain_floor``: RunConfig.kf_capped_downdraft_rain_floor (FQ11), the
     unit compiled with its define.  ``cell_dx``: RunConfig.cumulus_cell_dx,
-    the column kernel reading one spacing per column.  ``snow_ratio``:
+    the column kernel reading one spacing per column.  ``closed_heat``
+    compiles the closure of kernels/kf_closed_heat.cuh into the column
+    (RunConfig.kf_closed_heat); without it the text is WRF's.  ``snow_ratio``:
     RunConfig.kf_convective_snow_ratio (FQ27), its define."""
     import cupy as cp
     from woof import nvrtc_ptx_cache as compiler
@@ -470,6 +475,9 @@ def _kf_module(device, trigger=1, rain_floor=False, kmax=None, cell_dx=False,
         # raised (kf.cu takes KF_KMAX by #ifndef; nothing is sized by it).
         source = f"#define KF_KMAX {int(kmax)}\n" + source
         key = f"{key}:kmax{int(kmax)}"
+    if closed_heat:
+        source = f"#define {KF_CLOSED_HEAT[0]} {KF_CLOSED_HEAT[1]}\n" + source
+        key = f"{key}:closed_heat"
     with cp.cuda.Device(device), observe_module_compile(key):
         binary, _ = compiler.compile_using_nvrtc(
             source, KF_MODULE_OPTIONS, None, "kf.cu")
@@ -483,15 +491,15 @@ def _kf_module(device, trigger=1, rain_floor=False, kmax=None, cell_dx=False,
 
 
 def _kf_function(name: str, trigger=1, rain_floor=False, nz=None,
-                 cell_dx=False, snow_ratio=False):
+                 cell_dx=False, closed_heat=False, snow_ratio=False):
     """One entry of kernels/kf.cu on the current device."""
     import cupy as cp
 
     kmax = int(nz) if nz is not None and int(nz) > _KMAX else None
-    # The FQ27 flag is a sixth positional argument only when on, so every
+    # The FQ27 flag is a seventh positional argument only when on, so every
     # earlier module cache key (and the pre-warm's) is unchanged.
-    return _kf_module(cp.cuda.runtime.getDevice(), trigger,
-                      bool(rain_floor), kmax, bool(cell_dx),
+    return _kf_module(cp.cuda.runtime.getDevice(), trigger, bool(rain_floor), kmax,
+                      bool(cell_dx), bool(closed_heat),
                       *((True,) if snow_ratio else ())).get_function(name)
 
 
@@ -500,7 +508,8 @@ def launch_kf(u, v, temperature, qv, pressure, rho, exner, dz, w0avg, *,
               phase_mode: KFPhaseMode = KFPhaseMode.SEPARATE_ICE_SNOW,
               f_qr: bool = True, cloud_diagnostics: bool = False,
               trigger: int = 1, rqvften=None, tpart=None,
-              rain_floor: bool = False, snow_ratio: bool = False):
+              rain_floor: bool = False, closed_heat: bool = False,
+              snow_ratio: bool = False):
     """Run WRF KF (``KF_eta_PARA``) for a batch of FP32 device columns.
 
     The inputs are KF_eta_CPS's own: ``temperature`` (T), ``qv``,
@@ -528,6 +537,10 @@ def launch_kf(u, v, temperature, qv, pressure, rho, exner, dz, w0avg, *,
     returns ``frzfrac``, each convecting column's frozen share of PRATEC.
     ``dx`` is one number, or a float32 device array with one spacing per
     column (RunConfig.cumulus_cell_dx).
+
+    ``closed_heat`` gives the air a column's downdraft leaves behind the heat
+    WRF's scheme loses or makes (``RunConfig.kf_closed_heat``,
+    kernels/kf_closed_heat.cuh); False is WRF's scheme.
     """
     import cupy as cp
     from woof.core.cumulus_cell_dx import dx_argument, is_column
@@ -585,7 +598,7 @@ def launch_kf(u, v, temperature, qv, pressure, rho, exner, dz, w0avg, *,
                                        rain_floor=rain_floor)
     ncol = ny * nx
     dx_arg, cell_dx = dx_argument(dx, ncol)
-    kernel = _kf_function("kf_column", trigger, rain_floor, nz, bool(cell_dx),
+    kernel = _kf_function("kf_column", trigger, rain_floor, nz, bool(cell_dx), closed_heat,
                           snow_ratio=snow_ratio)
     # The column arrays live in a global workspace sized to the threads in
     # flight; columns go in tiles of `tile`, each launched with the same
@@ -928,7 +941,7 @@ KF_OLD_FATAL_MESSAGES = {
 def launch_kf_old(u, v, w, temperature, qv, pressure, rho, dz, exner,
                   w0avg, nca, *, dx: float, dt: float, cudt_minutes: float,
                   adaptive: bool, stepcu: int, species: KFOldSpecies,
-                  kf_edrates: bool = False):
+                  kf_edrates: bool = False, closed_heat: bool = False):
     """Run ``KFCPS`` over a batch of FP32 device columns.
 
     ``w`` is the (nz+1, ny, nx) full-level vertical velocity; ``w0avg`` is
@@ -939,9 +952,10 @@ def launch_kf_old(u, v, w, temperature, qv, pressure, rho, dz, exner,
     outputs, ``nca_out`` (the new NCA where the column triggered, the old
     one elsewhere) and ``fatal`` (see :data:`KF_OLD_FATAL_MESSAGES`).
     ``dx`` is one number or a float32 device array, one per column.
+    ``closed_heat`` is :func:`launch_kf`'s.
     """
     import cupy as cp
-    from woof.core.cumulus_cell_dx import is_column
+    from woof.core.cumulus_cell_dx import dx_argument, is_column
 
     shape = temperature.shape
     if len(shape) != 3:
@@ -984,12 +998,12 @@ def launch_kf_old(u, v, w, temperature, qv, pressure, rho, dz, exner,
         placeholder = cp.empty((1,), dtype=DTYPE)
         edrates = (placeholder,) * 5
     from woof.core.kernels import get_kernel, get_kernel_int_defines
-    from woof.core.cumulus_cell_dx import dx_argument
 
     ncol = ny * nx
     dx_arg, cell_dx = dx_argument(dx, ncol)
-    kernel = (get_kernel_int_defines("kf_old", "kf_old_column", cell_dx)
-              if cell_dx else get_kernel("kf_old", "kf_old_column"))
+    defines = ((KF_CLOSED_HEAT,) if closed_heat else ()) + tuple(cell_dx)
+    kernel = (get_kernel_int_defines("kf_old", "kf_old_column", defines)
+              if defines else get_kernel("kf_old", "kf_old_column"))
     tile = kf_tile_columns(kernel, ncol)
     ws = cp.empty(kf_old_workspace_floats(nz, tile), dtype=DTYPE)
     from woof.core.cu99_launch import launch_tiles
@@ -1192,6 +1206,7 @@ class KainFritsch:
             f_qr=kf_has_rain_for_microphysics(cfg.mp_physics),
             cloud_diagnostics=cfg.cu_rad_feedback,
             rain_floor=capped_downdraft_rain_floor_due(cfg),
+            closed_heat=bool(getattr(cfg, "kf_closed_heat", False)),
             snow_ratio=convective_snow_ratio_due(cfg))
         # RunConfig.kf_convective_snow_ratio (FQ27): the frozen share of this
         # call's PRATEC, held by the driver where the column is eligible.
@@ -1234,7 +1249,8 @@ class KainFritsch:
         import cupy as cp
 
         from woof.core.cu99_launch import plan_step
-        plan = plan_step(elapsed=state.elapsed_seconds, dt=cfg.dt,
+        from woof.core.domain_step import domain_epoch
+        plan = plan_step(elapsed=state.elapsed_seconds, epoch=domain_epoch(state), dt=cfg.dt,
             clock_dt=getattr(cfg, "clock_dt", 0.0),
             cudt_minutes=cfg.cudt_minutes)
         clock_dt, stepcu = plan.clock_dt, plan.column_stepcu
@@ -1254,7 +1270,8 @@ class KainFritsch:
             atmosphere["exner"], self.w0avg, nca,
             dx=self._scheme_dx(cfg), dt=clock_dt, cudt_minutes=float(cfg.cudt_minutes),
             adaptive=bool(getattr(cfg, "use_adaptive_time_step", False)),
-            stepcu=stepcu, species=species, kf_edrates=self.kf_edrates)
+            stepcu=stepcu, species=species, kf_edrates=self.kf_edrates,
+            closed_heat=bool(getattr(cfg, "kf_closed_heat", False)))
         raise_kf_old_fatal(result["fatal"])
         if self.kf_edrates:
             # KFCPS leaves diagnostics untouched on held columns (:235-255).
@@ -1345,8 +1362,8 @@ def launch_kfcup_columns(buffers, *, dt, dx, ntst, numbins, thbinsize, rbinsize,
     for key,x in [('mindeepfreq',mindeepfreq),('minshallowfreq',minshallowfreq)]:
         if not np.isfinite(x) or not 0<=x<=1:
             raise ValueError(f'KF-CuP {key} must be finite in [0,1]')
-    if ntst<1 or flags<0 or flags>15:
-        raise ValueError('KF-CuP needs positive STEPCU and a four-bit phase mask')
+    if ntst<1 or flags<0 or flags>15+KFCUP_CLOSED_HEAT_FLAG:
+        raise ValueError('KF-CuP needs positive STEPCU, a four-bit phase mask and the closed-heat bit')
     table=load_kf_table()
     dx_arg,defines=dx_argument(dx,ncol)
     if rain_floor:
@@ -1390,7 +1407,6 @@ def _describe_kfcup_status(failure):
     causes=[]
     if failure&1: causes.append('negative surface QG after compensating subsidence')
     if failure&2: causes.append('unbalanced mass-flux budget')
-    if failure&4: causes.append('temperature lookup outside the 250 by 220 KF table')
     raise RuntimeError('KF-CuP refused output: '+', '.join(causes))
 
 
@@ -1501,6 +1517,7 @@ class KFCumulusPotential(KainFritsch):
         flags|=2 if getattr(state,'qr',None) is not None else 0
         flags|=4 if getattr(state,'qi',None) is not None else 0
         flags|=8 if getattr(state,'qs',None) is not None else 0
+        flags|=KFCUP_CLOSED_HEAT_FLAG if getattr(cfg,'kf_closed_heat',False) else 0
         from woof.core.cumulus_cell_dx import scheme_dx
         launch_kfcup_columns(b,dt=dt,dx=scheme_dx(cfg,self._driver,(ny,nx)),
             ntst=max(int(np.floor(cfg.cudt_minutes*60/dt+0.5)),1),

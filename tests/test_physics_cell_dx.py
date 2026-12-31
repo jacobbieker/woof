@@ -5,6 +5,7 @@ import dataclasses
 import re
 import types
 
+import numpy as np
 import pytest
 
 from woof import config
@@ -49,8 +50,8 @@ def test_gfs_v17_runs_its_own_drag_and_follows_no_rule():
     assert "its own physics" in cell.cell_dx_refusal(dataclasses.replace(cfg, physics_cell_dx=True))
 
 
-def test_unset_only_the_drag_moves():
-    # Any other scheme asks physics_dx, which gives the one dx unless the key is true.
+def test_unset_the_engine_alone_moves_only_the_drag():
+    # Any other scheme asks physics_dx: the one dx unless the key is true or the hex backend says otherwise.
     cfg = _cfg(physics_cell_dx=None)
     graded = types.SimpleNamespace(column_dx_differs=True, gf_dx_column=object())
     assert cell.physics_dx(cfg, graded, (1, 4)) is cfg.dx
@@ -177,9 +178,9 @@ def test_the_scalar_is_returned_untouched_when_off():
 
 def test_the_perturbed_mynn_surface_unit_takes_a_column_spacing():
     from woof.core.spp_kernel_sources import specialized_source
-    source = specialized_source("mynn_surface", defines=(("PHYSICS_CELL_DX", 1),))
-    for arm in ("dx_column, int itimestep", "real dx, int itimestep"):
-        assert "pattern_spp_pbl)" in source.split(arm, 1)[1][:160], arm
+    source = specialized_source("mynn_surface", defines=(("MYNN_SFCLAY_DX2D", 1),))
+    assert source.startswith("#define MYNN_SFCLAY_DX2D 1\n") and "dx = dx2d[idx];" in source
+    assert "pattern_spp_pbl)" in source.split("real dx, int itimestep", 1)[1][:160]
 
 
 def test_the_open_water_pass_on_sea_ice_reads_the_column_spacing():
@@ -216,3 +217,120 @@ def test_a_lat_lon_domain_refuses_both_switches(switch, scheme, value):
     }
     with pytest.raises(ValueError, match=f"{switch} = {str(value).lower()} is for hex meshes"):
         build_experiment(document, source="cell dx test")
+
+
+MYNN_CFG = {"gwd_opt": 0, "bl_pbl_physics": 5, "sf_sfclay_physics": 5}
+
+
+@pytest.mark.parametrize("extra,correct,want", [
+    ({}, True, "per cell"), ({}, False, "one"), ({"physics_cell_dx": False}, True, "one"),
+    ({"physics_cell_dx": True}, False, "per cell"), ({"pbl3d_opt": 1}, True, "one"),
+    ({"bl_pbl_physics": 1, "sf_sfclay_physics": 1}, True, "per cell"),
+    ({"bl_pbl_physics": 1, "sf_sfclay_physics": 2}, True, None)])
+def test_unset_the_gust_and_mynn_are_per_cell_in_correct_mode_only(extra, correct, want):
+    cfg = _cfg(**{**MYNN_CFG, "physics_cell_dx": None, **extra})
+    assert cell.scheme_spacing(cfg, correct) == want
+
+
+def test_the_backends_rule_wins_over_the_key_and_leaves_the_drag_alone(monkeypatch):
+    monkeypatch.setattr(cell, "_column_dx", lambda driver, shape: "columns")
+    driver = types.SimpleNamespace(column_dx_differs=True, scheme_column_dx=True)
+    unset, true = (_cfg(physics_cell_dx=value) for value in (None, True))
+    assert cell.physics_dx(unset, driver, (2,)) == "columns"
+    driver.scheme_column_dx = False
+    assert cell.physics_dx(unset, driver, (2,)) is unset.dx and cell.drag_dx(unset, driver, (2,)) == "columns"
+    driver.scheme_column_dx = None
+    assert cell.physics_dx(true, driver, (2,)) == "columns"
+
+
+def _scheme_backend(mode="correct", differ=True, **extra):
+    from woof.hex.cuda_suite_physics_v841 import PersistentSuiteCudaPhysicsBackendV841 as Backend
+    backend = object.__new__(Backend)
+    backend._constructor = types.SimpleNamespace(physics_mode=mode)
+    seam = types.SimpleNamespace(
+        _cfg=_cfg(**{**MYNN_CFG, "physics_cell_dx": None, **extra}), drag_spacing=None,
+        _driver=types.SimpleNamespace(column_dx_differs=differ, scheme_column_dx=None))
+    backend._bind_scheme_spacing(seam)
+    backend._seam = seam
+    return backend
+
+
+@pytest.mark.parametrize("columns, differ", [([3000.0, 9000.0], True), ([3000.0, 3000.0], False), (None, False)])
+@pytest.mark.parametrize("mode", ["correct", "exact"])
+def test_the_plain_column_seam_gets_the_rule_from_its_own_columns(mode, columns, differ):
+    """The plain suite's seam has no drag_spacing and does not say whether its columns differ."""
+    from woof.hex.cuda_arwen_physics_v841 import PersistentTwoPhaseCudaPhysicsBackendV841 as Backend
+    backend = object.__new__(Backend)
+    backend._constructor = types.SimpleNamespace(physics_mode=mode)
+    column = None if columns is None else types.SimpleNamespace(get=lambda: np.asarray(columns, np.float32))
+    cfg = _cfg(sf_sfclay_physics=1, physics_cell_dx=None, dx=3000.0)
+    seam = types.SimpleNamespace(_cfg=cfg, _driver=types.SimpleNamespace(
+        gf_dx_column=column, column_dx_differs=False, scheme_column_dx=None))
+    backend._bind_scheme_spacing(seam)
+    assert seam._driver.column_dx_differs is differ
+    assert seam._driver.scheme_column_dx is (differ and mode == "correct")
+
+
+def test_an_older_checkpoint_keeps_one_spacing_and_says_so_once(capsys):
+    cell.say_schemes_kept.cache_clear()
+    backend = _scheme_backend()
+    assert backend._seam._driver.scheme_column_dx is True
+    for identity in ({}, {"gust_and_mynn_spacing": "one"}):
+        backend._follow_scheme_rule(backend._scheme_rule_of(identity))
+        assert backend._scheme_spacing() == "one" and backend._seam._driver.scheme_column_dx is False
+    assert capsys.readouterr().out.count("note:") == 1
+    rebuilt = types.SimpleNamespace(_cfg=backend._seam._cfg, drag_spacing=None, _driver=types.SimpleNamespace(
+        column_dx_differs=True, scheme_column_dx=None))
+    backend._bind_scheme_spacing(rebuilt)       # a rollback's new seam
+    assert rebuilt._driver.scheme_column_dx is False
+
+
+def test_a_class_of_equal_cells_still_names_the_rule_of_the_run(capsys):
+    # A move may put graded cells into it, or take the run's rule from it.
+    backend = _scheme_backend(differ=False)
+    backend._follow_scheme_rule(backend._scheme_rule_of({}))
+    assert backend._scheme_spacing() == "one" and not capsys.readouterr().out
+
+
+def test_a_new_checkpoint_goes_on_per_cell(capsys):
+    backend = _scheme_backend()
+    backend._follow_scheme_rule(backend._scheme_rule_of({"gust_and_mynn_spacing": "per cell"}))
+    assert backend._seam._driver.scheme_column_dx is True and not capsys.readouterr().out
+
+
+@pytest.mark.parametrize("extra,identity", [
+    ({"physics_cell_dx": True}, {"gust_and_mynn_spacing": "one"}),
+    ({"physics_cell_dx": False}, {"gust_and_mynn_spacing": "per cell"}),
+    ({"mode": "exact"}, {"gust_and_mynn_spacing": "per cell"})])
+def test_a_checkpoint_that_contradicts_the_run_is_refused_by_name(extra, identity):
+    with pytest.raises(ValueError, match="gust and MYNN read .*physics_cell_dx"):
+        _scheme_backend(**extra)._scheme_rule_of(identity)
+    assert _scheme_backend(differ=False, **extra)._scheme_rule_of(identity) is not None
+
+
+def test_an_older_opt_in_checkpoint_was_per_cell():
+    assert _scheme_backend(physics_cell_dx=True)._scheme_rule_of({}) == "per cell"
+
+
+@pytest.mark.parametrize("keeps_one", [False, True])
+def test_the_drag_follows_its_own_rule_and_not_the_gusts(keeps_one):
+    """THE BREAKAGE THIS PREVENTS: a resumed forecast whose gust keeps one spacing, and every exact-mode run, had its
+    drag read the finest spacing in every cell, 0.2 m/s off the wind over mountains in an hour."""
+    import cupy as cp
+
+    from woof.core.physics import PhysicsDriver
+    seen, plane = {}, np.zeros((1, 4), np.float32)
+    column = cp.asarray([[60e3, 90e3, 120e3, 240e3]], cp.float32)
+    driver = types.SimpleNamespace(
+        fields=dict.fromkeys(("pblh", "kpbl", "xland", "br"), plane), sase_active=False, bldt_seconds=300.0,
+        state=types.SimpleNamespace(sina=plane, cosa=plane), gf_dx_column=column, column_dx_differs=True,
+        scheme_column_dx=False, drag_keeps_one_spacing=keeps_one)
+    driver.cell_spacing = lambda cfg: PhysicsDriver.cell_spacing(driver, cfg)
+    cfg = _cfg(physics_cell_dx=None)
+    drag = types.SimpleNamespace(gwd_opt=1, apply_gwd=lambda *args, **words: seen.update(words))
+    PhysicsDriver._apply_gwd(driver, drag, cfg, {"du": plane, "dv": plane}, {})
+    assert driver.cell_spacing(cfg) == cfg.dx
+    if keeps_one:
+        assert seen["dx"] == cfg.dx
+    else:
+        np.testing.assert_array_equal(cp.asnumpy(seen["dx"]), cp.asnumpy(column))

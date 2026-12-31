@@ -75,6 +75,21 @@ def test_raw_builder_keeps_final_flags_filename_and_aliases(compiler, monkeypatc
     assert output["name_mapping"] == {"f<float>": "symbol"}
 
 
+def test_raw_builder_leaves_the_flush_out_of_an_exact_image(compiler, monkeypatch):
+    """A raw request holds CuPy's -ftz=true already, and an exact run's own compile takes it out (woof.wrf_exact)."""
+    from woof import kernel_aot_build, kernel_compile_worker
+    from woof.certify import compile_platform
+    captured = []
+    monkeypatch.setattr(kernel_compile_worker, "compile_request",
+                        lambda arguments, *a: captured.append(arguments) or ((b"\x7fELFimage", None), {"seconds": 0.01}))
+    monkeypatch.setattr(kernel_aot_build, "compiler_identity", lambda: {"test": 1})
+    monkeypatch.setattr(compile_platform, "nvrtc_banner", lambda: "test")
+    for exact in ([], ["-DGPUWM_WRF_EXACT=1"]):
+        kernel_aot_build.compile_entry(aot.recipe(request() | {"options": [*exact, "-ftz=true"]}), "sm_120")
+    ordinary, exact = (arguments["options"] for arguments in captured)
+    assert "-ftz=true" in ordinary and "-ftz=true" not in exact
+
+
 def test_builder_binds_header_bytes_and_declines_a_changed_install(compiler, monkeypatch, tmp_path):
     from woof import kernel_aot_build, kernel_compile_worker
     from woof.certify import compile_platform
@@ -334,3 +349,19 @@ def test_plan_aot_hint_uses_real_pack_validation_and_single_flight(
             "rejection_reason": expected_reason}, sort_keys=True))
     finally:
         kernel_plan.close(wait=True)
+
+
+def test_a_stopped_process_keeps_the_requests_it_recorded(tmp_path, monkeypatch):
+    """3.0.20 rehearsal: the pre-warm process is stopped, wrote no catalog, and the packs missed its kernels."""
+    from woof.kernel_pack import compiler_of, read
+    monkeypatch.setenv("WOOF_AOT_RECORD", str(tmp_path / "rec-{pid}.json"))
+    monkeypatch.setattr(aot, "_RECORDED", {})
+    monkeypatch.setattr(aot, "compiler_identity", lambda: {"test": 1})
+    entry = aot.raw_entry({key: value for key, value in request().items() if key != "route"})
+    for _ in range(2):
+        aot._keep(entry)
+    (journal,) = tmp_path.iterdir()  # no exit hook ran
+    with journal.open("a", encoding="utf-8") as stream:
+        stream.write('{"source": "cut o')
+    assert journal.suffix == ".jsonl" and compiler_of(journal) == {"test": 1}
+    assert read(journal, {"test": 1}) == [entry]

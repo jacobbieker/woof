@@ -18,7 +18,8 @@ fields = "lakes"     # lake extent from 100 m land cover
 ```
 
 ```text
-woof go forecast.toml --lakes clm     # downloads lake_depth itself if the tree lacks it
+woof fetch-geog --datasets lake_depth --source ncar     # the geography that CLM's lakes need
+woof go forecast.toml --lakes clm
 ```
 
 They stay opt-in because they change the forecast. `--lakes clm` is refused
@@ -88,9 +89,9 @@ Caveats:
   .81/.89/.94 to .70/.82/.88 at 9/27/51 km, and the Erie lee band sits
   8.6 km south of MRMS (7.5 km with the defaults). The 10 mm FSS improves
   (.76/.83/.88 to .79/.86/.90).
-- **`lake_depth` is a download.** `woof go` fetches the WPS `lake_depth`
-  geography itself when the lake model needs it and the tree lacks it (about
-  2.4 MB to download, about 1.9 GB unpacked). Stage it ahead with
+- **`lake_depth` is a download.** The lake model needs the WPS `lake_depth`
+  geography (about 2.4 MB to download, about 1.9 GB unpacked), and `woof go`
+  stops before the forcing download when the tree lacks it. Stage it with
   `woof fetch-geog --datasets lake_depth --source ncar` (`--root DIR` for a
   non-default tree), or set `use_lakedepth = 0` to run on the uniform
   `lakedepth_default` and need none.
@@ -109,14 +110,11 @@ Caveats:
 
 - `clm` turns on WRF's CLM lake model. It uses WPS bathymetry (the
   `lake_depth` geography) and starts the lakes from GLSEA where GLSEA covers
-  and from ERA5's FLake state elsewhere. `woof go` downloads `lake_depth`
-  itself when the tree lacks it, before the forcing download (about 2.4 MB to
-  download, about 1.9 GB unpacked; NCAR is its only source). A failed download
-  refuses and names `woof fetch-geog --datasets lake_depth --source ncar`
-  (add `--root DIR` for a non-default geography tree). Every other missing
-  geography dataset still refuses with `woof fetch-geog --config <stem>.lakes-clm-<hash>.toml`.
-  `use_lakedepth = 0` (uniform `lakedepth_default`) needs no bathymetry, and go
-  does not fetch it. `clm` also needs an active
+  and from ERA5's FLake state elsewhere. When the tree lacks `lake_depth` or
+  another dataset the run reads, `woof go` stops before the forcing download
+  and names `woof fetch-geog --config <stem>.lakes-clm-<hash>.toml`, which
+  stages them (`lake_depth`: about 2.4 MB to download, about 1.9 GB unpacked).
+  `use_lakedepth = 0` (uniform `lakedepth_default`) needs no bathymetry. `clm` also needs an active
   land-surface scheme (`sf_surface_physics` 1, 2, 3, 4 or 8) and is refused
   up front otherwise.
 - `ic` keeps WRF's water-point lakes but replaces the forcing's lake skin

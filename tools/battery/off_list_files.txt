@@ -11,7 +11,13 @@ tests/test_aigefs_member_hybrid_real_bytes.py  # needs the model-gauntlet staged
 tests/test_cross_source_real_bytes.py  # needs the model-gauntlet staged samples
 tests/test_annulus_condensate_instrument.py  # needs the arm-2 diagnostic output
 tests/test_cam_native_runtime.py  # needs a real WRF table root
+tests/test_launch_argument_counts.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_macos_ci_label.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_macos_bundle.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_integer_constants.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_gf_downdraft_origin.py  # needs a Grell-Freitas input capture and the native leaf log
+tests/test_metal_translation_gate.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_uncontracted_threads.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_posted_model_source.py  # needs real posted GRIB2 and a built native reader
 tests/test_rda_host_tables.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_mpas_ocean_deriv_two_rebuild.py  # needs gfortran and an MPAS-Model v8.4.2 source; passes by hand on Linux (glibc 2.44, a CPU with FMA), 23 Dec 2026
@@ -29,6 +35,7 @@ tests/test_recorded_surface_flux_history.py  # recorded-history check: needs a r
 tests/test_recorded_surface_inventory.py  # recorded-history check: needs a real initial history and its native reference
 tests/test_restart_compression.py  # needs TEST_RESTART_ZIP_TOOL naming the compiled compressor
 tests/test_rrtmg_lw_numpy.py  # needs the RRTMG LW oracle fixtures (tools/rrtmg_wrf461_oracle/lw_build.sh)
+tests/test_surge_backend_refusal.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_tempo_rust_init.py  # needs TEMPO_BLOB and TEMPO_TABLE_DIR
 #
 # Windows only (they skip elsewhere; the public Windows job does not select them)
@@ -82,6 +89,7 @@ tests/test_backend_capabilities.py  # fork-only test; runs on the fork legs, on 
 tests/test_backend_cpu_no_facade.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_backend_parity_ledger.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_bigstep_thetam_wrf471_parity.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_bounded_cache_threads.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_buildings_domain.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_buildings_hex.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_chem_cams_reg.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
@@ -90,7 +98,6 @@ tests/test_chem_f2cu.py  # fork-only test; runs on the fork legs, on no upstream
 tests/test_chem_gas_profile_wrf471_parity.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_chem_gbbepx.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_chem_inventory_edgar_live.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
-tests/test_chem_inventory_frames.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_chem_micm.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_chem_tuvx_configuration.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_chem_tuvx_data.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
@@ -346,6 +353,7 @@ tests/test_highres_bare_earth_buildings.py  # fork-only test; runs on the fork l
 tests/test_history_output_path.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_history_vertical_words.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_host_backend.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_host_records_no_graph.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_host_block_registry_threads.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hostfacade_broadcast.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hostfacade_elementwise_inout.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
@@ -396,7 +404,6 @@ tests/test_metal_aot.py  # fork-only test; runs on the fork legs, on no upstream
 tests/test_metal_archive_names.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_conditional_common_type.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_ext_build_lock.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
-tests/test_metal_f32s_arithmetic.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_facade_base.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_facade_complex_parts.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_facade_device_copy.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
@@ -502,7 +509,6 @@ tests/test_restart_no_shadowed_imports.py  # fork-only test; runs on the fork le
 tests/test_rrtmg_spectral_history.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_rtm_crtm.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_rtm_crtm_fci.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
-tests/test_rtm_crtm_allsky.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_run_config.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_runtime_estimate.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_saturation_bound_mean.py  # fork-only test; runs on the fork legs, on no upstream battery list yet

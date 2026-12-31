@@ -36,7 +36,7 @@ forecast's git verifier gates exactly those files clean for the run.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import lru_cache
 from hashlib import sha256
@@ -60,11 +60,15 @@ from .cuda_arwen_physics_v841 import (
     _CONSTRUCTOR_KEYS,
     _ISICE_TABLE,
     _OPTIONAL_ARWEN_EXPORT_FIELDS,
+    under_its_settings,
+    unheld_land_fields,
+    without_undefined,
     _REQUIRED_ARWEN_EXPORT_FIELDS,
     _SOIL_DIAGNOSTIC_FIELDS,
     _SURFACE_FLOAT_FIELDS,
     _SURFACE_INT_FIELDS,
     _array_identity,
+    _identity_of,
     _cadence_steps,
     _host_exact_array,
     _json_digest,
@@ -597,6 +601,58 @@ def unnumbered_convective_ice(physics: Mapping[str, Any]) -> str | None:
     return refusal(int(physics.get("mp_physics") or 0), "on" if cu else "off")
 
 
+def _tempo_as_written(words: Mapping[str, Any], runs_tempo: bool, values: Mapping[str, Any]) -> dict[str, Any]:
+    """``words`` (RunConfig assignments); an exact run on TEMPO also names TEMPO's own depletion limits.
+
+    THE BREAKAGE THIS PREVENTS: the engine's limits make no water by default (gpuwm 3.0.20, every TEMPO profile, GFS
+    v17's included), and an exact run, which promises the scheme as written, got them too outside strict numerics."""
+
+    from . import correct_mode
+
+    if runs_tempo and not correct_mode.sealed_scalars(values):
+        return {"tempo_rain_snow_limiter": "upstream", **words}
+    return dict(words)
+
+
+#: A checkpoint of a run that takes MAVAIL from LANDUSE.TBL says which rule its
+#: arrays hold, and the digest of the same run with ``landuse_mavail = false``.
+MAVAIL_RULE_KEY = "moisture_availability"
+MAVAIL_WITHOUT_KEY = "constructor_identity_without_mavail"
+MAVAIL_TABLE, MAVAIL_ONE = "LANDUSE.TBL", "1.0"
+
+
+@lru_cache(maxsize=None)
+def _say_mavail_kept() -> None:
+    from .surface_inputs import MAVAIL_KEY
+    print("note: this checkpoint's land surface ran with moisture availability 1.0 in every cell, and the forecast "
+          f"goes on with it; a new forecast takes each land type's own ({MAVAIL_KEY})", flush=True)
+
+
+def _digests(sealed: Mapping[str, Any]) -> tuple[str, str | None]:
+    """The digest of a sealed mapping, and of the same run with ``landuse_mavail = false`` or by a build that had
+    no such setting (None where the run takes no MAVAIL from the table): checkpoints of both carry the second."""
+    identity = _identity_of(sealed)
+    surface = identity.get("surface_inputs") or {}
+    if "mavail" not in surface:
+        return _json_digest(identity), None
+    rest = {name: value for name, value in surface.items() if name != "mavail"}
+    return _json_digest(identity), _json_digest({**identity, "surface_inputs": rest})
+
+
+def _digests_before(sealed: Mapping[str, Any]) -> tuple[tuple[tuple[str, ...], str, str | None], ...]:
+    """:func:`_digests` of the same run by each build older than some of its corrections, whose checkpoints this run
+    goes on from without them, with those keys."""
+    from woof.checkpoint_corrections import newer_correction_sets
+
+    from .older_settings import plan_without
+
+    physics = sealed.get("physics") or {}
+    return tuple((keys, *_digests({
+        **sealed, "plan_identity": plan_without(sealed["plan_identity"], keys),
+        "physics": {key: value for key, value in physics.items() if key not in keys}}))
+        for keys in newer_correction_sets(physics))
+
+
 @dataclass(frozen=True, slots=True)
 class SealedSuiteConstructorV841:
     """Complete, immutable constructor mapping for the selectable suite."""
@@ -606,14 +662,42 @@ class SealedSuiteConstructorV841:
     host_array_bytes: int
     n_soil_levels: int
     _seal: object = field(repr=False, compare=False)
+    #: this run's digest without its LANDUSE.TBL MAVAIL (None when it takes none)
+    identity_before_mavail: str | None = None
+    #: the run named ``landuse_mavail = true`` itself
+    mavail_asked: bool = False
+    #: (keys, digest, digest without MAVAIL) of this run by a build without those newer corrections
+    identities_before: tuple[tuple[tuple[str, ...], str, str | None], ...] = ()
+    #: the sealing chose ``swint_opt = 1``, not the run
+    sunshine_chosen: bool = False
+    #: the form of a build before 1.2.13 (:meth:`before_1_2_13`)
+    older: bool = False
+
+    def before_1_2_13(self, written: tuple[str, ...] = ()) -> "SealedSuiteConstructorV841 | None":
+        """The same run as a build before 1.2.13 sealed it, without the ``written`` defaults (woof.hex.older_settings); None
+        for one that is."""
+        if self.older:
+            return None
+        from .arwen_land_statics import FIELDS
+        from .older_settings import plan_without_later_keys, without_later_keys
+
+        sealed = {name: value for name, value in self._values.items() if name not in FIELDS}
+        if sealed.get("physics") is not None:
+            sealed["plan_identity"] = plan_without_later_keys(
+                sealed["plan_identity"], sealed["physics"], sunshine=self.sunshine_chosen, written=written)
+            sealed["physics"] = MappingProxyType(
+                without_later_keys(sealed["physics"], sunshine=self.sunshine_chosen, written=written))
+        digest, before_mavail = _digests(sealed)
+        return replace(self, _values=MappingProxyType(sealed), older=True, identity_sha256=digest,
+                       identity_before_mavail=before_mavail, identities_before=_digests_before(sealed))
 
     @classmethod
     def from_mapping(cls, values: Mapping[str, Any]) -> "SealedSuiteConstructorV841":
         if not isinstance(values, Mapping):
             raise TypeError("suite constructor values must be a mapping")
-        from . import correct_mode
+        from . import arwen_land_statics, convection_admission, correct_mode
 
-        keys = set(values) - correct_mode.OPTIONAL_CONSTRUCTOR_KEYS
+        keys = set(values) - correct_mode.OPTIONAL_CONSTRUCTOR_KEYS - {convection_admission.COLUMN_SWITCH_KEY}
         if "xice_threshold" in keys and values.get("land_surface_scheme") == "noahmp":
             keys.discard("xice_threshold")
         generation = values.get("generation")
@@ -622,8 +706,10 @@ class SealedSuiteConstructorV841:
         keys.discard("interior_column")
         keys.discard("cell_neighbours")
         keys.discard("run_seconds")
+        keys -= set(arwen_land_statics.FIELDS)
         if generation is not None and not isinstance(generation, Mapping):
             raise TypeError("generation must be a mapping of generation selectors")
+        generation = _tempo_as_written(generation or {}, values.get("microphysics_scheme") == "tempo", values)
         if values.get("physics") is not None:
             keys.discard("physics")
             keys.discard("xice_threshold")
@@ -727,6 +813,7 @@ class SealedSuiteConstructorV841:
             **seaice,
             # physics.mode: present only in correct mode (woof.hex.correct_mode).
             **correct_mode.sealed_scalars(values),
+            **convection_admission.column_switch(values, cumulus_scheme=scheme),
         }
         if generation:
             scalars["generation"] = MappingProxyType(dict(generation))
@@ -743,6 +830,10 @@ class SealedSuiteConstructorV841:
         if np.any(dx_column <= np.float32(0.0)):
             raise ValueError("dx_column_m must be positive")
         arrays["dx_column_m"] = dx_column
+        # The init's land fields (woof.hex.arwen_land_statics): bound to the driver after construction.
+        if "shdmax" in values:
+            arrays["shdmax"] = _host_exact_array(values, "shdmax", dtype=np.dtype(np.float32), shape=(ncol,))
+        arrays.update(arwen_land_statics.sealed(values, ncol, _host_exact_array))
         if values.get("cell_area_m2") is not None:
             area = _host_exact_array(values, "cell_area_m2", dtype=np.dtype(np.float64), shape=(ncol,))
             if np.any(area <= 0):
@@ -813,7 +904,7 @@ class SealedSuiteConstructorV841:
         held to.
         """
 
-        from . import convection_admission
+        from . import arwen_land_statics, convection_admission
         import woof.core.mpas_column_suite as suite_module
 
         nlev, ncol = int(values["n_levels"]), int(values["n_columns"])
@@ -825,7 +916,10 @@ class SealedSuiteConstructorV841:
         radiation_seconds = _positive_real("radiation_seconds", values["radiation_seconds"])
         surface_pbl_seconds = _positive_real("surface_pbl_seconds", values["surface_pbl_seconds"])
         scheme = values["cumulus_scheme"]
-        physics = dict(values["physics"])
+        from . import surface_inputs as _surface_inputs
+        sunshine_chosen = False
+        physics = _tempo_as_written(_surface_inputs.engine_physics(values["physics"]),
+                                    values["physics"].get("mp_physics") == 900, values)
         physics["cu_physics"] = convection_admission.cu_physics_for_constructor_scheme(scheme)
         notice = unnumbered_convective_ice(physics)
         if notice:
@@ -862,6 +956,12 @@ class SealedSuiteConstructorV841:
                         f"physics selects {key}={physics[key]!r} and physics.mode "
                         f"= 'correct' sets it to {value!r}; name one")
                 physics[key] = value
+            # The sun at the ground follows its height between radiation calls, as on the MPAS suites
+            # (mpasphys.sunshine_v842) and in the HRRR (swint_opt = 1).
+            # THE BREAKAGE THIS PREVENTS: it stood still for 15 minutes; an hour into a 3 km Iowa morning the mean was 6 W/m2 low.
+            shortwave = int(physics.get("ra_sw_physics", physics.get("ra_physics", 0)) or 0)
+            if settings and shortwave == 4 and radiation_seconds > dt and "swint_opt" not in physics:
+                physics["swint_opt"], sunshine_chosen = 1, True
         # The mesh bind hands every scheme the model step as its cadence;
         # the engine's spelling of "every step" is no hold at all.
         cumulus_seconds = None
@@ -877,8 +977,6 @@ class SealedSuiteConstructorV841:
         # held to exactly the contract's set (woof.hex.surface_inputs): never
         # defaulted, never carried unread.  Empty for every selection that
         # reads none, and then absent from the sealed values and the digest.
-        from . import surface_inputs as _surface_inputs
-
         plan_config = getattr(plan, "config", None)
         if plan_config is None:
             # An engine plan that carries no resolved RunConfig (an older
@@ -891,7 +989,8 @@ class SealedSuiteConstructorV841:
             surface_extra: dict[str, Any] = {}
         else:
             surface_extra = _surface_inputs.seal(
-                plan_config, values.get("surface_inputs"), n_columns=ncol)
+                plan_config, values.get("surface_inputs"), n_columns=ncol,
+                table_mavail=_surface_inputs.takes_table_mavail(values["physics"], bool(correct)))
         # THE BREAKAGE THIS PREVENTS, both ways: a land surface sealed without
         # its soil column, and a soil column sealed for a selection with no
         # land surface (accepted and never read).  Land surface off
@@ -935,6 +1034,7 @@ class SealedSuiteConstructorV841:
             # entry, so the sealed mode never has to be inferred from the
             # physics keys (a skip of every finding injects none).
             **correct,
+            **convection_admission.column_switch(values, cumulus_scheme=scheme),
         }
         arrays: dict[str, np.ndarray] = {}
         for name in _SURFACE_FLOAT_FIELDS:
@@ -950,6 +1050,10 @@ class SealedSuiteConstructorV841:
         if np.any(dx_column <= np.float32(0.0)):
             raise ValueError("dx_column_m must be positive")
         arrays["dx_column_m"] = dx_column
+        # The init's land fields (woof.hex.arwen_land_statics): bound to the driver after construction.
+        if "shdmax" in values:
+            arrays["shdmax"] = _host_exact_array(values, "shdmax", dtype=np.dtype(np.float32), shape=(ncol,))
+        arrays.update(arwen_land_statics.sealed(values, ncol, _host_exact_array))
         if values.get("cell_area_m2") is not None:
             area = _host_exact_array(values, "cell_area_m2", dtype=np.dtype(np.float64), shape=(ncol,))
             if np.any(area <= 0):
@@ -1023,25 +1127,18 @@ class SealedSuiteConstructorV841:
             "plan_species": tuple(str(name) for name in plan.species),
             "plan_identity": json.loads(json.dumps(getattr(plan, "identity", {}), default=str)),
         }
-        def identity_of(value: Any) -> Any:
-            if isinstance(value, np.ndarray):
-                return _array_identity(value)
-            if isinstance(value, datetime):
-                return value.isoformat()
-            if isinstance(value, Mapping):
-                return {str(key): identity_of(item) for key, item in value.items()}
-            if isinstance(value, (tuple, list)):
-                return [identity_of(item) for item in value]
-            return value
-
-        identity = {name: identity_of(value) for name, value in sorted(sealed.items())}
+        digest, before_mavail = _digests(sealed)
         host_bytes = sum(int(value.nbytes) for value in arrays.values())
         host_bytes += sum(int(value.nbytes) for value in oro.values())
         host_bytes += sum(int(value.nbytes) for value in surface_extra.values()
                           if isinstance(value, np.ndarray))
         return cls(
             _values=MappingProxyType(sealed),
-            identity_sha256=_json_digest(identity),
+            identity_sha256=digest,
+            identity_before_mavail=before_mavail,
+            identities_before=_digests_before(sealed),
+            sunshine_chosen=sunshine_chosen,
+            mavail_asked=values["physics"].get(_surface_inputs.MAVAIL_KEY) is True,
             host_array_bytes=host_bytes,
             n_soil_levels=n_soil,
             _seal=_CONSTRUCTOR_SEAL,
@@ -1140,11 +1237,20 @@ class SealedSuiteConstructorV841:
             raise TypeError("suite constructor mapping is not sealed")
         if self._values.get("physics") is not None:
             return self._generic_kwargs()
-        kwargs = dict(self._values)
+        from .convection_admission import COLUMN_SWITCH_KEY, engine_column_switch
+
+        kwargs = {**self._values, **engine_column_switch(self._values)}
+        kwargs.pop(COLUMN_SWITCH_KEY, None)
+        from .arwen_land_statics import FIELDS
+
+        for name in FIELDS:
+            kwargs.pop(name, None)
         oro = kwargs.pop("orographic_statistics")
         kwargs["orographic_statistics"] = None if oro is None else dict(oro)
         if "generation" in kwargs:
             kwargs["generation"] = dict(kwargs["generation"])
+        if self.older and self.physics_mode != "exact":
+            kwargs["settings_before_1_2_13"] = True
         return kwargs
 
     def _generic_kwargs(self) -> dict[str, Any]:
@@ -1154,6 +1260,8 @@ class SealedSuiteConstructorV841:
         ``xice_threshold`` rides in it only under Noah-MP, whose keyword it
         is.  ``statics`` is exactly the plan's static fields.
         """
+
+        from .convection_admission import engine_column_switch
 
         values = self._values
         surface = {
@@ -1200,12 +1308,20 @@ class SealedSuiteConstructorV841:
             # Only with solar_tsi_opt / solar_ssi_opt (the forecast's length).
             **({} if values.get("run_seconds") is None
                else {"run_seconds": values["run_seconds"]}),
+            **engine_column_switch(values),
+            **({"settings_before_1_2_13": True} if self.older and self.physics_mode != "exact" else {}),
         }
 
     def receipt(self) -> Mapping[str, Any]:
         return MappingProxyType(
             {
                 "identity_sha256": self.identity_sha256,
+                # Present only for a land surface that takes MAVAIL from LANDUSE.TBL.
+                **({"identity_sha256_without_mavail": self.identity_before_mavail}
+                   if self.identity_before_mavail is not None else {}),
+                # Present only where a correction newer than some checkpoints is on.
+                **({"identities_before": [[list(keys), *digests] for keys, *digests in self.identities_before]}
+                   if self.identities_before else {}),
                 "physics": self.physics,
                 "n_levels": self.n_levels,
                 "n_columns": self.n_columns,
@@ -1735,7 +1851,9 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
             if getattr(self, "_held_suarez_momentum", None) is None:
                 self._held_suarez_momentum = HeldSuarezMeshMomentum()
             kwargs["rk_momentum"] = self._held_suarez_momentum
-        seam = self._factory(**kwargs)
+        from .ice_thickness import engine_line_held, say_ice
+        with engine_line_held() as ice_line:
+            seam = self._factory(**kwargs)
         expected = {
             "run_phase1", "run_phase2", "export_state", "restore_state",
             "accumulated_precipitation", "surface_classification", "selection",
@@ -1746,6 +1864,7 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         if dict(seam.selection) != self._constructor.selection:
             raise ValueError("the suite seam was built with another selection")
         self._validate_surface_classification(seam)
+        self._bind_scheme_spacing(seam)
         power = getattr(self, "windfarm_power", None)
         if power is not None:
             # A seam rebuilt on a resume or a rollback keeps the power
@@ -1759,6 +1878,11 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
             from .solar_sites import hook as solar_hook
 
             solar_hook(seam, sites)
+        from . import arwen_land_statics
+        self.land_statics_receipt = arwen_land_statics.bind(seam, self._constructor._values)
+        # gfs_v17's radiation on the run's own interval (--radiation-seconds); nothing at its default 3600 s.
+        from . import gfs_v17_radiation_period
+        gfs_v17_radiation_period.install(seam, float(kwargs["radiation_seconds"]))
         if _DOMAIN_OCEAN_ICE:
             prime_rank_ocean_ice(seam)
         # A coupled hex ocean owns ocean ice through the Noah-MP sea-ice hook,
@@ -1774,6 +1898,7 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         if hex_owns_ice() and self._constructor.selection.get("land_surface_scheme") == "noahmp":
             from .arwen_seaice import install_noahmp_seaice
             install_noahmp_seaice(self, seam)
+        say_ice(ice_line, seam, self._constructor._values)
         # Otherwise woof's prognostic ice stays the owner and moves XICE every step: a column that crosses
         # Noah-MP's threshold is converted (melted ice to open water, new ice to sea ice) before the step's
         # physics, and that layout is the step's census authority.  THE BREAKAGE THIS PREVENTS: global 10 km
@@ -1870,28 +1995,18 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
                 raise TypeError(f"suite radius carrier {name!r} is missing")
 
     def computes_reflectivity(self) -> bool:
-        """False on the generic seam with microphysics off, and with Fast-SBM.
+        """False only on the generic seam with microphysics off.
 
         THE BREAKAGE: the engine refuses refl_10cm_due with mp_physics=0
         ("no scheme computes a reflectivity"), so a microphysics-off run
-        stopped at its first history step.  The rule is the engine's own.
-        Fast-SBM (mp_physics=30) writes no REFL_10CM either
-        (woof.core.fast_sbm_runtime.apply refuses a due frame; obsop's cited
-        absence), and a 1 h hex run stopped at its history step (3570 s) of
-        the option matrix: its frames carry the allocated default.
-        Eta (95) and MAD-WRF (96) are WRF's cited absences
-        (woof.core.refl.SCHEME_ABSENT_REFL_10CM): neither scheme stashes a
-        field, and an Eta hour stopped at its first radar step (1500 s) on
-        "no microphysics-time field is stashed".  CAM-MG (11) is a cited
-        absence too, but its scheme stashes WRF's zero field itself.
+        stopped at its first history step.  The rule is the engine's own:
+        the four schemes WRF gives no radar field (11, 30, 95, 96) stash
+        woof.core.moment_refl's, which is WRF's zero in an exact run.
         """
 
         if self._constructor.physics is None:
             return super().computes_reflectivity()
-        from woof.core.refl import SCHEME_ABSENT_REFL_10CM
-
-        mp_physics = int(dict(self._constructor.physics).get("mp_physics", 1))
-        return mp_physics != 30 and (mp_physics == 11 or mp_physics not in SCHEME_ABSENT_REFL_10CM)
+        return int(dict(self._constructor.physics).get("mp_physics", 1)) != 0
 
     def runs_microphysics(self) -> bool:
         """False only on the generic seam with microphysics off (mp_physics=0).
@@ -2094,7 +2209,9 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         pbl = self._constructor.selection["pbl_scheme"] if include_native_cloud else None
         cloud_names = (*(arwen_cloud_fields(pbl) if include_native_cloud else ()),
                        *(("cldfra",) if include_radiation_cloud else ()))
-        names = (*_REQUIRED_ARWEN_EXPORT_FIELDS, *_OPTIONAL_ARWEN_EXPORT_FIELDS, *cloud_names)
+        unheld = unheld_land_fields(self._seam, self._constructor.n_soil_levels)
+        names = (*_REQUIRED_ARWEN_EXPORT_FIELDS,
+                 *(name for name in _OPTIONAL_ARWEN_EXPORT_FIELDS if name not in unheld), *cloud_names)
         from .wind_farm import cell_wind_farm_physics
         scheme = cell_wind_farm_physics(self._constructor.physics)
         if scheme in ("fitch_wrf", "mav"):
@@ -2175,6 +2292,7 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
                 if normalized.shape != (ncol,):
                     raise ValueError(f"suite export {key!r} has shape {host.shape}")
                 shape = (ncol,)
+            normalized = without_undefined(name, normalized, cp if resident else np)
             if resident:
                 device_value = cp.ascontiguousarray(normalized)
             else:
@@ -2271,6 +2389,7 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
             payload["spp"] = self.spp_patterns.snapshot()
         return payload
 
+    @under_its_settings
     def restore_restart_state(self, payload: Mapping[str, Any]) -> None:
         if not isinstance(payload, Mapping) or payload.get("schema") != CUDA_SUITE_PHYSICS_V841_SCHEMA:
             if isinstance(payload, Mapping) and str(payload.get("schema")).startswith("mpas-port.cuda-woof-physics"):
@@ -2278,10 +2397,10 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
                 raise ValueError(other_backend(payload.get("identity"), run_is_suite=True))
             raise ValueError("backend restart schema is not the column suite's")
         self._resume_drag_spacing(payload.get("identity"))
-        frozen = dict(payload)
-        if self._drag_spacing() is not None and isinstance(payload.get("identity"), Mapping):
+        frozen, mavail_rule = self._with_mavail(self._with_newer_corrections(payload))
+        if self._drag_spacing() is not None and isinstance(frozen.get("identity"), Mapping):
             # A checkpoint from before the rule was named ran one spacing.
-            frozen["identity"] = {"orographic_drag_spacing": "one", **payload["identity"]}
+            frozen["identity"] = {"orographic_drag_spacing": "one", **frozen["identity"]}
         frozen["schema"] = "mpas-port.cuda-woof-physics-v841/v3"
         spp_state = frozen.pop("spp", None)
         spp = getattr(self, "spp_patterns", None)
@@ -2289,8 +2408,97 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
             raise ValueError("SPP must stay on (or off) across a restart: the restart "
                              + ("carries" if spp is None else "lacks") + " SPP pattern state")
         super().restore_restart_state(frozen)
+        if mavail_rule is not None:
+            self._note_carried_mavail(mavail_rule)
+            self._mavail_carried = mavail_rule
         if spp is not None:
             spp.restore(spp_state)
+
+    def _with_newer_corrections(self, payload: Mapping[str, Any]) -> Mapping[str, Any]:
+        """``payload`` under this run's constructor digests where a build older than some corrections wrote it and
+        only they tell the runs apart: the seam's restore then keeps those off."""
+        identity = payload.get("identity")
+        if not isinstance(identity, Mapping):
+            return payload
+        own = tuple(getattr(self._constructor, name, None) for name in ("identity_sha256", "identity_before_mavail"))
+        for _, *older in getattr(self._constructor, "identities_before", ()):
+            now = {then: mine for then, mine in zip(older, own) if then is not None}
+            if identity.get("constructor_identity_sha256") in now or identity.get(MAVAIL_WITHOUT_KEY) in now:
+                return {**payload, "identity": {**identity, **{
+                    name: now.get(identity[name], identity[name])
+                    for name in ("constructor_identity_sha256", MAVAIL_WITHOUT_KEY) if name in identity}}}
+        return payload
+
+    def _with_mavail(self, payload: Mapping[str, Any]) -> tuple[dict[str, Any], str | None]:
+        """``payload`` under this run's identity where only the land surface's
+        moisture availability tells them apart, and the rule it ran with.
+
+        Its own MAVAIL is among its arrays, so a forecast started with 1.0 in
+        every cell goes on with it; a run whose ``landuse_mavail`` says
+        otherwise is refused by name."""
+        frozen = dict(payload)
+        identity = frozen.get("identity")
+        own, before = (getattr(self._constructor, name, None) for name in ("identity_sha256", "identity_before_mavail"))
+        if not isinstance(identity, Mapping):
+            return frozen, self._mavail_rule
+        written = identity.get("constructor_identity_sha256")
+        then = identity.get(MAVAIL_RULE_KEY)
+        if before is not None and then is None and written == before:
+            then = MAVAIL_ONE            # landuse_mavail = false, or a build without the setting
+        elif before is None and then is not None and identity.get(MAVAIL_WITHOUT_KEY) == own:
+            pass                         # this run is the same but for the setting
+        elif before is None or then is None or written != own:
+            return frozen, self._mavail_rule
+        self._refuse_other_mavail(then)
+        changed = {**identity, "constructor_identity_sha256": own}
+        changed.pop(MAVAIL_RULE_KEY, None)
+        changed.pop(MAVAIL_WITHOUT_KEY, None)
+        if before is not None:
+            changed.update({MAVAIL_RULE_KEY: self._mavail_rule, MAVAIL_WITHOUT_KEY: before})
+        frozen["identity"] = changed
+        seam = dict(frozen["seam"])
+        surface = set(seam["identity"]["surface"]) - {"mavail"}
+        seam["identity"] = {**seam["identity"],
+                            "surface": sorted(surface | ({"mavail"} if before is not None else set()))}
+        frozen["seam"] = seam
+        return frozen, then if before is not None else None
+
+    def _refuse_other_mavail(self, then: str) -> None:
+        """Refuse by name a state whose MAVAIL rule contradicts what this run asks for."""
+        from .surface_inputs import MAVAIL_KEY
+        table = self._constructor.identity_before_mavail is not None
+        if (then == MAVAIL_TABLE and not table) or (then == MAVAIL_ONE and self._constructor.mavail_asked):
+            words = {MAVAIL_ONE: "1.0 (a wet surface) in every cell", MAVAIL_TABLE: "each land type's own value"}
+            raise ValueError(
+                f"this checkpoint's land surface ran with moisture availability {words[then]}, and this run asks for "
+                f"{words[MAVAIL_TABLE if table else MAVAIL_ONE]}, so evaporation would change in the middle of the "
+                f"forecast. Go on with the {MAVAIL_KEY} and the physics mode the checkpoint was written with, "
+                "or start a new forecast.")
+
+    def _note_carried_mavail(self, then: str) -> None:
+        if then == MAVAIL_ONE and self._mavail_rule == MAVAIL_TABLE:
+            _say_mavail_kept()
+
+    def _adopt_mavail(self, source: Mapping[str, Any]) -> bool:
+        """On a move, take the rule of the state from the old mesh, whose digests are of other columns; whether
+        this run's MAVAIL is the new geography's."""
+        surface = source["seam"]["identity"].get("surface", ())
+        then = source["identity"].get(MAVAIL_RULE_KEY, MAVAIL_TABLE if "mavail" in surface else MAVAIL_ONE)
+        table = self._constructor.identity_before_mavail is not None
+        if table or then == MAVAIL_TABLE:
+            self._refuse_other_mavail(then)
+        if table:
+            self._note_carried_mavail(then)
+            self._mavail_carried = then
+        return self._mavail_rule == MAVAIL_TABLE
+
+    @property
+    def _mavail_rule(self) -> str | None:
+        """The moisture availability a run of the table setting has: the
+        table's, or the 1.0 of the checkpoint it went on from."""
+        if getattr(self._constructor, "identity_before_mavail", None) is None:
+            return None
+        return getattr(self, "_mavail_carried", MAVAIL_TABLE)
 
     def _drag_spacing(self) -> str | None:
         """The engine's orographic drag's rule for ``dx``: "per cell", "one", or None without a drag."""
@@ -2323,6 +2531,9 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         })
         if self._drag_spacing() is not None:
             identity["orographic_drag_spacing"] = self._drag_spacing()
+        if self._mavail_rule is not None:
+            identity[MAVAIL_RULE_KEY] = self._mavail_rule
+            identity[MAVAIL_WITHOUT_KEY] = self._constructor.identity_before_mavail
         return identity
 
 
@@ -2346,8 +2557,15 @@ def build_column_backend(
             "seam_options", sorted(seam_options),
             "the suite row reads no seam options", "no seam options",
         )
-    del cell_area_m2  # every suite slot is columnar; nothing weighs by area
     suite = _suite_for_row(row.name)
+    if suite.get("chemistry"):
+        # --chemistry-config on a suite that carries the tracers (woof.hex.chem_transport.carry).
+        from .chem_transport import build_suite_backend
+        return build_suite_backend(
+            row, suite, constructor=constructor, cell_area_m2=cell_area_m2, prep_geometry=prep_geometry,
+            kernel_cache=kernel_cache, gwdo_static=gwdo_static, gwdo_kernel_cache=gwdo_kernel_cache,
+            arwen_checkout=checkout, rollback_snapshot=bool(rollback_snapshot))
+    del cell_area_m2  # every suite slot is columnar; nothing weighs by area
     return PersistentSuiteCudaPhysicsBackendV841(
         constructor=constructor,
         prep_geometry=prep_geometry,

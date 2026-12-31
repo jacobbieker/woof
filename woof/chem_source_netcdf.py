@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import re
 import tempfile
+import threading
 import time
 from urllib.parse import urljoin, urlparse
 from urllib.error import HTTPError
@@ -431,6 +432,7 @@ def cell_area_m2(latitude, longitude):
 #: rebuilding it cost 5 s (3 km) to 13 s (750 m) per hour on test host A.
 _PLAN_CACHE: dict = {}
 _PLAN_CACHE_LIMIT = 4
+_PLAN_CACHE_LOCK = threading.Lock()     # two threads evicting at once: KeyError, or a dict changed while iterated
 
 
 def _window(source_lat, source_lon, latitude, longitude, max_distance_m):
@@ -503,9 +505,10 @@ def _plan(row, source_lat, source_lon, window, latitude, longitude,
             source_longitude=source_lon, destination_latitude=latitude,
             destination_longitude=longitude, max_distance_m=max_distance_m,
             split_n=n)
-        if len(_PLAN_CACHE) >= _PLAN_CACHE_LIMIT:
-            _PLAN_CACHE.pop(next(iter(_PLAN_CACHE)))
-        _PLAN_CACHE[key] = plan
+        with _PLAN_CACHE_LOCK:
+            if len(_PLAN_CACHE) >= _PLAN_CACHE_LIMIT:
+                _PLAN_CACHE.pop(next(iter(_PLAN_CACHE)))
+            _PLAN_CACHE[key] = plan
     return plan
 
 

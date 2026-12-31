@@ -173,6 +173,10 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     "thompson_cold_start": ("glibc_flt32.cuh", "portable_libm64.cuh"),
     "chem_prep": ("glibc_flt32.cuh",),
     "chem_dust": ("glibc_flt32.cuh",),
+    # University of Cologne dust (dust_opt = 4), graded word for word against
+    # the WRF v4.8.1 oracle (tests/test_chem_uoc_dust_wrf481_parity.py):
+    # glibc's binary64 exp/log/pow and float32 powf.
+    "chem_dust_uoc": ("glibc_flt32.cuh", "glibc_flt64.cuh"),
     "chem_seasalt": ("glibc_flt32.cuh",),
     "chem_rrtmgp_aerosol": ("glibc_flt32.cuh",),
     "chem_sulfur": ("glibc_flt32.cuh", "glibc_trig_flt32.cuh"),
@@ -266,7 +270,7 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     # New Tiedtke: scale_fac reads log(dxref/dx), and glibc's logf is not
     # CUDA's.  Prep stage only so far; cumastrn will add exp and pow.
     "ntiedtke": ("glibc_flt32.cuh",),
-    "kfcup": ("glibc_flt32.cuh",),
+    "kfcup": ("glibc_flt32.cuh", "kf_closed_heat.cuh"),
     "pxlsm": ("glibc_flt32.cuh",),
     # Original cu6 uses WOOF's own scalar math routines.
     "tiedtke": ("glibc_flt32.cuh", "glibc_trig_flt32.cuh",
@@ -284,7 +288,7 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     # Previous KF (cu_physics=99) uses these EXP/ALOG/REAL**REAL helpers
     # for the strict WRF column proof. The fast default selects CUDA's
     # standard functions; the strict define is part of the image key.
-    "kf_old": ("glibc_flt32.cuh",),
+    "kf_old": ("glibc_flt32.cuh", "kf_closed_heat.cuh"),
     # The single-layer urban canopy model (sf_urban_physics=1): EXP, ALOG
     # and every REAL**REAL in module_sf_urban.F are glibc calls in its WRF
     # v4.7.1 column oracle, graded bitwise.
@@ -432,7 +436,7 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     # module_cu_kfeta.F are glibc's expf/logf/powf in its WRF 4.6.1 column
     # oracle (tools/kf_wrf461_oracle), graded at 0 ULP by
     # tests/test_kf_wrf461_oracle.py.
-    "kf": ("glibc_flt32.cuh",),
+    "kf": ("glibc_flt32.cuh", "kf_closed_heat.cuh"),
     # Deng shallow cumulus (shcu_physics=5): EXP, ALOG and REAL**REAL of
     # module_shcu_deng.F are the float32 libm words its WRF v4.7.1 oracle
     # links (tools/shcu_deng_wrf471_oracle/libm_shim.cpp).  A new module.
@@ -606,7 +610,7 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
                 "uwpbl_common.cuh", "uwpbl_wvsat.cuh", "cam5_error_function.cuh",
                 "cammgmp_words.cuh", "cammgmp_support.cuh",
                 "cammgmp_aero.cuh", "cammgmp_micro.cuh"),
-    "mskf": ("glibc_flt32.cuh", "glibc_flt64.cuh", "mskf_aerosol.cuh"),
+    "mskf": ("glibc_flt32.cuh", "glibc_flt64.cuh", "mskf_aerosol.cuh", "kf_closed_heat.cuh"),
     "mskf_aerosol_replay": ("glibc_flt32.cuh", "glibc_flt64.cuh", "mskf_aerosol.cuh"),
 }
 
@@ -683,8 +687,26 @@ _CAPTURED_FAST_LIBM: ContextVar[bool | None] = ContextVar(
 )
 
 
+#: Units that keep the ordinary float32 math on Metal, whoever asks for the fast one, and what the fast one does there.
+_METAL_ORDINARY_LIBM = {
+    "noah": "Metal's compiler loses Noah's liquid soil water in the fast form",
+    "gd": "Grell-Devenyi's heating moved by 2 % of its largest value in the fast form",
+}
+
+
 def _is_fast_libm_eligible(name: str) -> bool:
+    """Whether the unit ``name`` has a fast-libm form that this backend builds right.
+
+    THE BREAKAGE THIS PREVENTS (1.2.13): with all of Noah's fast math in the unit the
+    Metal compiler drops the liquid soil water (SH2O) of layers 2 to 4: it came out empty on warm land in the first step, and
+    the latent heat with it.  Leaving out any one part (exp, log, pow or the 32-bit sums) gave the right water, so it is
+    the compiler and not the arithmetic; the ordinary form is the one Metal runs had before.  Grell-Devenyi moved nine times
+    as far as a last-digit change of its input moves it; its cause is not found."""
     from woof.core import regional_speed
+    if name in _METAL_ORDINARY_LIBM:
+        if regional_speed.on_metal():
+            regional_speed.note_slow_path(regional_speed.FAST_LIBM_ENV, _METAL_ORDINARY_LIBM[name])
+            return False
     return (
         name in regional_speed.ALL_KERNEL_FAST_LIBM_MODULES
         or name in regional_speed.LES_FAST_LIBM_MODULES
@@ -724,8 +746,17 @@ def _resolve_fast_libm(name: str, fast_libm: bool | None = None) -> bool:
 
 def _manifest_module_key(base_key: str, name: str, fast_libm: bool | None = None) -> str:
     if _resolve_fast_libm(name, fast_libm):
-        return f"{base_key}:fwd_speed_libm"
+        base_key = f"{base_key}:fwd_speed_libm"
+    # A fast run of physics.mode = "exact" compiles these units without their repairs: another text, another key.
+    if name in _REPAIRED_UNITS and _exact_physics_text():
+        return f"{base_key}:exact_physics"
     return base_key
+
+
+def _exact_physics_text() -> bool:
+    from woof.correct_mode import matched_text
+    from woof.numerics import strict_promised
+    return matched_text() and not strict_promised()
 
 
 def _extra_header_text(name: str, kernel_dir: Path = _KDIR, *, fast_libm: bool | None = None) -> str:
@@ -831,6 +862,10 @@ def _extra_header_text(name: str, kernel_dir: Path = _KDIR, *, fast_libm: bool |
             text += "\n#undef wrf_atan_f32\n#define wrf_atan_f32 glibc_atanf\n"
     if ENABLED and name == "cu_osas":
         text = "#define GPUWM_COLUMN_R8_STRICT 1\n" + text
+    if name in _FAST_FIX_HEADER_DEFINES:
+        from woof.physics_repairs import repairs_on
+        if repairs_on():
+            text = "".join(f"#define {macro} 1\n" for macro in _FAST_FIX_HEADER_DEFINES[name]) + text
     if not ENABLED and name == "wind_fitch_480":
         text += "#define GPUWM_WIND480_FAST 1\n#define glibc_sinf sinf\n#define glibc_cosf cosf\n#define glibc_asinf asinf\n"
     if not ENABLED and name in ("wind_mav", "wind_legacy"):
@@ -874,7 +909,8 @@ def _extra_header_text(name: str, kernel_dir: Path = _KDIR, *, fast_libm: bool |
                  else Path(kernel_dir).resolve().parents[1] / "data")
     if ENABLED and name == "tslist":
         text += "#define TSLIST_LOG gfk_log\n#define TSLIST_EXP gfk_exp\n"
-    return text + _table_header_text(name, data_root=data_root)
+    from woof.core.pass_bound import bounded
+    return bounded(text) + _table_header_text(name, data_root=data_root)
 
 
 #: The exact chain FMA-fused glibc_flt32.cuh's gfk_exp (its comment block
@@ -920,6 +956,113 @@ def _smag2d_default_gfk_exp(text: str) -> str:
 _DEFAULT_SOURCE_MODULES = frozenset({
     "rrtmgp_gas", "rrtmgp_rte", "ysu", "nssl2_nucond",
     "nssl2_fused_gs", "nssl2_driver_support", "nssl2_diagnostics"})
+
+
+#: Microphysics units whose fast form corrects a fault of the WRF scheme it was transcribed from, each behind
+#: a macro.  Strict numerics leaves the macro undefined and compiles WRF's statement.
+#: morrison, morrison_aero, ishmael: water falls with the dry-air density its mixing ratios are per kg of (P3 the
+#: same, in core/p3_device.py).
+#: wdm6, wdm7: the background of 1e8 nuclei is owed to nuclei and droplets together, not to nuclei alone each step.
+#: wdm5, wdm7: rain falls in steps its speed allows, melting is not divided by their number, and hail takes no more
+#: cloud water than there is.
+#: wdm5, wdm6, wdm7: the bound on drop size holds however few the drops, and the echo is of the scheme's own drops.
+#: wsm5, wsm6, wsm7, wdm5, wdm6, wdm7 (and udm, in its generated header): a trace of cloud ice in dry air sublimates like any other ice, instead of
+#: taking the whole deficit as if it grew and keeping the snow beside it from sublimating.
+#: wdm5, wdm7: rain with a mass and no drops does not evaporate (as wdm6 and WRF's own UDM already have it), so no ice
+#: grows on vapour it never gave.
+#: sbu_ylin: a trace of snow in air above ice saturation no longer takes the whole excess of vapour in one step.
+#: wdm5, wdm6, wdm7: a drop made from cloud is large enough to stay rain in the step that made it, and goes back to cloud only
+#: in air dry enough to have shrunk it.
+#: wsm6, wdm5, wdm6, wdm7: the two layers under the model top keep their water when something falls in the column
+#: (wsm3, wsm5 and wsm7 do already).
+#: wdm5, wdm7: what reaches the ground is the part of the lowest layer that has passed it, by the profile the rest of that
+#: layer is kept with (the others have a RunConfig key for it, finding WB5).
+#: milbrandt2: what falls out of a layer is what the next one, or the ground, receives.
+#: udm: keeps its few binary64 words on a default run (woof.fp32.OWN_WIDTHS): the normaliser of its cloud drops,
+#: nu!/lambda^(nu+1), and the square of its inverse leave the range of binary32, and with them went its warm rain.  It uses the dry-air
+#: density it is given and does not take the vapour off again, and rain gets no more of the cloud that hail sheds than there is.
+#: Snow, graupel and hail that melt under the cloud base cool the air there.
+#: nssl2_fused_gs: the three WRF statements the exact unit already corrects, corrected in the default unit too; and what may
+#: leave rain, snow and hail in a step counts what arrives in it, with every other sum told of it; snow, graupel and hail
+#: shed no more cloud water than they are given.
+#: nssl2_driver_support: cloud ice and cloud drops that settle on the ground are booked there, with snow and with rain.
+#: nssl2_nucond: cloud that condenses in air that does not rise keeps its drops; WRF gave it none, so its water went back to
+#: vapour and its heat stayed in the air.
+#: fer_hires, etanew: ice that evaporates while it melts takes the heat of its melting as well as of its evaporation.
+#: gsfcgce4ice: graupel that rain collects above 0 C melts at the air's expense, as snow does.
+#: fast_sbm: the little that a cloud drop adds to a hailstone is worked out as itself; as the difference of two large numbers
+#: 32 bit loses it.
+#: cammgmp: rain is made from the mass of the air its contents are per kg of, and the freezing of very cold cloud is worked out
+#: in an order that stays inside 32-bit range.
+#: ishmael: contents are per kg of dry air, rain and ice fall through the air the layer holds at the start of the step, and
+#: aggregates get the ice that crystals give and no more; water that ice collects above 0 C freezes with its heat, as it melts
+#: with it.
+#: rcon, thompson_column (mp_physics 8 with thompson_version = "wrf_44"): a collection takes from rain, ice and snow what it
+#: gives to graupel (Thompson's closed limiter, which mp_physics 8, 28 and 38 have in woof.core.thompson_closed), and rain falls
+#: through the air the column holds.
+#: milbrandt2: melting ice is weighed against the vapour density of the air, as its wet growth is.  WRF's mixing ratio is a
+#: fifth too small near the ground and twice too large at 400 hPa.
+#: rcon: a cloud of drops too small to collide does not rain.
+#: lbc_state: the vertical wind relaxed in a nest's edge is divided by the map factor, as the table it goes to is
+#: (the regional adjoint's copy, families/diff_lbc, takes the same macro).
+_FAST_FIX_DEFINES = {
+    "morrison": ("MORR_DRY_DENSITY",),
+    "morrison_aero": ("MORR_DRY_DENSITY",),
+    "wdm6": ("WDM_CCN_TOTAL_FLOOR", "WDM_RAIN_HAS_DROPS", "WDM_CLOUD_MAKES_RAIN", "WSM_TRACE_ICE_SUBLIMES", "FALL_FINDS_LID"),
+    "wdm5": ("WDM_CLOSED_WATER", "WDM_RAIN_HAS_DROPS", "WDM_CLOUD_MAKES_RAIN", "WDM_ECHO_OF_ITS_DROPS", "WSM_TRACE_ICE_SUBLIMES", "WDM_NO_DROPS_NO_EVAPORATION"),
+    "wdm6_refl": ("WDM_ECHO_OF_ITS_DROPS",),
+    "wdm7_refl": ("WDM_ECHO_OF_ITS_DROPS",),
+    "wdm7": ("WDM_CCN_TOTAL_FLOOR", "WDM_CLOSED_WATER", "WDM_RAIN_HAS_DROPS", "WDM_CLOUD_MAKES_RAIN", "WSM_TRACE_ICE_SUBLIMES",
+             "WDM_NO_DROPS_NO_EVAPORATION", "FALL_FINDS_LID", "FALL_GROUND_PROFILE"),
+    "milbrandt2": ("MY2_CLOSED_FALL", "MY2_MELTS_BY_VAPOUR_DENSITY"),
+    "nssl2_fused_gs": ("NSSL2_GS_CORRECTED", "NSSL2_LIMITS_COUNT_ARRIVALS", "NSSL2_SHED_WHAT_ARRIVES"),
+    "nssl2_driver_support": ("NSSL2_GROUND_GETS_ALL",),
+    "nssl2_shape_driver": ("NSSL2_GROUND_GETS_ALL",),
+    "fast_sbm": ("FSBM_COLLISIONS_KEEP_DIGITS",),
+    "nssl2_nucond": ("NSSL2_STILL_AIR_MAKES_DROPS",),
+    "nssl2_shape_nucond": ("NSSL2_STILL_AIR_MAKES_DROPS",),
+    "nssl2_shape_gs": ("NSSL2_LIMITS_COUNT_ARRIVALS", "NSSL2_SHED_WHAT_ARRIVES"),
+    "udm": ("GPUWM_OWN_WIDTHS",),
+    "wsm5": ("WSM_TRACE_ICE_SUBLIMES",),
+    "wsm6": ("WSM_TRACE_ICE_SUBLIMES", "FALL_FINDS_LID"),
+    "wsm7": ("WSM_TRACE_ICE_SUBLIMES",),
+    "sbu_ylin": ("SBU_TRACE_SNOW_IS_NO_SINK",),
+    "cammgmp": ("CAMMGMP_ONE_AIR_MASS",),
+    "fer_hires": ("FERRIER_WET_ICE_HEAT",),
+    "etanew": ("FERRIER_WET_ICE_HEAT",),
+    "gsfcgce4ice": ("G4_COLLECTED_GRAUPEL_COOLS",),
+    "gsfcgce4ice_aux": ("G4_COLLECTED_GRAUPEL_COOLS",),
+    "ishmael": ("ISH_DRY_DENSITY", "ISH_FALL_BY_DRY_AIR", "ISH_AGGREGATES_GET_WHAT_IS_GIVEN",
+                "ISH_COLLECTED_WATER_FREEZES_WITH_HEAT"),
+    "lbc_state": ("LBC_W_OVER_MAP",),
+    "thompson_aerosol_warm": ("THOMPSON_AA_COUNTS_ITS_DROPS",),
+    "thompson_aerosol_sed": ("THOMPSON_AA_COUNTS_ITS_DROPS",),
+    "temf_sfclay": ("TEMF_LAYER_KEEPS_UP",),
+    "kf": ("KF_TABLE_GOES_ON",), "kfcup": ("KF_TABLE_GOES_ON",), "mskf": ("KF_TABLE_GOES_ON",),
+    "mskf_aerosol_replay": ("KF_TABLE_GOES_ON",),
+}
+#: The same, where the statement sits in one of the unit's headers.
+_FAST_FIX_HEADER_DEFINES = {"udm": ("UDM_DENSITY_AS_GIVEN", "UDM_CLOSED_WATER"), "rcon": ("RCON_CLOSED_WATER", "RCON_FALL_BY_DRY_AIR", "RCON_SMALL_DROPS_WAIT",
+                                     "RCON_COUNTS_ITS_DROPS", "RCON_MELTS_BY_VAPOUR_DENSITY", "RCON_CLOUD_FALL_HELD"),
+                            "wdm5": ("FALL_FINDS_LID", "FALL_GROUND_PROFILE"),
+                            "thompson_column": ("THOMPSON44_CLOSED_WATER", "THOMPSON44_FALL_BY_DRY_AIR",
+                                                "THOMPSON44_MELTS_BY_VAPOUR_DENSITY", "THOMPSON44_CLOUD_FALL_HELD")}
+
+
+#: Every unit whose text loses a repair in ``physics.mode = "exact"``: the two tables', and those whose repair is an
+#: exchange of words made in :func:`_unit_text`, :func:`_extra_header_text` or :func:`_strict_words`.
+_REPAIRED_UNITS = frozenset({*_FAST_FIX_DEFINES, *_FAST_FIX_HEADER_DEFINES, "deng", "thompson", "thompson_aerosol_cold",
+                             "thompson_aerosol_state", "mynn_pbl", "mynn_dmp_sibling", "mynn_surface", "noah",
+                             "noah_mosaic", "ruc"})
+
+
+def fast_fix_text(name: str) -> str:
+    """The lines that switch on unit ``name``'s corrections: empty in strict numerics and in ``physics.mode = "exact"``,
+    which run WRF's words (woof.physics_repairs.repairs_on)."""
+    from woof.physics_repairs import repairs_on
+    if name not in _FAST_FIX_DEFINES or not repairs_on():
+        return ""
+    return "".join(f"#define {macro} 1\n" for macro in _FAST_FIX_DEFINES[name])
 
 
 def _unit_text(name: str, kernel_dir: Path = _KDIR, *, fast_libm: bool | None = None) -> str:
@@ -970,6 +1113,12 @@ def _unit_text(name: str, kernel_dir: Path = _KDIR, *, fast_libm: bool | None = 
     elif use_fast_libm and unit_path.name == "sfclay.cu":
         from woof.core import regional_speed
         source = regional_speed.rewrite_sfclay_rescue_fast_libm(source)
+    if source_name == "mynn_pbl":
+        # The buoyancy of the plumes' cloud (correct_mode MY10); WOOF_MYNN_W30=1 has its own condensation.
+        from woof.core import mynn_plume_heat, mynn_w30
+        if not mynn_w30.enabled():
+            source = mynn_plume_heat.repaired(source_name, source)
+    source = fast_fix_text(name) + source
     if name == "slab":
         from woof.numerics import is_strict
         source = f"#define GPUWM_SLAB_STRICT {int(is_strict())}\n" + source
@@ -979,8 +1128,8 @@ def _unit_text(name: str, kernel_dir: Path = _KDIR, *, fast_libm: bool | None = 
         from woof.core.ruc_tier import resolve_ruc_guards
         source = resolve_ruc_guards(source)
     if name == "mynn_surface":
-        # gsl_wrf39's z/L search: solved where the fork gives up, in a fast
-        # run only (no text added otherwise, so every other image is as before).
+        # The z/L search (gsl_wrf39's and wrf_461's): solved where it gives up, in a
+        # fast run only (no text added otherwise, so every other image is as before).
         from woof.core.mynn_surface import zolri_solve_enabled
         if zolri_solve_enabled():
             source = "#define MYNN_ZOLRI_SOLVE 1\n" + source
@@ -1020,7 +1169,8 @@ def _unit_text(name: str, kernel_dir: Path = _KDIR, *, fast_libm: bool | None = 
             from woof.wrf_exact import referee_glibc
             if referee_glibc() >= (2, 43):
                 source = "#define NOAH_WRF_MODERN_LOG10 1\n" + source
-    return source
+    from woof.core.pass_bound import bounded
+    return bounded(source)
 
 
 def module_source(name: str, *, kernel_dir: Path = _KDIR, fast_libm: bool | None = None) -> str:
@@ -1054,14 +1204,21 @@ def module_source(name: str, *, kernel_dir: Path = _KDIR, fast_libm: bool | None
         from woof.numerics import is_strict
         if not is_strict():
             prefix += "#define GPUWM_DENG_FAST 1\n"
+        from woof.correct_mode import matched_text
+        if not matched_text():
+            prefix += "#define DENG_TABLE_GOES_ON 1\n"
     if name in {"mskf", "mskf_aerosol_replay"}:
         from woof.numerics import is_strict
         if not is_strict():
             prefix += "#define GPUWM_MSKF_FAST 1\n"
     use_fast_libm = _resolve_fast_libm(name, fast_libm)
-    return (prefix + _preamble(kernel_dir)
-            + _extra_header_text(name, kernel_dir, fast_libm=use_fast_libm)
-            + _unit_text(name, kernel_dir, fast_libm=use_fast_libm))
+    source = (prefix + _preamble(kernel_dir)
+              + _extra_header_text(name, kernel_dir, fast_libm=use_fast_libm)
+              + _unit_text(name, kernel_dir, fast_libm=use_fast_libm))
+    from woof.core.noah_ice_snow import density_kept
+    from woof.core.noah_precip_heat import counted_once
+    from woof.core.noah_rain import limited
+    return limited(name, density_kept(name, counted_once(name, source)))
 
 
 #: Units graded word for word against a WRF column oracle, which needs NVRTC
@@ -1101,7 +1258,7 @@ _NO_FMAD_MODULES = frozenset({"gfs_photochem", "deng", "thompson_collision", "so
                               "radtran_disort",
                               "mynn_dmp_sibling", "wsm6", "kessler", "myjpbl",
                               "milbrandt2", "milbrandt2_zet", "wdm6",
-                              "wdm6_refl", "wsm3", "wsm6r", "noah", "pxlsm", "mskf", "mskf_aerosol_replay", "cumulus_feedback", "cumulus_aerosol",
+                              "wdm6_refl", "wsm3", "wsm6r", "noah", "pxlsm", "mskf", "mskf_aerosol_replay", "cumulus_feedback", "cumulus_aerosol", "chem_convective",
                               # the words of uncontracted array arithmetic (woof.core.refl)
                               "morrison_refl_dry",
                               # WRF 4.8.1 AFWA turbulence (tools/afwa_turb_wrf481_oracle), as gfortran -O0
@@ -1202,7 +1359,7 @@ def module_options(name: str) -> tuple[str, ...]:
     if name == "deng":
         from woof.numerics import is_strict
         return (("-std=c++17", "--fmad=false", "--ftz=false") if is_strict()
-                else ("-std=c++17", "--fmad=true", "--ftz=false"))
+                else ("-std=c++17", "--fmad=false", "--ftz=false", "-DGPUWM_ROUNDS_EACH_PRODUCT=1"))
     if name in ("noah_ua", "noah_mosaic_ua", "noah_ua_sfcdiags", "noah_seaice_options", "noah_fractional", "sfclay_dx2d",
                 "chem_radm2", "chem_sorgam", "chem_ftuv", "chem_radm2_emiss",
                 "chem_bioemi", "chem_ctrans_grell"):
@@ -1210,9 +1367,7 @@ def module_options(name: str) -> tuple[str, ...]:
     if name == "eeps":
         from woof.wrf_exact import ENABLED
         if not ENABLED:
-            # Use float32 fast division in runtime, as the other PBLs do.
-            # Native word replay keeps the precise division contract.
-            return ("-std=c++17", "--ftz=false", "--prec-div=false")
+            return ("-std=c++17", "--ftz=false")
     if name == "keps":
         from woof.wrf_exact import ENABLED
         if not ENABLED:
@@ -1252,6 +1407,8 @@ def module_options(name: str) -> tuple[str, ...]:
         # This define is local to the unit, not whole-model WRF replay.
         if mode() == "strict":
             options += ("--fmad=false", "-DGPUWM_WRF_EXACT=1")
+        elif name == "udm":                                     # contracted, it makes rain (woof.numerics.effective_options)
+            options += ("--fmad=false", "-DGPUWM_ROUNDS_EACH_PRODUCT=1")
         return options
     if name in {"qnsepbl", "qnsesfc"}:
         from woof.wrf_exact import ENABLED
@@ -1672,6 +1829,18 @@ def compile_no_ftz(source: str, *, module_key: str, filename: str,
     return module
 
 
+def _strict_words(name: str, src: str) -> str:
+    """``src`` as strict numerics and ``physics.mode = "exact"`` compile it.
+
+    Default runs of classic Thompson and of the WRF 3.9 generation of mp_physics=28 let heavy ice fall at the speed of its
+    capped number and freeze no droplets from a rounding remainder of cloud.  GPUWM_NUMERICS=strict without
+    GPUWM_WRF_EXACT compiles the same units and keeps every word it had (tests/test_thompson_mp8_cold_cloud.py)."""
+    from woof.physics_repairs import repairs_on
+    if name in ("thompson", "thompson_aerosol_sed") and not repairs_on():
+        return "#define THOMPSON_STRICT_ICE_FALL 1\n" + src
+    return src
+
+
 @cuda_cache(maxsize=None)
 def load_module(name: str):
     from woof import backend
@@ -1680,7 +1849,7 @@ def load_module(name: str):
             return _load_diffusion_module(name)
         if name in _UNFLUSHED_MODULES:
             return load_module_unflushed(name)
-        return _translated_module(name, module_source(name))
+        return _translated_module(name, _strict_words(name, module_source(name)))
     import cupy as cp
     if name in _DIFFUSION_MODULES:
         return _load_diffusion_module(name)
@@ -1715,7 +1884,7 @@ def load_module(name: str):
         # nothing for the module the preflight table prices.
         from woof.core.fast_sbm_cuda import module as _fast_sbm_module
         return _fast_sbm_module(cp.cuda.Device().id)
-    src = module_source(name)
+    src = _strict_words(name, module_source(name))
     if name in _PORT_IEEE_DIVISION_MODULES:
         return compile_noftz_module(name, src, f"{MODULE_KEY_ROOT}:{name}")
 
@@ -1799,7 +1968,7 @@ def load_module_int_defines(
             raise ValueError(
                 f"CUDA integer define {key} must be a positive integer")
     prefix = "\n".join(f"#define {key} {value}" for key, value in normalized)
-    src = module_source_int_defines(name, normalized, prefix=prefix)
+    src = _strict_words(name, module_source_int_defines(name, normalized, prefix=prefix))
     from woof import backend
     if backend.active() != "cuda":
         tier = ",".join(f"{key}={value}" for key, value in normalized)
@@ -1987,6 +2156,11 @@ def module_source_int_defines(
         prefix = source_constant_prefix(
             None if Path(kernel_dir).resolve() == _KDIR.resolve()
             else Path(kernel_dir).resolve().parents[1] / "data" / "pxsfclay") + prefix
+    if ("THOMPSON_AA_GRAPH_STEP", 1) in defines:
+        from woof.core.thompson_f32 import GRAPH_STEP_DEFINE, _inject_graph_dt_override
+        return _inject_graph_dt_override(module_source_int_defines(
+            name, tuple(d for d in defines if d != GRAPH_STEP_DEFINE), prefix=prefix, kernel_dir=kernel_dir,
+            fast_libm=fast_libm))
     time_reversed_upwind_unit(name, defines)
     vinterp_ground_floor_unit(name, defines)
     if name == "smag2d_wfaces":
@@ -2001,7 +2175,8 @@ def module_source_int_defines(
             # Fast CAM calls CUDA float math. The unused strict binary64
             # header also contains a host-only include, which makes the
             # direct NVRTC cache bypass every lookup.
-            return (_preamble(kernel_dir) + prefix + "\n"
+            from woof.fp32 import OWN_WIDTHS
+            return (_preamble(kernel_dir) + prefix + f"\n#define {OWN_WIDTHS[0]} {OWN_WIDTHS[1]}\n"
                     + fast_source(_unit_text(name, kernel_dir)))
     use_fast_libm = _resolve_fast_libm(name, fast_libm)
     if name in ("thompson_column", "rcon", "udm"):
@@ -2026,14 +2201,15 @@ def module_source_int_defines(
                         _extra_header_text(name, kernel_dir, fast_libm=use_fast_libm)
                         + _unit_text(name, kernel_dir, fast_libm=use_fast_libm),
                         name, int(given[column_workspace.FRAME_UNITS[name]]))[0])
-        return (_preamble(kernel_dir) + prefix + "\n"
-                + _extra_header_text(name, kernel_dir, fast_libm=use_fast_libm)
-                + _unit_text(name, kernel_dir, fast_libm=use_fast_libm))
+        return (_preamble(kernel_dir) + prefix + "\n" + band_text(
+            name, _extra_header_text(name, kernel_dir, fast_libm=use_fast_libm)
+            + _unit_text(name, kernel_dir, fast_libm=use_fast_libm), defines))
     source = (_preamble(kernel_dir)
               + _extra_header_text(name, kernel_dir, fast_libm=use_fast_libm)
               + prefix + "\n" + wsm6_open_top_text(name, wsm6_fall_text(name, vinterp_ground_floor_text(name, time_reversed_upwind(name, lift_in_file_limits(
                   acoustic_deep_text(name, _unit_text(name, kernel_dir, fast_libm=use_fast_libm), defines),
                   defines), defines), defines), defines), defines))
+    source = band_text(name, source, defines)
     from woof.core.kernel_shape import specialize_source
     source = specialize_source(name, source, tuple(defines))
     given = dict(defines)
@@ -2091,6 +2267,9 @@ TIME_REVERSED_UPWIND_EDITS = {
         # (horizontal faces) and -vel*sign(1,time_step) >= 0 (vertical).
         ("bool positive = vertical ? -vel >= 0.0f : vel >= 0.0f;",
          "bool positive = vertical ? vel >= 0.0f : -vel >= 0.0f;", 1),
+        # weno_scalar (GPUWM_WENO_SCALAR): WRF advect_scalar_weno's same tests.
+        ("bool from_left = vertical ? -vel >= 0.0f : vel >= 0.0f;",
+         "bool from_left = vertical ? vel >= 0.0f : -vel >= 0.0f;", 1),
         # The exact-C flux5, flux3, flux5v, flux3h and the third-order
         # tier's flux5: sign(1,time_step)*sign(1.,ua).
         ("copysignf(1.0f,vel)", "(-copysignf(1.0f,vel))", 1),
@@ -2099,6 +2278,23 @@ TIME_REVERSED_UPWIND_EDITS = {
         # shuffle kernels' shfl_flux5 and shfl_flux3h: |vel| is
         # sign(1.,vel)*vel, so the same sign multiplies it.
         ("fabsf(vel)", "(-fabsf(vel))", 6),
+    ),
+    # WRF advect_scalar_pd (moist_adv_opt 1, the positive-definite transport
+    # moist_adv_dfi_opt = 1 selects for the backward pass) carries the same
+    # sign(1,time_step) on its flux3 and flux5 dissipation.  pd_flux5,
+    # pd_flux3, pd_flux5v and pd_flux3h: the exact-C copysignf forms and the
+    # default build's fabsf forms.  The default tier's own unit and the
+    # open-edge corrected step (open_pd_fct) are built on this unit's text and
+    # take the tier from it.  flux_upwind's donor side follows the signed
+    # Courant number (vel*dt) by itself, as WRF's does.
+    "pd_advection": (
+        # pd_weno_scalar (GPUWM_WENO_SCALAR): WRF advect_scalar_wenopd's
+        # vel*sign(1,time_step) >= 0 upwind tests.
+        ("bool from_left = vertical ? -vel >= 0.0f : vel >= 0.0f;",
+         "bool from_left = vertical ? vel >= 0.0f : -vel >= 0.0f;", 1),
+        ("copysignf(1.0f,vel)", "(-copysignf(1.0f,vel))", 1),
+        ("copysignf(1.0f, vel)", "(-copysignf(1.0f, vel))", 4),
+        ("fabsf(vel)", "(-fabsf(vel))", 4),
     ),
 }
 
@@ -2154,14 +2350,17 @@ def lift_in_file_limits(text: str, defines) -> str:
     return text
 
 
-#: ``RunConfig.vinterp_ground_floor`` (experimental, opt-in): the integer
-#: define that selects its tier of the WRF-real vertical operator.  The tier
-#: is the unit's text edited in memory, as the backward tier above is:
-#: vert_interp.cu on disk, and so every module a run without the key
-#: compiles, is real.exe's stencil byte for byte.  On an isobaric source a
-#: level the source places below the ground never enters the quadratic
-#: stencil of a target above the ground (the upper parabola alone, as
-#: real.exe does wherever the lower one does not fit);
+#: ``RunConfig.vinterp_ground_floor`` (the default): the integer define that
+#: selects its tier of the WRF-real vertical operator.  The tier is the
+#: unit's text edited in memory, as the backward tier above is:
+#: vert_interp.cu on disk, and so every module a strict run compiles, is
+#: real.exe's stencil byte for byte.  On an isobaric source a level the
+#: source places below the ground never enters the quadratic stencil of a
+#: target above the ground (the upper parabola alone, as real.exe does
+#: wherever the lower one does not fit); a target above the first source
+#: level takes no parabola through a ground value closer under that level than
+#: half the next gap; and a target whose stencil holds the ground value stays
+#: between the two values around it;
 #: woof.verify.npref.np_wrf_real_vert_interp is its float64 mirror.
 VINTERP_GROUND_FLOOR_DEFINE = "WRF_VI_GROUND_FLOOR"
 
@@ -2180,7 +2379,21 @@ VINTERP_GROUND_FLOOR_EDITS = (
     # A target above the ground never takes the parabola through a level the
     # source placed below the ground.
     ("            bool fits_lower = found - 1 >= 0;\n",
-     "            bool fits_lower = found - 1 >= (found >= isfc ? isfc : 0);\n", 1),
+     "            bool fits_lower = found - 1 >= (found >= isfc ? isfc : 0);\n"
+     # Above the first source level, no parabola through a ground value that lies close under that level.
+     "            if (fits_upper && found == isfc + 1\n"
+     "                    && x[isfc] - x[found] < 0.5f * (x[found] - x[found + 1])) fits_lower = false;\n", 1),
+    # A parabola through the ground value stays between the values around the target.
+    ("                result = __int_as_float(0x7fc00000);  // all_dim >= 3 makes this unreachable.\n"
+     "            }\n",
+     "                result = __int_as_float(0x7fc00000);  // all_dim >= 3 makes this unreachable.\n"
+     "            }\n"
+     "            if (found >= isfc - 2 && found <= isfc + 1) {\n"
+     "                real low = oy[found] < oy[found + 1] ? oy[found] : oy[found + 1];\n"
+     "                real high = oy[found] < oy[found + 1] ? oy[found + 1] : oy[found];\n"
+     "                if (result < low) result = low;\n"
+     "                if (result > high) result = high;\n"
+     "            }\n", 1),
 )
 
 
@@ -2271,6 +2484,317 @@ WSM6_OPEN_TOP_EDIT = (
     "            for (int kk = kt; kk <= km; ++kk)\n"
     "                if (zi[k + 1] <= za[kk]) { kn = kk; break; }\n"
     "            kt = kn - 1;\n")
+
+
+#: Two tiers of the WDM units, as WSM6's: what each species loses by falling
+#: out of the levels at and above ``fall_level[col]``, and a remap that keeps
+#: what falls in a band's top two levels.  WSM3, WSM5 and WSM7 have the first;
+#: their remaps keep that water.
+BAND_FALL_DEFINE = "BAND_FALL_LEVEL"
+BAND_OPEN_TOP_DEFINE = "BAND_OPEN_TOP"
+
+#: ``band_fall_sum``: the column's mass-weighted sum above the level, taken off
+#: ``fell`` before a fallout pass and added after it with the sign turned.
+#: Rain number falls without the 1/rho its mass has, so what adds up is dz:
+#: it is weighted at the density of the level it falls out of.
+_BAND_FALL_SUM = (
+    "template <class Q, class DEN>\n"
+    "__device__ __forceinline__ float band_fall_sum(\n"
+    "    Q q, DEN den, const float *mass, int kfall, int nz, bool number)\n"
+    "{\n"
+    "    float sum = 0.0f;\n"
+    "    for (int k = kfall; k < nz; ++k)\n"
+    "        sum += mass[k] * q[k] * (number ? den[kfall] / den[k] : 1.0f);\n"
+    "    return sum;\n"
+    "}\n\n")
+_BAND_FALL_ARGS = "const int *fall_level, const float *fall_mass, float *fallout"
+
+
+def _band_fall(sign: str, *species: tuple[int, str]) -> str:
+    return "".join(
+        f"        fell[{n}] {sign}= band_fall_sum({q}, den, fall_mass, kfall, nz, "
+        f"{'true' if q == 'nr' else 'false'});\n" for n, q in species)
+
+
+#: The same over a strided field ``a[k*st]``, for units that sum in place.
+_BAND_FALL_SUM_AT = (
+    "__device__ __forceinline__ float band_fall_sum_at(\n"
+    "    const float *q, const float *mass, int kfall, int nz, int st)\n"
+    "{\n"
+    "    float sum = 0.0f;\n"
+    "    for (int k = kfall; k < nz; ++k) sum += mass[k] * q[(size_t)k * st];\n"
+    "    return sum;\n"
+    "}\n\n")
+
+
+def _field_fall(sign: str, species) -> str:
+    return "".join(
+        f"    fallout[col + {n} * ncol] {sign} band_fall_sum_at({q} + col, fall_mass, "
+        "fall_level[col], nz, ncol);\n" for n, q in enumerate(species))
+
+
+#: Lin's working columns count levels from 1.
+_LIN_FALLS = ("qrz", "qsz", "qgz", "qiz")
+
+
+def _column_fall(sign: str, species) -> str:
+    return "".join(
+        f"  fallout[{n} * ncol] {sign} band_fall_sum({q} + 1, rho + 1, fall_mass, kfall, *kte, "
+        "false);\n" for n, q in enumerate(species))
+
+
+def _wsm_fall_edits(unit, rain, *ice):
+    """WSM3, WSM5 and WSM7: ``rain`` falls in one pass and ``ice`` after it."""
+    n = len(rain) + len(ice)
+    last = tuple(enumerate(ice, len(rain)))
+    rain = tuple(enumerate(rain))
+    first = "delqrs" if unit == "wsm3" else "delqrs1, delqrs2"
+    first += ", delqrs3, delqrs4, unused" if unit == "wsm7" else ""
+
+    def add(sign, species):
+        return _band_fall(sign, *species).replace(", den,", ", denc,")
+    end = "        const float fallc = (delqi / dz0) / dtcld;\n"
+    call = "stride, col);\n"
+    return (
+        (f"__device__ void {unit}_column_impl(\n",
+         _BAND_FALL_SUM + f"__device__ void {unit}_column_impl(\n"),
+        ("    const float *__restrict__ coef, float delt, int nz, int stride, int col)\n{\n",
+         "    const float *__restrict__ coef, float delt, int nz, int stride, int col,\n"
+         f"    {_BAND_FALL_ARGS})\n{{\n    const int kfall = fall_level[col];\n"
+         f"    float fell[{n}] = {{{', '.join(['0.0f'] * n)}}};\n"),
+        (f"        float {first};\n", add("+", rain) + f"        float {first};\n"),
+        ("        const float dz0 = dzc[0];\n",
+         add("-", rain) + "        const float dz0 = dzc[0];\n"),
+        ("        float delqi;\n", add("+", last) + "        float delqi;\n"),
+        (end, add("-", last) + end
+         + f"        for (int n = 0; n < {n}; ++n) fallout[col + n * stride] = fell[n];\n"),
+        ("    const float *__restrict__ coef, float delt, int nz, int ny, int nx)\n",
+         "    const float *__restrict__ coef, float delt, int nz, int ny, int nx,\n"
+         f"    {_BAND_FALL_ARGS})\n"),
+        (call, call[:-3] + ", fall_level, fall_mass, fallout);\n"),
+    )
+
+
+#: ``unit -> (text, replacement)``: each text stands once in the unit.
+BAND_FALL_EDITS = {"wdm6": (
+    ("__device__ unsigned int wdm6_column_impl(\n    float *theta, float *qv_g, float *qc_g,"
+     " float *qi_g, float *qr_g,\n    float *qs_g, float *qg_g, float *nn_g, float *nc_g,"
+     " float *nr_g,\n",
+     _BAND_FALL_SUM
+     + "__device__ unsigned int wdm6_column_impl(\n    float *theta, float *qv_g, float *qc_g,"
+     " float *qi_g, float *qr_g,\n    float *qs_g, float *qg_g, float *nn_g, float *nc_g,"
+     " float *nr_g,\n"),
+    ("    const Wdm6Ws &ws)\n{\n    if (!isfinite(delt)",
+     f"    const Wdm6Ws &ws, {_BAND_FALL_ARGS})\n{{\n"
+     "    const int kfall = fall_level[col];\n"
+     "    float fell[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};\n"
+     "    if (!isfinite(delt)"),
+    ("        float fall_r_sfc = 0.0f;                   // fall(i,kts,1)\n",
+     _band_fall("+", (0, "qr"), (4, "nr"))
+     + "        float fall_r_sfc = 0.0f;                   // fall(i,kts,1)\n"),
+    ("        float ps_sfc_mass, pg_sfc_mass;\n",
+     _band_fall("-", (0, "qr"), (4, "nr")) + _band_fall("+", (1, "qs"), (2, "qg"))
+     + "        float ps_sfc_mass, pg_sfc_mass;\n"),
+    ("        float fall2_sfc = ps_sfc_mass / delz[0] / dtcld;   // :881-884\n",
+     _band_fall("-", (1, "qs"), (2, "qg"))
+     + "        float fall2_sfc = ps_sfc_mass / delz[0] / dtcld;   // :881-884\n"),
+    ("            float pi_ice = wdm6_sediment_ice(",
+     _band_fall("+", (3, "qi")) + "            float pi_ice = wdm6_sediment_ice("),
+    ("            float fallc_sfc = pi_ice / delz[0] / dtcld;    // :981-983\n",
+     _band_fall("-", (3, "qi"))
+     + "        for (int n = 0; n < 5; ++n) fallout[col + n * stride] = fell[n];\n"
+     + "            float fallc_sfc = pi_ice / delz[0] / dtcld;    // :981-983\n"),
+    ("    unsigned int *count_status, float *ws, int wskp, int col0)\n",
+     "    unsigned int *count_status, float *ws, int wskp, int col0,\n"
+     f"    {_BAND_FALL_ARGS})\n"),
+    ("                     delt, hail_opt, nz, stride, col, lane);\n",
+     "                     delt, hail_opt, nz, stride, col, lane,\n"
+     "                     fall_level, fall_mass, fallout);\n"),
+), "wdm5": (
+    ("__device__ unsigned int wdm5_column_impl(\n",
+     _BAND_FALL_SUM + "__device__ unsigned int wdm5_column_impl(\n"),
+    ("    float delt, int nz, int stride, int col)\n{\n    if (!isfinite(delt)",
+     f"    float delt, int nz, int stride, int col, {_BAND_FALL_ARGS})\n{{\n"
+     "    const int kfall = fall_level[col];\n"
+     "    float fell[4] = {0.0f, 0.0f, 0.0f, 0.0f};\n"
+     "    if (!isfinite(delt)"),
+    ("        float fall_r = 0.0f;                           // fall(i,1,1)\n",
+     _band_fall("+", (0, "qr"), (3, "nr"))
+     + "        float fall_r = 0.0f;                           // fall(i,1,1)\n"),
+    ("        float delqrs2 = wdm5_sediment_snow<WDM5_KMAX>(\n",
+     _band_fall("-", (0, "qr"), (3, "nr")) + _band_fall("+", (1, "qs"))
+     + "        float delqrs2 = wdm5_sediment_snow<WDM5_KMAX>(\n"),
+    ("        float fall_s = delqrs2 / delz[0] / dtcld;     // :781\n",
+     _band_fall("-", (1, "qs"))
+     + "        float fall_s = delqrs2 / delz[0] / dtcld;     // :781\n"),
+    ("        float delqi = wdm_sediment_ice<WDM5_KMAX>(",
+     _band_fall("+", (2, "qi")) + "        float delqi = wdm_sediment_ice<WDM5_KMAX>("),
+    ("        float fall_c = delqi / delz[0] / dtcld;       // :865\n",
+     _band_fall("-", (2, "qi"))
+     + "        for (int n = 0; n < 4; ++n) fallout[col + n * stride] = fell[n];\n"
+     + "        float fall_c = delqi / delz[0] / dtcld;       // :865\n"),
+    ("    float delt, int nz, int ny, int nx, unsigned int *count_status)\n",
+     "    float delt, int nz, int ny, int nx, unsigned int *count_status,\n"
+     f"    {_BAND_FALL_ARGS})\n"),
+    ("        delt, nz, stride, col);\n",
+     "        delt, nz, stride, col, fall_level, fall_mass, fallout);\n"),
+), "wdm7": (
+    ("__device__ unsigned int wdm6_column_impl(\n",
+     _BAND_FALL_SUM + "__device__ unsigned int wdm6_column_impl(\n"),
+    ("    float delt, int hail_opt, int nz, int stride, int col)\n{\n",
+     "    float delt, int hail_opt, int nz, int stride, int col,\n"
+     f"    {_BAND_FALL_ARGS})\n{{\n"
+     "    const int kfall = fall_level[col];\n"
+     "    float fell[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};\n"),
+    ("        float fall_r_sfc = 0.0f;                   // fall(i,kts,1)\n",
+     _band_fall("+", (0, "qr"), (5, "nr"))
+     + "        float fall_r_sfc = 0.0f;                   // fall(i,kts,1)\n"),
+    ("        float ps_sfc_mass, pg_sfc_mass;\n",
+     _band_fall("-", (0, "qr"), (5, "nr"))
+     + _band_fall("+", (1, "qs"), (2, "qg"), (3, "qh"))
+     + "        float ps_sfc_mass, pg_sfc_mass;\n"),
+    ("                        / delz[0] / dtcld;                  // wdm7:897\n",
+     "                        / delz[0] / dtcld;                  // wdm7:897\n"
+     + _band_fall("-", (1, "qs"), (2, "qg"), (3, "qh"))),
+    ("            float pi_ice = wdm6_sediment_ice(",
+     _band_fall("+", (4, "qi")) + "            float pi_ice = wdm6_sediment_ice("),
+    ("            float fallc_sfc = pi_ice / delz[0] / dtcld;    // :981-983\n",
+     _band_fall("-", (4, "qi"))
+     + "        for (int n = 0; n < 6; ++n) fallout[col + n * stride] = fell[n];\n"
+     + "            float fallc_sfc = pi_ice / delz[0] / dtcld;    // :981-983\n"),
+    ("    float delt, int nz, int ny, int nx, unsigned int *count_status)\n",
+     "    float delt, int nz, int ny, int nx, unsigned int *count_status,\n"
+     f"    {_BAND_FALL_ARGS})\n"),
+    ("                     effc, effi, effs, delt, 0, nz, stride, col);\n",
+     "                     effc, effi, effs, delt, 0, nz, stride, col,\n"
+     "                     fall_level, fall_mass, fallout);\n"),
+), "wsm3": _wsm_fall_edits("wsm3", ("qrs",), "qci"),
+    "wsm5": _wsm_fall_edits("wsm5", ("qrl", "qsl"), "qil"),
+    "wsm7": _wsm_fall_edits("wsm7", ("qrl", "qsl", "qgl", "qhl"), "qil"),
+    "lin": (
+        ("__device__ void lin_clphy1d(", _BAND_FALL_SUM + "__device__ void lin_clphy1d("),
+        ("const int *kts, const int *kte, const int *i, const int *j)\n{\n",
+         "const int *kts, const int *kte, const int *i, const int *j,\n"
+         "    int kfall, const float *fall_mass, float *fallout, int ncol)\n{\n"),
+        ("    L_54:\n    ;\n\n  }\n  t_del_tv = 0.0f;\n",
+         "    L_54:\n    ;\n\n  }\n" + _column_fall("=", _LIN_FALLS) + "  t_del_tv = 0.0f;\n"),
+        ("  L_89:\n  ;\n\n", "  L_89:\n  ;\n\n" + _column_fall("-=", _LIN_FALLS)),
+        ("    float dt, int nz, int ncol) {\n",
+         f"    float dt, int nz, int ncol, {_BAND_FALL_ARGS}) {{\n"),
+        ("&svp1,&svp2,&svp3,&svpt0,&kts,&kte,&i,&j);\n",
+         "&svp1,&svp2,&svp3,&svpt0,&kts,&kte,&i,&j,\n"
+         "        fall_level[col],fall_mass,fallout+col,ncol);\n"),
+    ), "sbu_ylin": (
+        ('extern "C" __global__ void sbu_ylin_column(\n',
+         _BAND_FALL_SUM_AT + 'extern "C" __global__ void sbu_ylin_column(\n'),
+        ("        float dt, int nz, int ny, int nx)\n{\n    const int ncol = ny * nx;\n",
+         f"        float dt, int nz, int ny, int nx,\n        {_BAND_FALL_ARGS})\n{{\n"
+         "    const int ncol = ny * nx;\n"),
+        ("    float pptrain = 0.0f, pptsnow = 0.0f, pptice = 0.0f;\n",
+         _field_fall("=", ("qr", "qs", "qi"))
+         + "    float pptrain = 0.0f, pptsnow = 0.0f, pptice = 0.0f;\n"),
+        ("    // ---- :747-1444 microphysical processes, level by level",
+         _field_fall("-=", ("qr", "qs", "qi"))
+         + "    // ---- :747-1444 microphysical processes, level by level"),
+    ), "gsfcgce": (
+        ('extern "C" __global__ void gsfcgce_column(\n',
+         _BAND_FALL_SUM_AT + 'extern "C" __global__ void gsfcgce_column(\n'),
+        ("    const int nz, const int ny, const int nx)\n{\n"
+         "    const int col = blockIdx.x * blockDim.x + threadIdx.x;\n"
+         "    if (col >= ny * nx) return;\n    const int j = col / nx;\n"
+         "    const int i = col - j * nx;\n\n"
+         "    // ================= fall_flux (module_mp_gsfcgce.F:449-829) ============\n",
+         f"    const int nz, const int ny, const int nx,\n    {_BAND_FALL_ARGS})\n{{\n"
+         "    const int col = blockIdx.x * blockDim.x + threadIdx.x;\n"
+         "    if (col >= ny * nx) return;\n    const int j = col / nx;\n"
+         "    const int i = col - j * nx;\n    const int ncol = ny * nx;\n"
+         + _field_fall("=", ("qr", "qs", "qg", "qi"))
+         + "\n    // ================= fall_flux (module_mp_gsfcgce.F:449-829) ============\n"),
+        ("    // ================= saticel_s (module_mp_gsfcgce.F:1531-2861) ==========\n",
+         _field_fall("-=", ("qr", "qs", "qg", "qi"))
+         + "    // ================= saticel_s (module_mp_gsfcgce.F:1531-2861) ==========\n"),
+    ), "gsfcgce4ice": (
+        ('extern "C" __global__ void gsfc4ice_column(\n',
+         _BAND_FALL_SUM_AT + 'extern "C" __global__ void gsfc4ice_column(\n'),
+        ("    float dt, float dx, int itimestep, int refl_due, int nz, int ncol)\n",
+         "    float dt, float dx, int itimestep, int refl_due, int nz, int ncol,\n"
+         f"    {_BAND_FALL_ARGS})\n"),
+        ("    float pptrain = 0.f, pptsnow = 0.f, pptgraul = 0.f, ppthail = 0.f,\n",
+         _field_fall("=", ("qr", "qs", "qg", "qh", "qi"))
+         + "    float pptrain = 0.f, pptsnow = 0.f, pptgraul = 0.f, ppthail = 0.f,\n"),
+        ("    snowncv[col] = pptsnow;\n",
+         _field_fall("-=", ("qr", "qs", "qg", "qh", "qi")) + "    snowncv[col] = pptsnow;\n"),
+    ),
+}
+_WDM_OPEN_TOP = (
+    "        for (int kk = kt; kk < nz; ++kk) {\n"
+    "            if (zi[k + 1] <= za[kk]) { kt = kk; break; }\n"
+    "        }\n",
+    "        int kn = nz + 1;\n"
+    "        for (int kk = kt; kk <= nz; ++kk) {\n"
+    "            if (zi[k + 1] <= za[kk]) { kn = kk; break; }\n"
+    "        }\n"
+    "        kt = kn;\n")
+
+#: Schemes whose loops never let the last level fall.  Milbrandt-Yau reads the
+#: level above each one, which is empty over the last.
+_MY2_OPEN_TOP = (
+    ("    float VVQ[KMAX];\n    float VVN[KMAX];\n",
+     "    float VVQ[KMAX + 1];\n    float VVN[KMAX + 1];\n"),
+    ("    for (int k = 0; k < nz; ++k) { VVQ[k] = 0.0f; VVN[k] = 0.0f; }\n",
+     "    for (int k = 0; k <= nz; ++k) { VVQ[k] = 0.0f; VVN[k] = 0.0f; }\n"),
+    ("            size_t o = (size_t)k * st, o1 = (size_t)(k + 1) * st;\n",
+     "            size_t o = (size_t)k * st;\n"
+     "            size_t o1 = k + 1 < nz ? (size_t)(k + 1) * st : o;\n"
+     # A level's loss is divided by the gap above it: at the top the gap that
+     # goes on with the stretching of the two below.  The closed fallout of
+     # upstream 1.2.13 divides by the level's own thickness and needs none.
+     "#ifdef MY2_CLOSED_FALL\n            float dtk = dtx;\n#else\n"
+     "            float dtk = k + 1 < nz || k == 0 ? dtx : dtx * (iDZ[o] / iDZ[o - st]);\n#endif\n"),
+    ("            QX[o] = QX[o] + dtx * iDE[o]\n", "            QX[o] = QX[o] + dtk * iDE[o]\n"),
+    ("            NX[o] = NX[o] + dtx\n", "            NX[o] = NX[o] + dtk\n"),
+    ("NX[o] = fmaxf(epsN, NX[(size_t)kk * st]);",
+     "NX[o] = fmaxf(epsN, kk < nz ? NX[(size_t)kk * st] : 0.0f);"),
+    ("    int k = ktop_sedi;\n", "    int k = ktop_sedi + 1;\n"),
+)
+#: ``unit -> (text, replacement)`` of the tier, as in :data:`BAND_FALL_EDITS`.
+BAND_OPEN_TOP_EDITS = {
+    **{unit: (_WDM_OPEN_TOP,) for unit in ("wdm5", "wdm6", "wdm7")},
+    "milbrandt2": _MY2_OPEN_TOP,
+    "lin": tuple((f"      {name} = (*kte) + (-1);\n", f"      {name} = (*kte);\n")
+                 for name in ("D_5749", "D_5773", "D_5799", "D_5824")),
+    "sbu_ylin": (("            for (int k = 0; k <= kte - 1; ++k) {\n",
+                  "            for (int k = 0; k <= kte; ++k) {\n"),),
+    "gsfcgce": (("        for (int k = 0; k < nz - 1; ++k) {\n",
+                 "        for (int k = 0; k < nz; ++k) {\n"),),
+    "gsfcgce4ice": (("        for (int k = 0; k <= kte - 1; ++k) {\n",
+                     "        for (int k = 0; k <= kte; ++k) {\n"),),
+}
+
+
+def band_tiers(fallout, open_top) -> tuple:
+    """A partial-depth band's defines (:mod:`woof.core.partial_nest_fall`)."""
+    return ((((BAND_FALL_DEFINE, 1),) if fallout is not None else ())
+            + (((BAND_OPEN_TOP_DEFINE, 1),) if open_top else ()))
+
+
+def band_text(name: str, text: str, defines) -> str:
+    """``text`` with the band tiers that ``defines`` asks for, else unchanged."""
+    asked = {str(key) for key, _ in defines} & {BAND_FALL_DEFINE, BAND_OPEN_TOP_DEFINE}
+    if not asked:
+        return text
+    edits = ()
+    for tier, table in ((BAND_FALL_DEFINE, BAND_FALL_EDITS), (BAND_OPEN_TOP_DEFINE, BAND_OPEN_TOP_EDITS)):
+        if tier in asked:
+            if name not in table:
+                raise ValueError(f"{tier}: not a tier of kernel unit {name!r}")
+            edits += table[name]
+    for old, new in edits:
+        if text.count(old) != 1:
+            raise ValueError(f"{sorted(asked)}: expected one {old!r} in kernel unit "
+                             f"{name!r}, found {text.count(old)}")
+        text = text.replace(old, new)
+    return text
 
 
 def wsm6_open_top_text(name: str, text: str, defines) -> str:

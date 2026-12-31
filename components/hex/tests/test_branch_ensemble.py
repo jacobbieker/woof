@@ -210,7 +210,7 @@ def test_branch_stochastic_restores_under_new_keys_only():
 
 def test_default_stochastic_words_are_unchanged():
     assert json.loads(StochasticConfig(sppt=True).state_json()).keys() == {
-        k for k in json.loads(StochasticConfig(sppt=True).json()) if k not in ("restart_required", "branch")}
+        k for k in json.loads(StochasticConfig(sppt=True).json()) if k not in ("restart_required", "branch", "surface_levels")}
 
 
 def test_prepare_ahead_is_refused(tmp_path):

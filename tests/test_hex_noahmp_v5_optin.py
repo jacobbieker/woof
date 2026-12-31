@@ -228,12 +228,12 @@ def test_the_rrfs_port_registers_only_when_the_package_loads():
                            for t in targets)
     assert ported_route_refusal(admitted) is None
     assert admitted.receipt()["licence_opt_in"][0]["component"] == "noahmp-v5-rrfs"
-    # 44c0849 (convection_permitting is no target there): the port loads (the same module), refused by name
+    # 44c0849 lists convection_permitting's schemes among its targets (upstream 1.2.13), Noah-MP included
     other = _rrfs_config("mpasphys_rrfs_44c0849")
     admitted = licence_gate.admit(other, _arguments("ucar-noahmp"), stream=io.StringIO(), environ={})
     assert port.tree_for(other) == "mpas-v842"
     from woof.hex.mpasphys.resident_v842 import _resident_gaps
-    assert _resident_gaps(admitted)
+    assert _resident_gaps(admitted) == []
 
 
 def _hrrrv5_noahmp(table_key="mpasphys_rrfs_44c0849"):

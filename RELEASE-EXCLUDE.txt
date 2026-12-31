@@ -602,3 +602,7 @@ docs/handoffs/SPECTRAL-VERIFICATION-FABLE-PROMPT.md
 docs/handoffs/SPECTRAL-VERIFICATION-FABLE.md
 docs/licence-audit-20261101.md
 docs/licence-audit-20261101/**
+
+# An unsent announcement and an internal goal note: kept off the public repository under these names.
+docs/public/ANNOUNCEMENT-DRAFT.md
+docs/dev/2.7-research-workspaces-goal.md

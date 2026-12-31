@@ -154,7 +154,8 @@ def column_max_adj(g: cp.ndarray, k: cp.ndarray, shape: Tuple[int, int]) -> cp.n
 
 def eval_composite_dbz_and_cotangent(model: Any, state_pad: Mapping[str, cp.ndarray], cot_pad: Dict[str, cp.ndarray],
                                      slot: Optional[CompositeSlotObs], w_echo: float, w_clear: float,
-                                     n0r_cnz: cp.ndarray, n0g_cnz: cp.ndarray, rhog_cnz: cp.ndarray) -> Tuple[float, float]:
+                                     n0r_cnz: cp.ndarray, n0g_cnz: cp.ndarray, rhog_cnz: cp.ndarray,
+                                     hail_cnz: Optional[cp.ndarray] = None) -> Tuple[float, float]:
     """(Jo echo, Jo no-echo) of one slot; adds the cotangent to ``cot_pad['scalars']`` (rain, snow, graupel) as the
     NEXRAD Z term does (temperature and density are frozen in the reflectivity's adjoint)."""
     from .compiled_hrrrv5_model import GAMMA, P0, RCP, RD, RVORD
@@ -180,7 +181,8 @@ def eval_composite_dbz_and_cotangent(model: Any, state_pad: Mapping[str, cp.ndar
     rho_c = cp.ascontiguousarray(rho_dry.T)
     t_c = cp.ascontiguousarray(temp.T)
     n0r, n0g, rhog = (cp.ascontiguousarray(a[ci]) for a in (n0r_cnz, n0g_cnz, rhog_cnz))
-    z3d, _, _, _ = tempo_refl_fwd_adj_s(sr, ss, sg, rho_c, t_c, n0r, n0g, rhog, None, z_floor=1.0)
+    hail = None if hail_cnz is None else cp.ascontiguousarray(hail_cnz[ci])       # as the NEXRAD Z term splits it off
+    z3d, _, _, _ = tempo_refl_fwd_adj_s(sr, ss, sg, rho_c, t_c, n0r, n0g, rhog, None, z_floor=1.0, hail_share=hail)
     z_mod, k = column_max_fwd(z3d, slot.level_mask)
 
     g = cp.zeros_like(z_mod)
@@ -195,7 +197,7 @@ def eval_composite_dbz_and_cotangent(model: Any, state_pad: Mapping[str, cp.ndar
         j_c, g_c = huber_loss_and_grad(z_mod, cp.zeros_like(z_mod), slot.inv_sigma, wt, HUBER_DELTA)
         g += g_c
     dz = column_max_adj(g, k, z3d.shape)
-    _, g_sr, g_ss, g_sg = tempo_refl_fwd_adj_s(sr, ss, sg, rho_c, t_c, n0r, n0g, rhog, dz, z_floor=1.0)
+    _, g_sr, g_ss, g_sg = tempo_refl_fwd_adj_s(sr, ss, sg, rho_c, t_c, n0r, n0g, rhog, dz, z_floor=1.0, hail_share=hail)
     cot_sc = cot_pad["scalars"]
     for i, (gs, s, q) in enumerate(zip((g_sr, g_ss, g_sg), (sr, ss, sg), raw)):
         # dJ/dq = (dJ/ds) / (2 s), zero where the q >= 0 clamp is active (the NEXRAD term's chain rule)

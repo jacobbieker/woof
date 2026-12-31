@@ -91,7 +91,7 @@ def test_resume_refusals_name_the_breakage(tmp_path):
         hc.plan_resume(tmp_path)
     with pytest.raises(ValueError, match="no checkpoint"):
         hc.plan_resume(make_run(tmp_path / "a", labels=()))
-    with pytest.raises(ValueError, match="no forecast-request.json"):
+    with pytest.raises(ValueError, match="no door-request.json"):
         hc.plan_resume(make_run(tmp_path / "b", request=False))
     with pytest.raises(ValueError, match="DA-cycling"):
         hc.plan_resume(make_run(tmp_path / "c", argv=ARGV + ["--da-analysis", "a.nc"]))
@@ -106,6 +106,16 @@ def test_resume_refusals_name_the_breakage(tmp_path):
         hc.plan_resume(taken, leg_out=taken / "leg")
     with pytest.raises(ValueError, match="not a hex checkpoint"):
         hc.plan_resume(make_run(tmp_path / "f"), tmp_path / "nothing.npz")
+
+
+def test_leave_to_go_on_from_another_build_is_this_commands_own(tmp_path):
+    """After an upgrade the old run's folder must still continue, but only where the user says so now."""
+    run = make_run(tmp_path / "run", argv=ARGV + ["--restart-other-build"])
+    flag = "--restart-other-build"
+    assert flag not in hc.plan_resume(run).argv and flag not in hc.plan_branch(run, tmp_path / "new").argv
+    assert hc.plan_resume(run, other_build=True).argv.count(flag) == 1
+    assert hc._parser("resume").parse_args([str(run), flag]).restart_other_build
+    assert hc._parser("branch").parse_args([str(run), "--outdir", "x", flag]).restart_other_build
 
 
 def test_branch_plan_changes_only_what_a_checkpoint_does_not_bind(tmp_path):
@@ -269,3 +279,19 @@ def test_resume_and_branch_reproduce_the_uninterrupted_frames_on_a_card(tmp_path
     receipt = json.loads((branched / hc.BRANCH_RECEIPT_NAME).read_text())
     assert receipt["parent"]["checkpoint"]["sha256"] == hc._sha256(hc.resolve_checkpoint(source).path)
     assert json.loads((branched / hc.RUN_RECEIPT_NAME).read_text())["status"] == "passed"
+
+
+def test_the_two_records_of_a_run_stand_side_by_side(tmp_path):
+    """THE BREAKAGE THIS PREVENTS (1.2.12): both were forecast-request.json; the default suite's runs were refused by
+    ``woof resume``, and on the column suites the same command given again did not go on."""
+    from woof.hex import forecast_resume as upstream
+    assert hc.REQUEST_NAME != upstream.REQUEST
+    theirs = {"schema": upstream.SCHEMA, "command": [*ARGV, "--restart-from", "x.pkl"], "folder": "/there",
+              "environment": {"WOOF_BACKEND": "cuda"}}
+    (tmp_path / upstream.REQUEST).write_text(json.dumps(theirs))
+    record = hc.read_request(tmp_path)          # a run that wrote theirs alone
+    assert (record["argv"], record["cwd"], record["backend"]) == (ARGV, "/there", "cuda")
+    ours = hc.write_request(tmp_path, ARGV)
+    assert json.loads((tmp_path / upstream.REQUEST).read_text()) == theirs and hc.read_request(tmp_path)["cwd"] != "/there"
+    ours.replace(tmp_path / upstream.REQUEST)   # a run of an earlier release
+    assert hc.read_request(tmp_path)["argv"] == ARGV

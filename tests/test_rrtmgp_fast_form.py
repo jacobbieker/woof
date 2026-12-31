@@ -90,6 +90,39 @@ def test_a_column_the_fast_solvers_cannot_compile_is_refused_by_name(monkeypatch
     check(cfg(256), p_top=5000.0)
 
 
+def test_a_deep_column_takes_the_ordinary_solvers_when_fast_is_only_the_default(monkeypatch):
+    """1.2.13 made the fast form the default: a 256-level default forecast passed the checks and
+    then stopped at its first radiation call with the refusal meant for the switch."""
+    from woof.core import rrtmg_fast, rrtmgp
+    from woof.physics_vertical_contract import MAX_RRTMGP_FAST_LAYERS as most
+    _clear(monkeypatch)
+    monkeypatch.setenv("WOOF_BACKEND", "cuda")
+    monkeypatch.setattr(rs, "requested_by", lambda env: rs.BY_DEFAULT)
+    monkeypatch.setattr(rrtmg_fast, "enabled", lambda *, rrtmgp=False: True)
+    for kind in ("longwave", "shortwave"):
+        assert rrtmgp._fast_solvers_take(most, kind)
+        assert not rrtmgp._fast_solvers_take(most + 1, kind)
+    monkeypatch.setenv("WOOF_BACKEND", "mlx")      # Metal's threadgroup memory ends sooner
+    assert rrtmgp._fast_solvers_take(127, "shortwave")
+    assert not rrtmgp._fast_solvers_take(128, "shortwave")
+    monkeypatch.setattr(rs, "requested_by", lambda env: env)     # by name: Metal answers itself
+    assert rrtmgp._fast_solvers_take(128, "shortwave")
+
+
+@pytest.mark.gpu
+def test_the_adapter_keeps_the_chunk_the_memory_estimate_prices(monkeypatch):
+    """The paired solvers hold per-g-point arrays; only the fused ones may take 50,000 columns."""
+    import cupy as cp
+    from datetime import datetime
+    from woof.config import DEFAULT_COLUMN_CHUNK
+    from woof.core import rrtmg_fast, rrtmgp
+    monkeypatch.delenv("WOOF_RRTMGP_COLUMN_CHUNK", raising=False)
+    monkeypatch.setattr(rrtmg_fast, "enabled", lambda *, rrtmgp=False: True)
+    adapter = rrtmgp.RRTMGPRadiation(datetime(2024, 6, 21, 18), cp.zeros((2, 2)), cp.zeros((2, 2)))
+    assert adapter.column_chunk == DEFAULT_COLUMN_CHUNK
+    assert rrtmgp._fused_column_chunk(adapter) == rrtmgp.FUSED_FAST_COLUMN_CHUNK
+
+
 @pytest.mark.gpu
 def test_the_fast_layer_bound_is_the_compilers(monkeypatch):
     from woof.physics_vertical_contract import (
