@@ -2525,11 +2525,12 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   absorption workers keep the column header in their workspace slot on
   Metal (`woof/backend/metal/workarounds.py`, the same operations), and
   a one-hour `arwen_mpas_column` forecast on x1.2562 with CAM runs on
-  Metal and on CUDA. Its words through the production radiation object
-  agree with CUDA's in strict numerics but for 943 of 1,306,236
-  (longwave heating where a column's heating cancels to under 1e-9 K/s;
-  at most 3e-17 K/s apart), and in the default numerics within 0.015
-  W/m2 and 0.015 K/day of CUDA's words without multiply-add contraction.
+  Metal and on CUDA. In the default numerics its words through the
+  production radiation object are within 0.015 W/m2 and 0.015 K/day of
+  CUDA's words without multiply-add contraction (0.08 W/m2 with it).
+  Strict numerics stays refused on Metal by name: an overcast sweep of
+  32,768 sun angles takes 40 to 65 W/m2 more surface shortwave there
+  than on CUDA, from the same cloud fraction and optical depths.
   SLUCM stops at the first step on both backends with
   WRF's own canopy error (see below). Slab and Pleim-Xiu, run on inits
   with their own soil levels (`option-matrix-summer-soil.json`), run

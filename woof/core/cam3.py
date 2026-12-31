@@ -35,6 +35,15 @@ class Cam3Radiation:
     publishes_cldfra=True
     def __init__(self,start_time,latitude_deg,longitude_deg,*,table_root=None,column_chunk=DEFAULT_WORKERS,icloud=1,longwave=True,shortwave=True):
         import cupy as cp
+        from woof import backend
+        from woof.numerics import is_strict
+        if backend.active()=='mlx' and is_strict():
+            # Fast numerics (the default) gives CUDA's words to 0.02 W/m2 on Metal.  Strict numerics does not:
+            # tests/test_cam_resonant_layer_gpu.py's overcast sweep under strict numerics takes 40 to 65 W/m2
+            # more surface shortwave on Metal than on CUDA (whose words are native WRF's), with the same cloud
+            # fraction and optical depths and clear-sky words; the cause is not found yet.
+            from woof.config import ConfigurationRefused
+            raise ConfigurationRefused('CAM radiation (ra_lw/ra_sw_physics=3) under strict numerics is refused on the Metal backend: its all-sky shortwave differs from native WRF there (up to 65 W/m2 at the surface); run it with the default numerics on Metal, or strict on CUDA')
         self.start_time=start_time;self.latitude_deg=cp.ascontiguousarray(cp.asarray(latitude_deg),dtype=cp.float32);self.longitude_deg=cp.ascontiguousarray(cp.asarray(longitude_deg),dtype=cp.float32)
         if self.latitude_deg.shape!=self.longitude_deg.shape:raise ValueError('CAM radiation geography must share one grid')
         self.longwave=bool(longwave);self.shortwave=bool(shortwave);self.publishes_olr=self.longwave
