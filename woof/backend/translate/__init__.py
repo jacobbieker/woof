@@ -4229,6 +4229,21 @@ class _Rewriter:
                 alias = "__woof_sref" if mark.spelling == "&" else "__woof_sptr"
                 self.edits.insert(start, f"{alias}<", rank=-30_000)
                 self.edits.replace(mark.extent.start.offset, mark.extent.end.offset, ", __WS> ")
+        # a method called on an object in device (or constant) memory -- a member of a plain struct
+        # there (RRFS NSSL's fast `s.gmoi.present()` on the parameters): a copy qualified for that space
+        held = self.spaces.this_spaces if self.spaces is not None else {}
+        for c in cursor.get_children():
+            if c.kind not in (K.CXX_METHOD, K.FUNCTION_TEMPLATE) or not c.is_definition():
+                continue
+            qualified = sorted(held.get(self.spaces._pattern_usr(c), ()))
+            if not qualified:
+                continue
+            at = self._method_qualifier_at(c)
+            if at is None:
+                self.refuse(c, f"cannot place an address-space qualifier on {c.spelling!r}")
+            start, end = self.span(c)
+            self.edits.region(start, end, lambda render, at=at, qualified=qualified: "\n".join(
+                [render([])] + [render([(at, -20_000, f" {space}")]) for space in qualified]))
         # S<...> inside the class: the same space (and a companion generic
         # struct named there: its data is this one's)
         names = set(getattr(self, "generic_structs", ())) | {cursor.spelling}
@@ -5350,6 +5365,19 @@ class _Rewriter:
         arguments have: it becomes ``auto`` (a generic lambda).  Overload
         resolution is unchanged -- a lambda has one call operator."""
         for parm in node.get_children():
+            if parm.kind.name == "PARM_DECL" and self.spaces is not None and self.spaces.generic_name(parm.type):
+                # a space-generic struct (RRFS NSSL's fast `[&](NsslArray<float, 3>& t)`): its type, space
+                # argument and all, is the argument's
+                toks = list(parm.get_tokens())
+                name = next((t for t in toks if t.spelling == parm.spelling), None)
+                if name is None or not toks:
+                    self.refuse(parm, f"cannot find the type of lambda parameter {parm.spelling!r}")
+                ref = _indirection_kind(parm.type) == "ref"
+                const = "const " if any(t.spelling == "const" for t in toks if t.extent.end.offset
+                                        <= name.extent.start.offset) else ""
+                self.edits.replace(toks[0].extent.start.offset, name.extent.start.offset,
+                                   f"thread {const}auto& " if ref else f"{const}auto ")
+                continue
             if parm.kind.name == "PARM_DECL" and _indirection_kind(parm.type) == "ref":
                 # `[&](int j, float& out)`: the caller's locals (EEPS's row
                 # and interface lambdas write their results through them)

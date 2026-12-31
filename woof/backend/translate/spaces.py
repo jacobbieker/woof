@@ -719,6 +719,36 @@ class SpaceAnalysis:
             found = by_arity([f for f in self.by_name.get(ref.spelling, []) if f.template])
         return found
 
+    def _member_fitting(self, call) -> list:
+        """The methods a dependent member call may name: by name and argument count."""
+        kids = list(call.get_children())
+        if not kids or kids[0].kind.name != "MEMBER_REF_EXPR":
+            return []
+        callee = kids[0]
+        named = [c.spelling for c in callee.get_children() if c.kind.name == "OVERLOADED_DECL_REF"]
+        words = [t.spelling for t in callee.get_tokens() if t.kind.name == "IDENTIFIER"]
+        name = callee.spelling or (named[0] if named else words[-1] if words else "")
+        nargs = len(list(call.get_arguments())) or (len(kids) - 1)
+        fitting = []
+        if "_generic_methods" not in self.__dict__:
+            # a space-generic struct's methods are templated on the space, not collected (collect)
+            self._generic_methods = {}
+            for c in self.rw.tu.cursor.walk_preorder():
+                if c.kind.name == "CLASS_TEMPLATE" and c.spelling in self.generic and c.is_definition():
+                    for m in c.get_children():
+                        if m.kind.name in ("CXX_METHOD", "FUNCTION_TEMPLATE"):
+                            self._generic_methods.setdefault(m.spelling, []).append(
+                                FnInfo(cursor=m, name=m.spelling, slots=[], returns=None, template=False))
+        for info in self.by_name.get(name, []) + self._generic_methods.get(name, []):
+            parent = info.cursor.semantic_parent
+            if parent is None or parent.kind.name not in ("STRUCT_DECL", "CLASS_DECL", "CLASS_TEMPLATE"):
+                continue
+            params = [c for c in info.cursor.get_children() if c.kind.name == "PARM_DECL"]
+            required = sum(1 for c in params if not any(t.spelling == "=" for t in c.get_tokens()))
+            if required <= nargs <= len(params):
+                fitting.append(info)
+        return fitting
+
     def resolve_call(self, call) -> FnInfo | None:
         """The function a CALL_EXPR calls.  A call that depends on template
         parameters has no resolved declaration; then the callee expression's
@@ -1825,13 +1855,16 @@ class SpaceAnalysis:
                and info.cursor.semantic_parent.get_usr() in names]
         return ops[0] if ops else None
 
-    def _record_this_space(self, node, env):
+    def _record_this_space(self, node, env, ref=None):
         """A member call on an object in device/constant/threadgroup memory
-        needs a method overload qualified for that space."""
-        ref = node.referenced
-        if ref is None or ref.kind.name not in ("CXX_METHOD", "CONVERSION_FUNCTION"):
+        needs a method overload qualified for that space.  (``ref``: the method a
+        dependent call names, resolve_call's.)"""
+        ref = ref if ref is not None else node.referenced
+        if ref is None or ref.kind.name not in ("CXX_METHOD", "CONVERSION_FUNCTION", "FUNCTION_TEMPLATE") \
+                or (ref.kind.name == "FUNCTION_TEMPLATE" and ref.semantic_parent is not None
+                    and ref.semantic_parent.kind.name not in ("STRUCT_DECL", "CLASS_DECL", "CLASS_TEMPLATE")):
             return
-        if self._generic_method(ref):
+        if self._generic_method(ref) and not self._generic_object_held(node):
             return
         kids = list(node.get_children())
         if not kids:
@@ -1850,6 +1883,25 @@ class SpaceAnalysis:
             space = self.space(obj, env, lvalue=True)
         if space in (DEVICE, CONSTANT, THREADGROUP):
             self.this_spaces.setdefault(self._pattern_usr(ref), set()).add(space)
+
+    def _generic_object_held(self, node) -> bool:
+        """A space-generic struct's method called on an object a plain struct holds or a reference
+        names, not a local the struct's own space rides on (RRFS NSSL's fast shadows read
+        ``d.present()`` on a member of the parameters in device memory)."""
+        kids = list(node.get_children())
+        obj = kids[0] if kids else None
+        if obj is None or obj.kind.name != "MEMBER_REF_EXPR":
+            return False
+        inner = [c for c in obj.get_children() if c.kind.name not in ("TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")]
+        if not inner:
+            return False
+        o = inner[0]
+        while o.kind.name in _PASS_THROUGH and list(o.get_children()):
+            o = list(o.get_children())[-1]
+        if o.kind.name == "MEMBER_REF_EXPR":
+            return self.generic_field(o) is not None
+        d = o.referenced if o.kind.name == "DECL_REF_EXPR" else None
+        return d is not None and _indirection(d.type) == "ref"
 
     def _pattern_usr(self, ref) -> str:
         """A member of a class template specialization (``FArray<float>::
@@ -1937,6 +1989,11 @@ class SpaceAnalysis:
         self._last_fitting = []
         info = self.resolve_call(node)
         overloads = self._last_fitting
+        if node.referenced is None:
+            # a dependent member call: the space of its object for the method it names, or for each
+            # method that fits (`d.present()` on a template's `const D& d`)
+            for method in ([info] if info is not None else self._member_fitting(node)):
+                self._record_this_space(node, env, method.cursor)
         if info is None and len(overloads) > 1 \
                 and all(ind == "ref" for o in overloads for _, _, ind in o.slots):
             # a dependent call that overload resolution settles only at the
