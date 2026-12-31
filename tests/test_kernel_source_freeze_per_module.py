@@ -1757,7 +1757,7 @@ BASELINE_PINNED: dict[str, str] = {
     'etanew': '0c4f7bd1f3f0e055b127ef730562798546a5cfaba1bef52cd091db8926f18dc3',
     'idealscmsfclay': '52bc878fab77015d31c79d1c1be7b0af3ee32b9885323f5d7214358c3ee927d6',
     # The experimental physics options (cloud_shadow_3d, pbl3d_opt, p3_wet_ice_refl), opt-in.
-    'cloud_shadow3d': '0ae7e611c9e5e5868db19fceeaa06acffde5a0e5a9d8f24178ea1605bc8d769b',
+    'cloud_shadow3d': '1a28a5015bb0865e075cd9b9ca695de7b9f44743329003c61ea8e09fc66d5cec',
     'pbl3d': '9f07fe893fc21a5f75b531edb42d0f9ac89d976b73ef6afbe512fa23e9eb5eb7',
     'p3_wet_ice': '968245aa500f168cf6b1061859f4e56ec5d134ff71db90597cce68ec3ed8846e',
     # r290 exact-chain intake: source identity, numerical gates separate.
