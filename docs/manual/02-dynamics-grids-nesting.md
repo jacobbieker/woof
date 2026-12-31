@@ -7,7 +7,7 @@ Runge-Kutta outer integration wrapping split-explicit acoustic steps
 (forward-backward horizontal, implicit vertical, recoupled to the large step), on a
 hybrid terrain-following dry-mass vertical coordinate, FP32 on CUDA
 [README.md, current release scope]. The RK stage table is a
-config-visible knob (`rk_ord`, default 3) [docs/public/CONFIGURATION.md:1526].
+config-visible knob (`rk_ord`, default 3) [docs/public/CONFIGURATION.md:1603].
 
 Advection is WRF's stencils. The horizontal order is WRF's: `h_sca_adv_order` for
 scalars, theta, TKE and w and `h_mom_adv_order` for u and v each take 0, 2, 3, 4,

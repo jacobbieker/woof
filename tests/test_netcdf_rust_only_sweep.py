@@ -244,6 +244,7 @@ _OPEN_FINDINGS: dict[str, str] = {
     "woof/da/var/radiance.py": "reads WRF surface fields for radiance assimilation with netCDF4",
     "woof/chem_user_inventory.py": "reads the user emission inventory from in-memory bytes with netCDF4 (the bridge takes a path)",
     "woof/chem_gocart_bg.py": "reads the GOCART background file on the WRF levels with netCDF4",
+    "woof/core/chem_megan.py": "reads MEGAN's wrfbiochemi_d<nn> input fields (bio_emiss_opt = 3) with netCDF4",
     "woof/ensemble/training.py": "reads ensemble product frames and a domain's grid file with netCDF4 for the training archive",
     "woof/globe/ocean_dyn/grid.py": "reads the rows it needs of the ETOPO elevation file with netCDF4",
     "woof/ensemble/calibration.py": "reads ensemble member fields and tree files with netCDF4 for the calibration statistics",
