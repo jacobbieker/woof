@@ -412,6 +412,8 @@ _DOMAIN_RUN_OVERRIDES = (
     "obstacle_relax_factor", "obstacle_drag_coefficient", "obstacle_wall_z0",
     "obstacle_heat_opt", "obstacle_wall_temperature",
     "obstacle_roof_temperature",
+    # Which scheme carries a domain's buildings depends on its own spacing.
+    "urban_scale_opt", "urban_scale_dx_m",
     "kf_edrates",
     "maxiens", "maxens", "maxens2", "maxens3", "ensdim", "cu_diag", "convtrans_avglen_m",
     # The SAS-family keys, on the Grell keys' terms (tree_runs_sas below):
@@ -6899,7 +6901,7 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
     # do_avgflx_em, and WRF-Solar EPS and MAD-WRF.  Moved, each
     # stays and binds.
     from woof.config import (MULTI_PERTURB_ALL_RUN_DEFAULTS, OBSTACLE_HEAT_RUN_DEFAULTS,
-                             OBSTACLE_RUN_DEFAULTS)
+                             OBSTACLE_RUN_DEFAULTS, URBAN_SCALE_RUN_DEFAULTS)
     for name, default in (("rrtmg_spectral_output", "none"),
                           ("radtran_wavelengths", ()),
                           ("radtran_interval_s", 3600.0),
@@ -6956,7 +6958,8 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
                           ("temf_calm_exchange_floor", False),
                           ("morrison_aero_vapour_limit", False),
                           *OBSTACLE_RUN_DEFAULTS.items(),
-                          *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
+                          *OBSTACLE_HEAT_RUN_DEFAULTS.items(),
+                          *URBAN_SCALE_RUN_DEFAULTS.items()):
         value = run_document.get(name, default)
         if isinstance(value, list):
             value = tuple(value)

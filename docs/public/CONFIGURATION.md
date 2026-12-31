@@ -454,7 +454,7 @@ mass and its transported number concentration. The default is `false`.
 At 320 m the effect varied by storm. In the second trial both 1 km
 reflectivity power scores moved farther from the WRF values.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 515,
+**Which keys a `[[domain]]` table may override.** Exactly these 517,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -496,6 +496,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     urban_param_file  obstacle_opt  obstacle_file  obstacle_solid_fraction
     obstacle_relax_factor  obstacle_drag_coefficient  obstacle_wall_z0
     obstacle_heat_opt  obstacle_wall_temperature  obstacle_roof_temperature
+    urban_scale_opt  urban_scale_dx_m
     kf_edrates  maxiens  maxens  maxens2  maxens3  ensdim  cu_diag
     convtrans_avglen_m  sas_pgcon  nsas_dx_factor  shalconv  radt  radt_minutes
     bldt  grav_settling  ra_physics  ra_lw_physics  ra_sw_physics  ra_rrtmg_variant
@@ -1484,6 +1485,25 @@ coefficient) on facades, `flux_flat` (Louis) on roofs, added to the theta
 tendency of the air cell beside each surface. The option needs
 `obstacle_opt = 1` or `2`, and a temperature without it is refused. Off, or with
 no buildings, no heat code runs. See [BUILDINGS.md](BUILDINGS.md).
+
+`urban_scale_opt` (default `0`, woof's own, per domain) gives each domain's
+buildings to exactly one scheme per column, so nothing is counted twice when
+`sf_urban_physics` runs on a tree with LES nests. It needs
+`sf_urban_physics = 1`, `2` or `3`. The values are:
+
+- `1` is the per-domain rule. A domain whose larger spacing is above
+  `urban_scale_dx_m` (default 500 m, at most 500, set only with option 1)
+  must name its product in `urban_param_file` and run no obstacles. A
+  domain at or below it must run `obstacle_opt = 1` or `2` with
+  `obstacle_file` and no `urban_param_file`, and the canopy scheme gets
+  `FRC_URB2D = 0` on every column where that product has a building.
+- `2` runs the two halves of one grey-zone split (`woof buildings
+  --split-resolved`): the resolved product in `obstacle_file` and the
+  sub-grid product in `urban_param_file`. Their pair id must match. Columns
+  whose buildings are all resolved get `FRC_URB2D = 0`, and the rest keep
+  their sub-grid buildings.
+
+Off, no new code runs. See [BUILDINGS.md](BUILDINGS.md).
 
 The eleven numerics from `diff_6th_slopeopt` through `tke_budget` are
 per domain because WRF declares every one of them `max_domains` and the

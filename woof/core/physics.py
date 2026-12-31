@@ -9493,6 +9493,11 @@ def _attach_urban(driver: PhysicsDriver, state: DomainState,
     urban = init_urban_state(cfg, params, categories, f,
                              nz=int(state.p.shape[0]), frc_urb2d=frc_urb2d,
                              module=module, morphology=morphology)
+    if getattr(cfg, "urban_scale_opt", 0):
+        # One building map at every scale: no urban fraction where the
+        # resolved obstacles carry the column's buildings.
+        from woof.core.urban_scale import clear_canopy
+        clear_canopy(urban, cfg)
     if morphology is not None:
         # The bytes the state came from, for the checkpoint identity.
         urban.urban_param_sha256 = loaded.sha256

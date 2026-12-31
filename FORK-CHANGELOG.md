@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `urban_scale_opt` (per domain, opt-in): one building map at every scale. `1` is a per-domain rule: above
+  `urban_scale_dx_m` (default and maximum 500 m) a domain's buildings belong to the canopy scheme alone
+  (`urban_param_file`, no obstacles). At or below it they belong to the obstacles alone, and the canopy scheme gets
+  `FRC_URB2D = 0` on every column where the obstacle product has a building. `2` runs both halves of one
+  `woof buildings --split-resolved` pair on a domain, with `FRC_URB2D = 0` where every building is resolved and
+  the sub-grid morphology elsewhere. Pair ids and roles are checked. Both limits equal the single-scheme runs word
+  for word (`tests/test_urban_scale.py`, CUDA and Metal). Off, no new code runs.
 - `woof buildings --split-resolved N --subgrid-output NC` (opt-in): one building map for the grey zone. The
   product is split building by building (edge-joined blocks of building pixels). Blocks at least N grid spacings
   across go to `--output` (`obstacle_file`), and the rest go to `--subgrid-output` (`urban_param_file`). Each

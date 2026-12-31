@@ -412,6 +412,7 @@ out; `woof domain` and the physics profiles write values of their own.
 | `fire_diurnal_profile` | "solar" | [FORK.md](FORK.md) |
 | `bio_emiss_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `bioemdt` | 0 | [FORK.md](FORK.md) |
+| `bio_emiss_input` | empty | [FORK.md](FORK.md) |
 | `conv_tr_wetscav` | 1 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `conv_tr_aqchem` | 1 | [FORK.md](FORK.md) |
 | `dust_schme` | 2 | [CONFIGURATION.md](CONFIGURATION.md) |
@@ -991,3 +992,7 @@ out; `woof domain` and the physics profiles write values of their own.
 | `gf_thin_layer_downdraft` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `temf_calm_exchange_floor` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `morrison_aero_vapour_limit` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `eclipse_dims_every_shortwave` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `kf_convective_snow_ratio` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `urban_scale_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `urban_scale_dx_m` | 500 | [CONFIGURATION.md](CONFIGURATION.md) |
