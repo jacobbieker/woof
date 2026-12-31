@@ -6419,7 +6419,7 @@
    },
    {
     "file": "woof/ad/regional/warm.py",
-    "sha256": "caf44d31de0220f0406abb32a5a34aa9dbb87e0268f34818bc4b7847886b2454"
+    "sha256": "88435823961598f8fdc30d39604100025a61947d1b2b92a85ffc52ed35aa5055"
    },
    {
     "file": "woof/ad/samf_host_probe.py",
@@ -6867,7 +6867,7 @@
    },
    {
     "file": "woof/core/physics.py",
-    "sha256": "776d8a8e5488a17a602e92bee5028f1fe54af2dd7813cc5606f3ca0e51322841"
+    "sha256": "1b288457b345cdcd129998c1510f18c5f418b90b9e897da3b38f649acc5a3379"
    },
    {
     "file": "woof/core/physics_fast.py",
