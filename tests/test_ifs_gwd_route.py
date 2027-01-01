@@ -130,3 +130,53 @@ def test_the_drag_moves_the_pbl_momentum_rates_on_the_forecast_driver(monkeypatc
         if name.startswith("rate") or name in ("ust", "hfx", "pblh"):
             continue
         assert np.array_equal(on[name], off[name]), name     # the drag touches momentum only
+
+
+def test_ifs_spp_refuses_by_name():
+    from woof.config import ConfigurationRefused, validate_ifs_gwd_config
+    validate_ifs_gwd_config(_cfg(ifs_gwd=1, ifs_spp="HSDT", ifs_spp_seed=7))
+    with pytest.raises(ConfigurationRefused, match="ifs_gwd = 1"):
+        validate_ifs_gwd_config(_cfg(ifs_spp="HSDT"))
+    with pytest.raises(ConfigurationRefused, match="no IFS SPP parameter"):
+        validate_ifs_gwd_config(_cfg(ifs_gwd=1, ifs_spp="NOPE"))
+    with pytest.raises(ConfigurationRefused, match="no WOOF scheme takes"):
+        validate_ifs_gwd_config(_cfg(ifs_gwd=1, ifs_spp="ENTRORG"))
+    with pytest.raises(ConfigurationRefused, match="64-bit"):
+        validate_ifs_gwd_config(_cfg(ifs_gwd=1, ifs_spp="HSDT", ifs_spp_seed=-1))
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_ifs_spp_pattern_starts_stationary_and_repeats_by_seed():
+    import cupy as cp
+    from woof.ensemble import ifs_spp
+    def draws(seed, n=3):
+        p = ifs_spp.IfsSppPattern("HSDT", (64, 64), dx=50e3, dy=50e3, dt=600.0, seed=seed)
+        return [cp.asnumpy(p.advance()) for _ in range(n)]
+    a, b, c = draws(1), draws(1), draws(2)
+    assert all(np.array_equal(x, y) for x, y in zip(a, b)) and not np.array_equal(a[0], c[0])
+    # a stationary first draw: the ensemble of seeds has about unit variance at once, not WRF's zero start
+    var = np.mean([draws(s, 1)[0].var() + draws(s, 1)[0].mean() ** 2 for s in range(12)])
+    assert 0.4 < var < 2.0, var
+    # 72 h decorrelation: consecutive 10 min draws nearly equal
+    assert np.corrcoef(a[0].ravel(), a[1].ravel())[0, 1] > 0.99
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_hsdt_perturbs_the_drag_on_the_forecast_driver(monkeypatch):
+    import test_suite_physics_fast_columns_gpu as harness
+    from fast_form_columns import NX, NY
+    rng = np.random.default_rng(4)
+    statics = {"HGT_M": np.float32(rng.uniform(0, 1500, (NY, NX))),
+               "IFS_HSTD": np.full((NY, NX), 300.0), "IFS_GAMMA": rng.uniform(0.1, 1.0, (NY, NX)),
+               "IFS_THETA": rng.uniform(-1.5, 1.5, (NY, NX)), "IFS_SIG": rng.uniform(0.005, 0.05, (NY, NX))}
+    monkeypatch.setattr(harness, "_relief", lambda cfg: {"terrain_drag_static": statics})
+    options = {"bl_pbl_physics": 1, "sf_surface_physics": 2, "sf_sfclay_physics": 1, "ifs_gwd": 1}
+    plain = harness.run(options)
+    one = harness.run({**options, "ifs_spp": "HSDT", "ifs_spp_seed": 3})
+    again = harness.run({**options, "ifs_spp": "HSDT", "ifs_spp_seed": 3})
+    other = harness.run({**options, "ifs_spp": "HSDT", "ifs_spp_seed": 4})
+    assert np.array_equal(one["rate ru"], again["rate ru"])
+    assert not np.array_equal(one["rate ru"], plain["rate ru"]) and not np.array_equal(one["rate ru"], other["rate ru"])
+    assert np.all(np.isfinite(one["rate ru"]))

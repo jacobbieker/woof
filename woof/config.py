@@ -3587,6 +3587,11 @@ class RunConfig:
     # Warner-McIntyre-Scinocca non-orographic scheme (GWDRAG_WMS, at its own step, tendencies held between calls)
     # from the IFS subgrid-orography statics (woof.static.ifs_sso).  0 (default) is every earlier run.
     ifs_gwd: int = _config_field(default=0, kw_only=True)
+    # IFS SPP (woof.ensemble.ifs_spp), opt-in: comma-separated IFS SPP labels whose WOOF consumer is on (so far
+    # "HSDT", the IFS orographic drag's subgrid standard deviation, with ifs_gwd = 1), each multiplied column by
+    # column by exp(mu + xmag psi) from its own pattern seeded by ifs_spp_seed.  "" (default) is every earlier run.
+    ifs_spp: str = _config_field(default="", kw_only=True)
+    ifs_spp_seed: int = _config_field(default=0, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -13293,6 +13298,19 @@ def validate_ifs_gwd_config(cfg) -> None:
     if value not in (0, 1):
         raise ConfigurationRefused(f"ifs_gwd must be 0 (off) or 1 (the IFS orographic and non-orographic drag); "
                                    f"got {value}")
+    spp = str(getattr(cfg, "ifs_spp", "") or "")
+    if spp:
+        from woof.ensemble import ifs_spp as _ifs_spp
+        try:
+            names = _ifs_spp.labels(spp)
+        except ValueError as error:
+            raise ConfigurationRefused(str(error)) from None
+        if "HSDT" in names and not value:
+            raise ConfigurationRefused("ifs_spp = 'HSDT' perturbs the IFS orographic drag's subgrid standard "
+                                       "deviation, which runs only with ifs_gwd = 1")
+    seed = getattr(cfg, "ifs_spp_seed", 0)
+    if type(seed) is not int or not 0 <= seed < (1 << 64):
+        raise ConfigurationRefused(f"ifs_spp_seed must be an unsigned 64-bit integer; got {seed!r}")
     if value and int(getattr(cfg, "gwd_opt", 0) or 0):
         raise ConfigurationRefused(
             f"ifs_gwd = 1 with gwd_opt = {int(cfg.gwd_opt)}: both drag the subgrid orography, so the run would apply "
