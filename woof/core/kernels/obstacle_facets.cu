@@ -29,8 +29,10 @@
 //   (c_i/dt + sum g) d_i - g d_(i-1) - g d_(i+1) = r_i
 // c_i = C h per node (C h / 2 at both surfaces), g = k / h, r_i the explicit
 // conduction plus the surface terms: at the skin
-//   q_sw + hflux + eps (lw_in - sigma T0^4),  the emission linearised
-//   implicitly (4 eps sigma T0^3 on the diagonal);
+//   q_sw + hflux + eps (lw_in - v sigma T0^4),  the emission linearised
+//   implicitly (4 eps v sigma T0^3 on the diagonal), v = lw_view the
+//   facet's view of the sky and ground (the rest of its hemisphere is other
+//   walls, taken at its own temperature, so that exchange nets to zero);
 // at the inside surface h_in (T_in - T_nl), implicit.  Summing the rows
 // telescopes the conduction away, so sum c_i d_i = dt (q_surf + q_inside)
 // with q_surf and q_inside the fluxes written out: the slab stores exactly
@@ -123,7 +125,7 @@ extern "C" __global__ void obstacle_facet_step(
     int nface, int nn, float dt, float t_in,
     const float *thick, const float *cond, const float *heatcap,
     const float *emis, const float *h_in, const float *q_sw,
-    const float *lw_in, int lw_on, const float *hflux,
+    const float *lw_in, const float *lw_view, int lw_on, const float *hflux,
     float *t_hi, float *t_lo, float *work_c, float *work_d,
     float *q_surf, float *q_inside) {
     int f = blockDim.x * blockIdx.x + threadIdx.x;
@@ -142,9 +144,10 @@ extern "C" __global__ void obstacle_facet_step(
     float lin = 0.0f;
     if (lw_on) {
         float t3 = __fmul_rn(__fmul_rn(t0, t0), t0);
-        float emit = __fmul_rn(__fmul_rn(OBF_SIGMA, t3), t0);
+        float sv = __fmul_rn(OBF_SIGMA, lw_view[f]);
+        float emit = __fmul_rn(__fmul_rn(sv, t3), t0);
         source = __fadd_rn(source, __fmul_rn(emis[f], __fsub_rn(lw_in[f], emit)));
-        lin = __fmul_rn(__fmul_rn(4.0f, __fmul_rn(emis[f], OBF_SIGMA)), t3);
+        lin = __fmul_rn(__fmul_rn(4.0f, __fmul_rn(emis[f], sv)), t3);
     }
     float hin = h_in[f];
     float inside = __fmul_rn(hin, __fsub_rn(__fsub_rn(t_in, hi[nl]), lo[nl]));
@@ -182,4 +185,98 @@ extern "C" __global__ void obstacle_facet_step(
     }
     q_surf[f] = __fsub_rn(source, __fmul_rn(lin, d0));
     q_inside[f] = __fsub_rn(inside, __fmul_rn(hin, dl));
+}
+
+// ---- Rays on the obstacle mask (the facets' shading and view factors) ----
+//
+// obf_march walks a ray from (x, y, z) (m from the domain's corner, z above
+// ground) along the unit direction d in steps of ds over the solid mask
+// (nz, ny, nx; the base-state level heights zw (nz + 1, ny, nx) above
+// ground) and returns 0 when it leaves to the sky (above ztop, the tallest
+// solid layer's top), 1 when it reaches the ground and 2 when it enters a
+// solid cell.  A periodic axis wraps.  Beyond an open side (or after
+// max_steps) the ground is taken flat and bare: a falling ray reaches it
+// (1), any other ray the sky (0).  Every operation rounds to nearest, no contraction.
+__device__ int obf_march(float x, float y, float z, float dxr, float dyr,
+                         float dzr, int nx, int ny, int nz, float dx,
+                         float dy, float ds, float ztop, int max_steps,
+                         int periodic_x, int periodic_y,
+                         const unsigned char *solid, const float *zw) {
+    float lx = __fmul_rn(dx, (float)nx), ly = __fmul_rn(dy, (float)ny);
+    int k = 0;
+    for (int s = 1; s <= max_steps; ++s) {
+        float t = __fmul_rn(ds, (float)s);
+        float px = __fadd_rn(x, __fmul_rn(t, dxr));
+        float py = __fadd_rn(y, __fmul_rn(t, dyr));
+        float pz = __fadd_rn(z, __fmul_rn(t, dzr));
+        if (pz < 0.0f) return 1;
+        if (pz >= ztop) return 0;
+        if (periodic_x) px = __fsub_rn(px, __fmul_rn(lx, floorf(__fdiv_rn(px, lx))));
+        if (periodic_y) py = __fsub_rn(py, __fmul_rn(ly, floorf(__fdiv_rn(py, ly))));
+        int i = (int)floorf(__fdiv_rn(px, dx));
+        int j = (int)floorf(__fdiv_rn(py, dy));
+        if (i < 0 || i >= nx) {
+            if (!periodic_x) return dzr < 0.0f ? 1 : 0;
+            i = min(max(i, 0), nx - 1);
+        }
+        if (j < 0 || j >= ny) {
+            if (!periodic_y) return dzr < 0.0f ? 1 : 0;
+            j = min(max(j, 0), ny - 1);
+        }
+        int col = j * nx + i;
+        int plane = nx * ny;
+        if (k > nz - 1) k = nz - 1;
+        while (k > 0 && pz < zw[k * plane + col]) --k;
+        while (k < nz - 1 && pz >= zw[(k + 1) * plane + col]) ++k;
+        if (solid[k * plane + col]) return 2;
+    }
+    return dzr < 0.0f ? 1 : 0;
+}
+
+// One thread per (facet, direction): dirs (5, ndir, 3) per slot, in the
+// grid frame; code[f * ndir + d] = obf_march's answer.
+extern "C" __global__ void obstacle_facet_rays(
+    int nface, int ndir, int nx, int ny, int nz, float dx, float dy,
+    float ds, float ztop, int max_steps, int periodic_x, int periodic_y,
+    const float *origin, const int *slot, const float *dirs,
+    const unsigned char *solid, const float *zw, unsigned char *code) {
+    int t = blockDim.x * blockIdx.x + threadIdx.x;
+    if (t >= nface * ndir) return;
+    int f = t / ndir, d = t - f * ndir;
+    const float *v = dirs + (slot[f] * ndir + d) * 3;
+    code[t] = (unsigned char)obf_march(
+        origin[3 * f], origin[3 * f + 1], origin[3 * f + 2], v[0], v[1],
+        v[2], nx, ny, nz, dx, dy, ds, ztop, max_steps, periodic_x,
+        periodic_y, solid, zw);
+}
+
+// The absorbed shortwave of every facet (W m-2), one thread per facet:
+//   (1 - albedo) (dni cos_i lit + dif f_sky + alb_g (dir_h + dif) f_ground)
+// with the sun's unit vector sun (grid frame, up > 0), dni = dir_h / sun_up,
+// cos_i = n . sun, lit from a ray towards the sun.  dir_h, dif and alb_g are
+// per column (the column of the facet's air cell).
+extern "C" __global__ void obstacle_facet_sun(
+    int nface, int nx, int ny, int nz, float dx, float dy, float ds,
+    float ztop, int max_steps, int periodic_x, int periodic_y,
+    float sx, float sy, float sz, const float *origin, const int *slot,
+    const int *column, const float *albedo, const float *f_sky,
+    const float *f_ground, const float *dir_h, const float *dif,
+    const float *alb_g, const unsigned char *solid, const float *zw,
+    float *q_sw, unsigned char *lit_out) {
+    int f = blockDim.x * blockIdx.x + threadIdx.x;
+    if (f >= nface) return;
+    int s = slot[f];
+    float cosi = s == 0 ? sx : s == 1 ? -sx : s == 2 ? sy : s == 3 ? -sy : sz;
+    int lit = 0;
+    if (sz > 0.0f && cosi > 0.0f)
+        lit = obf_march(origin[3 * f], origin[3 * f + 1], origin[3 * f + 2],
+                        sx, sy, sz, nx, ny, nz, dx, dy, ds, ztop, max_steps,
+                        periodic_x, periodic_y, solid, zw) == 0;
+    int c = column[f];
+    float beam = 0.0f;
+    if (lit) beam = __fmul_rn(__fdiv_rn(dir_h[c], sz), cosi);
+    float sky = __fmul_rn(dif[c], f_sky[f]);
+    float ground = __fmul_rn(__fmul_rn(alb_g[c], __fadd_rn(dir_h[c], dif[c])), f_ground[f]);
+    q_sw[f] = __fmul_rn(__fsub_rn(1.0f, albedo[f]), __fadd_rn(__fadd_rn(beam, sky), ground));
+    if (lit_out) lit_out[f] = (unsigned char)lit;
 }

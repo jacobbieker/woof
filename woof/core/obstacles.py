@@ -442,7 +442,10 @@ def attach(state, cfg, morph=None) -> ObstacleFaces | None:
             # obstacle_heat_opt = 2: the surfaces are facets with live
             # temperatures (woof.core.obstacle_facets).
             from woof.core import obstacle_facets
-            facets = obstacle_facets.attach(state, cfg, state._obstacle_heat)
+            _, solid, _ = _solid_cells(morph, z_w, cfg, _boundary_ring(cfg))
+            facets = obstacle_facets.attach(
+                state, cfg, state._obstacle_heat, z_w=z_w, solid=solid,
+                periodic=(periodic_x, periodic_y))
             if facets is not None:
                 receipt["facets"] = facets.receipt
     cat = lambda n: cp.asarray(np.concatenate([fu[n], fv[n], fw[n]]))

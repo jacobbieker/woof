@@ -431,7 +431,8 @@ def facet_storage(state) -> np.ndarray:
 
 def run_facets(*, minutes: float = 1.0, heat: str = "leeward",
                delta_t: float = 10.0, rows: int = 4,
-               material: str = "concrete", indoor: float = 300.0) -> dict:
+               material: str = "concrete", indoor: float = 300.0,
+               sun: dict | None = None, longwave: dict | None = None) -> dict:
     """The heated canyon under the facet energy balance (obstacle_heat_opt
     = 2): every facet starts at the air beside it, the ``heat`` ones
     ``delta_t`` K warmer, and the slabs then evolve.  Returns the budgets:
@@ -441,7 +442,11 @@ def run_facets(*, minutes: float = 1.0, heat: str = "leeward",
     (sum dt (q_surf + q_inside) A); ``exchange_closure`` the air's real
     heat gain over the heat the facets' outside surfaces gave up; with
     ``wall_flux_w_m2`` the heated facets' mean flux into the air over the
-    run and ``skin_drop_k`` their mean skin cooling."""
+    run and ``skin_drop_k`` their mean skin cooling.  ``sun`` prescribes the
+    shortwave (``Facets.sun_override``) and ``longwave`` the longwave
+    (``Facets.lw_override``); ``absorbed_sw_j`` is then the heat
+    the facets absorbed, and ``lit_fraction`` the share of facets in the
+    beam at the end."""
     import dataclasses
 
     import cupy as cp
@@ -457,6 +462,9 @@ def run_facets(*, minutes: float = 1.0, heat: str = "leeward",
     state = build(cfg)
     exner = facet_start(state, heat, delta_t)
     facets = state._obstacle_facets
+    facets.sun_override = sun
+    facets.lw_override = longwave
+    absorbed = 0.0
     n_cell, n_slot = np.nonzero(facets.slot_face >= 0)
     face = facets.slot_face[n_cell, n_slot]
     cell_exner = np.zeros(facets.count)
@@ -483,6 +491,8 @@ def run_facets(*, minutes: float = 1.0, heat: str = "leeward",
         surface_theta += cfg.dt * float((-hflux / cell_exner * area).sum()) / per_row
         surface_real += cfg.dt * float((-hflux * area).sum()) / per_row
         taken += cfg.dt * float((q * area).sum()) / per_row
+        absorbed += cfg.dt * float((cp.asnumpy(d["q_sw"]).astype(np.float64)
+                                    * area).sum()) / per_row
         flux_sum += float(-hflux[heated].mean())
     air = c.CP * (_theta_content(state, cfg) - content0)
     stored = float(((facet_storage(state) - storage0) * area).sum()) / per_row
@@ -498,6 +508,9 @@ def run_facets(*, minutes: float = 1.0, heat: str = "leeward",
                           if surface_real else float("nan")),
         wall_flux_w_m2=flux_sum / max(n_total, 1),
         skin_drop_k=float((skin0 - skin)[heated].mean()),
+        absorbed_sw_j=absorbed,
+        lit_fraction=(float(cp.asnumpy(facets.lit).mean())
+                      if getattr(facets, "lit", None) is not None else 0.0),
         receipt=state._obstacles_receipt.get("facets"))
 
 
