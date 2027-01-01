@@ -92,7 +92,17 @@ def setup_counts(kernel: Path = KERNEL) -> tuple[int, int, int]:
 
 def module_bytes(kernel: Path = KERNEL) -> int:
     """sizeof the unit's module struct (MosaicModule, CbmzModule): its members in order, C's natural alignment."""
+    return _layout(kernel)[0]
+
+
+def module_members(kernel: Path = KERNEL) -> dict:
+    """``{member: (byte offset, dtype, count)}`` of the unit's module struct (the layout :func:`module_bytes` sizes)."""
+    return _layout(kernel)[1]
+
+
+def _layout(kernel):
     text = kernel.read_text(encoding="utf-8")
+    members = {}
     head = re.search(r"struct \w+Module \{", text)      # MosaicModule, CbmzModule
     body = text[head.end():]
     body = body[:body.index("};")]
@@ -109,8 +119,11 @@ def module_bytes(kernel: Path = KERNEL) -> int:
             raise ValueError(f"MosaicModule member {line!r}")
         width = {"int": 4, "float": 4, "double": 8, "bool": 1}[m.group(1)]
         align = max(align, width)
-        size = (size + width - 1) // width * width + width * int(m.group(3) or 1)
-    return (size + align - 1) // align * align
+        offset = (size + width - 1) // width * width
+        count = int(m.group(3) or 1)
+        members[m.group(2)] = (offset, {"int": "<i4", "float": "<f4", "double": "<f8", "bool": "u1"}[m.group(1)], count)
+        size = offset + width * count
+    return (size + align - 1) // align * align, members
 
 
 def launch_box(setup_i, setup_f, rsub, clm, dtchem: float, *, vbs_nbin: int = 0, state=None,
@@ -336,6 +349,13 @@ class Setup:
             cp.asarray(np.array([dtstep, dx], np.float32)), st)
         self._run("wrfchem_pnnl_mosaic_addemiss", ncol, args)
         return cp.asnumpy(d[0]).reshape(ncol, nc, nk), cp.asnumpy(flux)
+
+    def member(self, name):
+        """The set-up's module member ``name`` (host NumPy, flat, Fortran order), read from ``template``."""
+        import cupy as cp
+        offset, dtype, count = module_members(DRIVER_KERNEL)[name]
+        raw = cp.asnumpy(self.template).view(np.uint8)
+        return raw[offset:offset + np.dtype(dtype).itemsize * count].view(dtype).copy()
 
     def _runtime_value(self, name):
         return self._runtime[runtime_names().index(name)]
