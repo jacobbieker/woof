@@ -24,6 +24,9 @@ The analysis decides the lake's ice as well as its temperature:
   ice and temperature.
 * **Lake model on (`sf_lake_physics = 1`, the HRRR suite's default).** The fraction and the temperature
   start the lake columns, which hold the ice, and the land model sees water.
+  As in WRF's lakeini, `XICE` on a lake cell is set to 0 only where the
+  fraction is above the threshold; a fraction at or below it stays in `XICE`
+  (and `SEAICE`), where no sea-ice branch reads it.
 
 `SEAICE` in the history is what the physics ran: 1 on a lake that runs as ice
 and 0 on open water, or the fraction itself under `fractional_seaice = 1`. The

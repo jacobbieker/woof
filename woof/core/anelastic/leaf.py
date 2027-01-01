@@ -73,6 +73,11 @@ class AnelasticConfig:
     #: cell.  Transported and mixed as theta' is.
     tracers: int = 0
     tracer_sources: tuple = ()
+    #: The walls' roughness length (m): an open face beside a wall or over
+    #: a roof takes the log-law stress (kappa / ln(d / z0))^2 |U| / spacing
+    #: per wall, d half the spacing (the compressible obstacle_opt wall law,
+    #: woof.core.obstacles, obstacle_wall_z0).  Only with obstacles.
+    wall_z0: float = 0.01
 
     def __post_init__(self):
         from woof.correct_mode import exact_run
@@ -152,6 +157,54 @@ def _upwind3_vertical(cp, phi, vel):
     return out
 
 
+# ---- the wall law ---------------------------------------------------------------
+
+KARMAN = 0.4
+WALL_MIN_D_OVER_Z0 = 10.0
+
+
+def _wall_coefficients(solid, cfg, dz):
+    """Per open face, the sum over its walls of (kappa / ln(d / z0))^2 /
+    spacing: u faces beside a wall in y or over a roof, v faces beside a
+    wall in x or over a roof, w faces beside a wall in x or y (the
+    compressible obstacle_opt wall law, woof.core.obstacles)."""
+    import cupy as cp
+    z0 = float(cfg.wall_z0)
+
+    def coef(spacing):
+        spacing = np.asarray(spacing, np.float64)
+        d = 0.5 * spacing
+        if np.any(d < WALL_MIN_D_OVER_Z0 * z0):
+            raise AnelasticRefused(
+                f"wall_z0 = {z0:g} m is too rough for a {float(np.min(spacing)):g} m "
+                f"spacing: the wall law needs half the spacing to be at least "
+                f"{WALL_MIN_D_OVER_Z0:g} z0")
+        return (KARMAN / np.log(d / z0)) ** 2 / spacing
+
+    s = np.asarray(solid, bool)
+    nz = s.shape[0]
+    shut_u = s | np.roll(s, 1, 2)
+    shut_v = s | np.roll(s, 1, 1)
+    shut_w = np.zeros((nz + 1,) + s.shape[1:], bool)
+    shut_w[1:-1] = s[1:] | s[:-1]
+    cz = coef(dz)[:, None, None]
+
+    def roofs(shut):
+        under = np.zeros_like(shut)
+        under[1:] = shut[:-1]
+        return under * cz
+
+    cu = ((np.roll(shut_u, 1, 1).astype(float) + np.roll(shut_u, -1, 1)) * coef(cfg.dy)
+          + roofs(shut_u)) * ~shut_u
+    cv = ((np.roll(shut_v, 1, 2).astype(float) + np.roll(shut_v, -1, 2)) * coef(cfg.dx)
+          + roofs(shut_v)) * ~shut_v
+    cw = ((np.roll(shut_w, 1, 2).astype(float) + np.roll(shut_w, -1, 2)) * coef(cfg.dx)
+          + (np.roll(shut_w, 1, 1).astype(float) + np.roll(shut_w, -1, 1)) * coef(cfg.dy)) * ~shut_w
+    cw[0] = cw[-1] = 0.0
+    f = lambda a: cp.asarray(np.ascontiguousarray(a, np.float32))
+    return f(cu), f(cv), f(cw)
+
+
 # ---- the leaf -----------------------------------------------------------------
 
 @dataclass
@@ -171,6 +224,9 @@ class AnelasticLeaf:
     projection: object = None
     solid: object = None
     solid_sha256: str = ""
+    #: The wall-law coefficients per face (u, v, w; 1/m, summed over the
+    #: face's walls), or None without obstacles.
+    wall: object = None
 
     @classmethod
     def build(cls, cfg: AnelasticConfig, solid=None):
@@ -203,6 +259,9 @@ class AnelasticLeaf:
                 leaf.solid = cp.asarray(mask)
                 leaf.solid_sha256 = hashlib.sha256(mask.tobytes()).hexdigest()
                 leaf.receipt["solid_cells"] = int(mask.sum())
+                leaf.wall = _wall_coefficients(mask, cfg, np.diff(z_w))
+                leaf.receipt["wall_faces"] = int(sum(int((c > 0).sum()) for c in
+                                                     (cp.asnumpy(x) for x in leaf.wall)))
         return leaf
 
     def zeros(self) -> AnelasticState:
@@ -339,6 +398,25 @@ class AnelasticLeaf:
         out = (cp.roll(fx, -1, 2) - fx) / dx + (cp.roll(fy, -1, 1) - fy) / dy
         return out + (fz[1:] - fz[:-1]) / (dz * rho)
 
+    def _wall_stress(self, cp, s, tu, tv, tw):
+        """The log-law stress of the walls and roofs on the open faces next
+        to them, in the compressible obstacles' bounded form: the face's
+        momentum loses k / (1 + k dt) of itself, k = c |U|."""
+        half = np.float32(0.5)
+        dt = np.float32(self.cfg.dt)
+        uc = half * (s.u + cp.roll(s.u, -1, 2))
+        vc = half * (s.v + cp.roll(s.v, -1, 1))
+        wc = half * (s.w[1:] + s.w[:-1])
+        speed = cp.sqrt(uc * uc + vc * vc + wc * wc)             # at the mass points
+        su = half * (speed + cp.roll(speed, 1, 2))
+        sv = half * (speed + cp.roll(speed, 1, 1))
+        sw = cp.zeros_like(s.w)
+        sw[1:-1] = half * (speed[1:] + speed[:-1])
+        cu, cv, cw = self.wall
+        for vel, ten, c, sp in ((s.u, tu, cu, su), (s.v, tv, cv, sv), (s.w, tw, cw, sw)):
+            k = c * sp
+            ten -= k / (np.float32(1.0) + k * dt) * vel
+
     def _drag(self, cp, s, tu, tv):
         """The constant-Cd surface stress on the lowest layer's u and v."""
         half = np.float32(0.5)
@@ -385,6 +463,8 @@ class AnelasticLeaf:
         tv += diffuse(v, half * (km + cp.roll(km, 1, 1)))
         if c.drag_coefficient:
             self._drag(cp, s, tu, tv)
+        if self.wall is not None:
+            self._wall_stress(cp, s, tu, tv, tw)
         # w: horizontal and vertical down-gradient mixing on the levels
         kw = cp.zeros_like(w)
         kw[1:-1] = half * (km[1:] + km[:-1])
