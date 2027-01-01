@@ -1133,12 +1133,15 @@ run the model on a registered mesh from an init (GPU).
 | `--obs-nudging-input` OBS_DOMAIN101 | the WRF OBS_DOMAIN observation file (its 02, 03, ... volumes are read beside it); default: the config's obs_inputfile, else OBS_DOMAIN101 beside the config |  |
 | `--obstacle-drag-coefficient` X | frontal drag coefficient (default 0.4); read only with --obstacle-opt 1 |  |
 | `--obstacle-file` PRODUCT | a hex building product of shape (1, nCells) built with woof.static.buildings.VoronoiGrid, for --obstacle-opt 1 |  |
-| `--obstacle-heat-opt` N | 1: the obstacles' facades and roofs, held at --obstacle-wall-temperature and --obstacle-roof-temperature, exchange sensible heat with the air (WRF BEP+BEM flux_wall / flux_flat, as the WRF route's obstacle_heat_opt) ... |  |
+| `--obstacle-heat-opt` N | 1: the obstacles' facades and roofs, held at --obstacle-wall-temperature and --obstacle-roof-temperature, exchange sensible heat with the air (WRF BEP+BEM flux_wall / flux_flat, as the WRF route's obstacle_heat_opt); 2 ... |  |
+| `--obstacle-indoor-temperature` K | indoor air temperature behind every facet in K (150-400); read only with --obstacle-heat-opt 2 |  |
 | `--obstacle-opt` N | 1: buildings as porous immersed obstacles (implicit Brinkman relaxation plus frontal drag and a wall law) from --obstacle-file, on the WOOF-physics and MPAS suite routes; default off |  |
 | `--obstacle-relax-factor` X | solid relaxation rate as a multiple of 1/dt (default 10); read only with --obstacle-opt 1 |  |
-| `--obstacle-roof-temperature` K | roof temperature in K (150-400); read only with --obstacle-heat-opt 1 |  |
+| `--obstacle-roof-material` NAME | the roofs' material (default concrete); read only with --obstacle-heat-opt 2 |  |
+| `--obstacle-roof-temperature` K | roof temperature in K (150-400); read only with --obstacle-heat-opt 1 or 2 |  |
 | `--obstacle-solid-fraction` X | layer fraction above which a cell layer is solid (default 0.5); read only with --obstacle-opt 1 |  |
-| `--obstacle-wall-temperature` K | facade temperature in K (150-400); read only with --obstacle-heat-opt 1 |  |
+| `--obstacle-wall-material` NAME | the facades' material (default concrete); read only with --obstacle-heat-opt 2 |  |
+| `--obstacle-wall-temperature` K | facade temperature in K (150-400); read only with --obstacle-heat-opt 1 or 2 |  |
 | `--obstacle-wall-z0` X | wall roughness length in metres (default 0.01); read only with --obstacle-opt 1 |  |
 | `--ocean-mode` prescribed\|prognostic\|pwp\|coupled\|mpas-ocean | surface ocean: unchanged default, bulk prognostic, vertically resolved PWP, or coupled (experimental: gpuwm-global's dynamic ocean on its own grid, every --coupled-ocean-seconds; gfs_v17, WOOF-ArWen-physics and ... |  |
 | `--orographic-statistics` FILE | the mesh's GSL drag statistics (\<mesh>.ugwp_oro_data.nc), read when the physics selects config_gwdo_scheme='bl_ugwp_gwdo' (default: the file of that name beside --grid) |  |
@@ -3195,12 +3198,15 @@ run one authored forecast twice -- with and without a point-source table -- and 
 | `--obs-nudging-input` OBS_DOMAIN101 | the WRF OBS_DOMAIN observation file (its 02, 03, ... volumes are read beside it); default: the config's obs_inputfile, else OBS_DOMAIN101 beside the config |  |
 | `--obstacle-drag-coefficient` X | frontal drag coefficient (default 0.4); read only with --obstacle-opt 1 |  |
 | `--obstacle-file` PRODUCT | a hex building product of shape (1, nCells) built with woof.static.buildings.VoronoiGrid, for --obstacle-opt 1 |  |
-| `--obstacle-heat-opt` N | 1: the obstacles' facades and roofs, held at --obstacle-wall-temperature and --obstacle-roof-temperature, exchange sensible heat with the air (WRF BEP+BEM flux_wall / flux_flat, as the WRF route's obstacle_heat_opt) ... |  |
+| `--obstacle-heat-opt` N | 1: the obstacles' facades and roofs, held at --obstacle-wall-temperature and --obstacle-roof-temperature, exchange sensible heat with the air (WRF BEP+BEM flux_wall / flux_flat, as the WRF route's obstacle_heat_opt); 2 ... |  |
+| `--obstacle-indoor-temperature` K | indoor air temperature behind every facet in K (150-400); read only with --obstacle-heat-opt 2 |  |
 | `--obstacle-opt` N | 1: buildings as porous immersed obstacles (implicit Brinkman relaxation plus frontal drag and a wall law) from --obstacle-file, on the WOOF-physics and MPAS suite routes; default off |  |
 | `--obstacle-relax-factor` X | solid relaxation rate as a multiple of 1/dt (default 10); read only with --obstacle-opt 1 |  |
-| `--obstacle-roof-temperature` K | roof temperature in K (150-400); read only with --obstacle-heat-opt 1 |  |
+| `--obstacle-roof-material` NAME | the roofs' material (default concrete); read only with --obstacle-heat-opt 2 |  |
+| `--obstacle-roof-temperature` K | roof temperature in K (150-400); read only with --obstacle-heat-opt 1 or 2 |  |
 | `--obstacle-solid-fraction` X | layer fraction above which a cell layer is solid (default 0.5); read only with --obstacle-opt 1 |  |
-| `--obstacle-wall-temperature` K | facade temperature in K (150-400); read only with --obstacle-heat-opt 1 |  |
+| `--obstacle-wall-material` NAME | the facades' material (default concrete); read only with --obstacle-heat-opt 2 |  |
+| `--obstacle-wall-temperature` K | facade temperature in K (150-400); read only with --obstacle-heat-opt 1 or 2 |  |
 | `--obstacle-wall-z0` X | wall roughness length in metres (default 0.01); read only with --obstacle-opt 1 |  |
 | `--ocean-mode` prescribed\|prognostic\|pwp\|coupled\|mpas-ocean | surface ocean: unchanged default, bulk prognostic, vertically resolved PWP, or coupled (experimental: gpuwm-global's dynamic ocean on its own grid, every --coupled-ocean-seconds; gfs_v17, WOOF-ArWen-physics and ... |  |
 | `--orographic-statistics` FILE | the mesh's GSL drag statistics (\<mesh>.ugwp_oro_data.nc), read when the physics selects config_gwdo_scheme='bl_ugwp_gwdo' (default: the file of that name beside --grid) |  |
