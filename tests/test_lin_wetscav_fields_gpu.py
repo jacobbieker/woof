@@ -7,6 +7,10 @@ v4.6.1 Lin oracle, whose state outputs v4.8.1 reproduces word for word.  Two cla
 
 * with or without the planes, every state and surface word is the same (the planes are outputs only);
 * under ``GPUWM_WRF_EXACT=1`` every word of the five arrays is WRF's, as the Lin parity gate holds the state.
+
+The fixture also holds WRF's words for the same columns with every zero input -0.0: amax1(0.0, q) keeps a -0.0
+(gfortran returns the variable on equality), which WOOF's clamps now do too (lin_maxc), so the state and the fluxes
+are WRF's there as well.
 """
 from __future__ import annotations
 
@@ -53,3 +57,23 @@ def test_the_planes_are_wrfs():
         assert bad.size == 0, (name, bad[:6].tolist(), got[name][tuple(bad[:6].T)], want[tuple(bad[:6].T)])
     for name in STATE_FIELDS + SURFACE_FIELDS:
         assert got[name].tobytes() == fx[f"out_{name}"].tobytes(), name
+
+
+def _signed_zero(fx):
+    out = {k: fx[k] for k in fx.files}
+    for k in fx.files:
+        if k.startswith("in_") and fx[k].dtype == np.float32:
+            out[k] = np.where(fx[k] == 0, np.float32(-0.0), fx[k])
+    return out
+
+
+@pytest.mark.gpu
+@requires_gpu
+@pytest.mark.skipif(not STRICT, reason="bitwise claims run under GPUWM_WRF_EXACT=1, as the Lin parity gate")
+def test_signed_zero_inputs_are_wrfs():
+    fx = _fixture()
+    got = run_fixture_columns(_signed_zero(fx), wet=True)
+    for name in STATE_FIELDS + SURFACE_FIELDS:
+        assert got[name].tobytes() == fx[f"z_out_{name}"].tobytes(), name
+    for name in WET_FIELDS:
+        assert got[name].tobytes() == fx[f"z_wet_{name}"].tobytes(), name

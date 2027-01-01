@@ -568,7 +568,7 @@ __device__ void lin_clphy1d(float *dt, float *qvz, float *qlz, float *qrz, float
           float D_5716;
           M_549 = 0.0f;
           D_5716 = qlz[(long long) k];
-          M_549 = lin_max(D_5716, M_549);
+          M_549 = lin_maxc(D_5716, M_549);
           qlz[(long long) k] = M_549;
         }
         {
@@ -576,7 +576,7 @@ __device__ void lin_clphy1d(float *dt, float *qvz, float *qlz, float *qrz, float
           float D_5718;
           M_550 = 0.0f;
           D_5718 = qiz[(long long) k];
-          M_550 = lin_max(D_5718, M_550);
+          M_550 = lin_maxc(D_5718, M_550);
           qiz[(long long) k] = M_550;
         }
         {
@@ -592,7 +592,7 @@ __device__ void lin_clphy1d(float *dt, float *qvz, float *qlz, float *qrz, float
           float D_5722;
           M_552 = 0.0f;
           D_5722 = qsz[(long long) k];
-          M_552 = lin_max(D_5722, M_552);
+          M_552 = lin_maxc(D_5722, M_552);
           qsz[(long long) k] = M_552;
         }
         {
@@ -600,7 +600,7 @@ __device__ void lin_clphy1d(float *dt, float *qvz, float *qlz, float *qrz, float
           float D_5724;
           M_553 = 0.0f;
           D_5724 = qrz[(long long) k];
-          M_553 = lin_max(D_5724, M_553);
+          M_553 = lin_maxc(D_5724, M_553);
           qrz[(long long) k] = M_553;
         }
         {
@@ -608,7 +608,7 @@ __device__ void lin_clphy1d(float *dt, float *qvz, float *qlz, float *qrz, float
           float D_5726;
           M_554 = 0.0f;
           D_5726 = qgz[(long long) k];
-          M_554 = lin_max(D_5726, M_554);
+          M_554 = lin_maxc(D_5726, M_554);
           qgz[(long long) k] = M_554;
         }
         {
@@ -616,7 +616,7 @@ __device__ void lin_clphy1d(float *dt, float *qvz, float *qlz, float *qrz, float
           float D_5728;
           M_555 = 0.0f;
           D_5728 = qndropz[(long long) k];
-          M_555 = lin_max(D_5728, M_555);
+          M_555 = lin_maxc(D_5728, M_555);
           qndropz[(long long) k] = M_555;
         }
         tem[(long long) k] = lin_mul(thz[(long long) k], tothz[(long long) k]);
@@ -1049,7 +1049,7 @@ __device__ void lin_clphy1d(float *dt, float *qvz, float *qlz, float *qrz, float
               float D_5794;
               M_564 = 0.0f;
               D_5794 = qsz[(long long) k];
-              M_564 = lin_max(D_5794, M_564);
+              M_564 = lin_maxc(D_5794, M_564);
               qsz[(long long) k] = M_564;
             }
             fluxin = fluxout;
@@ -1208,7 +1208,7 @@ __device__ void lin_clphy1d(float *dt, float *qvz, float *qlz, float *qrz, float
               float D_5819;
               M_569 = 0.0f;
               D_5819 = qgz[(long long) k];
-              M_569 = lin_max(D_5819, M_569);
+              M_569 = lin_maxc(D_5819, M_569);
               qgz[(long long) k] = M_569;
             }
             fluxin = fluxout;
@@ -1368,7 +1368,7 @@ __device__ void lin_clphy1d(float *dt, float *qvz, float *qlz, float *qrz, float
               float D_5845;
               M_574 = 0.0f;
               D_5845 = qiz[(long long) k];
-              M_574 = lin_max(D_5845, M_574);
+              M_574 = lin_maxc(D_5845, M_574);
               qiz[(long long) k] = M_574;
             }
             fluxin = fluxout;

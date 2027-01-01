@@ -169,6 +169,23 @@ def pin_operations(source):
     return generated + '\n'
 
 
+def first_clamps(s):
+    """amax1(0.0, q) keeps a -0.0 q (gfortran -O0 returns the variable on equality): the species clamps of a plain
+    q (module_mp_lin.F:615-622, and the sedimentation's of qi, qs and qg) call lin_maxc, which does; every other MAX
+    keeps lin_max."""
+    def sub(m):
+        return m.group(0).replace(f"lin_max({m.group(2)}, {m.group(1)})", f"lin_maxc({m.group(2)}, {m.group(1)})")
+    out, n = re.subn(r"(M_\d+) = 0\.0f;\n\s*(D_\d+) = q(?:l|i|s|r|g)z\[\(long long\) k\];\n\s*\1 = lin_max\(\2, \1\);",
+                     sub, s)
+    if n != 8:
+        raise SystemExit(f"expected the eight plain species clamps, found {n}")
+    out, n = re.subn(r"(M_\d+) = 0\.0f;\n\s*(D_\d+) = qndropz\[\(long long\) k\];\n\s*\1 = lin_max\(\2, \1\);",
+                     sub, out)
+    if n != 1:
+        raise SystemExit(f"expected the qndrop clamp of :622, found {n}")
+    return out
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('dump', type=Path)
@@ -183,7 +200,7 @@ def main():
     header += '// Source SHA256: ' + hashlib.sha256(a.wrf_source.read_bytes()).hexdigest() + '\n'
     header += '// gfortran 13 -O0 lowering; default F_QNDROP=false.\n'
     header += '// Original statement order and rounded constant words are retained.\n'
-    a.output.write_text(header + pin_operations(generate(a.dump.read_text())), encoding='utf-8')
+    a.output.write_text(header + first_clamps(pin_operations(generate(a.dump.read_text()))), encoding='utf-8')
 
 
 if __name__ == '__main__':

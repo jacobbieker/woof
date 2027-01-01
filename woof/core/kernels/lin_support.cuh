@@ -6,6 +6,10 @@
 // gfortran MIN/MAX choose the second operand on equality. Keep signed zeros.
 template<class T> __device__ T lin_min(T a, T b) { return a < b ? a : b; }
 template<class T> __device__ T lin_max(T a, T b) { return a > b ? a : b; }
+// amax1(0.0, q) of a plain species q (module_mp_lin.F:615-622 and the sedimentation's qi, qs, qg clamps): gfortran -O0
+// returns the variable on equality (amax1(0.0, -0.0) is -0.0, checked with gfortran 13.3, the oracle's compiler).
+// WRF-Chem's precipitation fluxes (rho*vt*q) read the sign of that zero.
+__device__ float lin_maxc(float variable, float constant) { return constant > variable ? constant : variable; }
 // Integer powers use the same square-and-multiply chain as the Fortran runtime.
 __device__ float lin_powi(float x, int n) {
     unsigned int m = n < 0 ? -n : n;

@@ -4533,7 +4533,7 @@
    },
    {
     "file": "woof/core/kernels/lin.cu",
-    "sha256": "54224a77822a0bd0c5ded4a2857a03f24ecb535658aeef0be7564e79775e63ca"
+    "sha256": "6744a3184f8218da90f810789924c641a7351bb0996a24dc20983956dedd7574"
    },
    {
     "file": "woof/core/kernels/lin_refl.cu",
@@ -4581,7 +4581,7 @@
    },
    {
     "file": "woof/core/kernels/morrison_aero.cu",
-    "sha256": "ab099e3904c24670d00a3bc8f472a049c6082f19b8f94ab5a78ad2f335eee345"
+    "sha256": "1e49d250428c312a28a42ffdfe006629daef7b8fe47b26cdd89eaa88ac72e437"
    },
    {
     "file": "woof/core/kernels/morrison_aero_refl.cu",
@@ -6707,7 +6707,7 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "713e92069ca81f1e030bb6efd0882f43ab5375342c91758188a71a30e1e6c7fd"
+    "sha256": "d45f25f2e80f58b3c40a993c92acafcdf1b50713040af415367ac82f5dbc30bc"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -20365,16 +20365,12 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "894230f447f297371b9ba167e8b61d7554a0f5fb983f79fef317309e225bb905",
-    "sites": {
-     "100": 403
-    }
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
    },
    "native_differences": {
-    "sha256": "dbb9f68f7383f32f0ce3b1b34b86d6959464cc56fb7b254e6e89db63220ea2f7",
-    "sites": {
-     "100": 69
-    }
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
    },
    "native_errors": {},
    "options": {
@@ -20393,7 +20389,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "1ac7a509c954bcb716f8b7d03962537030b595e0a6e10f153c2c1e11e8c0da08"
+   "source_sha256": "d72289dc8b15c39fac0ed2765ea651c68bb034fefad4a9ccc78cab66afe8d250"
   },
   "kernels:lin_refl": {
    "assessment": "static_diagnostic_only",
@@ -20792,16 +20788,12 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "2148128f43fa11b4d68e4abd908bc9d9fcb016ca4921a84fda990bacd64c77fc",
-    "sites": {
-     "100": 702
-    }
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
    },
    "native_differences": {
-    "sha256": "e9461362e03828b438ed687f6807d56fadfff3d1ed8019efbaa3dac6cc8d2677",
-    "sites": {
-     "100": 52
-    }
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
    },
    "native_errors": {},
    "options": {
@@ -20820,7 +20812,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "48ebd0c846f1a24f74786def6303c16da3c6af2eee992b65e90b4977b0e72323"
+   "source_sha256": "bd42ecccfca150a5acb739ad0db4cc14d6545352d973f58834b328f901a16bbf"
   },
   "kernels:morrison_aero_refl": {
    "assessment": "static_diagnostic_only",

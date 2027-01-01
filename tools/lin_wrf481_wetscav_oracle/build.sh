@@ -26,6 +26,9 @@ nm -u module_mp_lin_O0.o | sed 's/^ *//' | sort > undefined-O0.txt
 if grep -q '_ZGV' undefined-O0.txt; then echo "-O0 Lin object pulled in a libmvec symbol" >&2; exit 4; fi
 [[ -f lin-inputs.bin ]] || "${PYTHON:-python3}" "${lin}/make_lin_inputs.py" "${build}"
 ./run_lin_wet lin-inputs.bin lin-outputs.bin
+# the signed-zero case: every zero input -0.0 (pack.py's signed_zero_inputs)
+"${PYTHON:-python3}" -c "import sys; sys.path.insert(0, '${here}'); from pathlib import Path; import pack; pack.signed_zero_inputs(Path('.'))"
+./run_lin_wet linz-inputs.bin linz-outputs.bin
 { gfortran --version | sed -n '1p'; ldd --version | sed -n '1p'; } > toolchain.txt
 [[ -n "${NO_PACK:-}" ]] || "${PYTHON:-python3}" "${here}/pack.py" "${build}" "${fixture}"
 echo "Lin wet-scavenging oracle built in ${build}"
