@@ -920,6 +920,12 @@ def prepare_streamed_restart(path, store, cfg, *, scalars, setup,
         if getattr(feedback_owner, "_setup_feedback_base", None) is not None:
             header["strict_feedback_base"] = {
                 "schema": 1, "children": dict(feedback_owner._feedback_base_children)}
+        # obstacle_heat_opt = 2's facet records, gathered from the windows
+        # (restart_only), take the resident writer's header entry and place.
+        from woof.core import obstacle_facets as _facets
+        facet_header = _facets.split_header(dict(restart_only or {}))
+        if facet_header is not None:
+            header[_facets.HEADER_KEY] = facet_header
         if getattr(feedback_owner, "_setup_feedback_geography", None) is not None:
             header["surface_feedback_geography"] = {
                 "schema": 1, "names": sorted(feedback_owner._setup_feedback_geography),

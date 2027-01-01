@@ -3574,6 +3574,14 @@ class RunConfig:
     # urban (kernels/shinhong_480.cu, SH8_BEP_RURAL_DRAG).  Off is WRF's.
     shinhong_bep_rural_drag: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    # Appended last (keyword-only).  The facet energy balance of
+    # obstacle_heat_opt = 2 (woof.core.obstacle_facets, woof's own option;
+    # correct mode only): the indoor air temperature behind every facet
+    # (K; 0 = unset, required by option 2) and the facades' and roofs'
+    # materials from woof.core.obstacle_facets.MATERIALS ("" = concrete).
+    obstacle_indoor_temperature: float = _config_field(default=0.0, kw_only=True)
+    obstacle_wall_material: str = _config_field(default="", kw_only=True)
+    obstacle_roof_material: str = _config_field(default="", kw_only=True)
     # The IFS gravity-wave drag (OpenIFS CY48R1.1; woof.core.ifs_gwd), WRF route, opt-in: 1 runs the Lott-Miller
     # subgrid-orography scheme (GWDRAG, its coefficients applied implicitly after the PBL scheme) and the
     # Warner-McIntyre-Scinocca non-orographic scheme (GWDRAG_WMS, at its own step, tendencies held between calls)
@@ -10370,6 +10378,11 @@ def _validate_urban_scale(cfg: RunConfig) -> None:
             "in urban_param_file")
 
 
+#: The facet energy balance keys at their defaults (appended last, unset).
+OBSTACLE_FACET_RUN_DEFAULTS = {"obstacle_indoor_temperature": 0.0,
+                               "obstacle_wall_material": "",
+                               "obstacle_roof_material": ""}
+
 #: The nest-edge log-law share keys at their defaults (appended last, off).
 NEST_LOGLAW_RUN_DEFAULTS = {"nest_loglaw_fill": 0, "nest_loglaw_z0": 0.1}
 
@@ -10407,10 +10420,12 @@ OBSTACLE_SURFACE_TEMPERATURE_K = (150.0, 400.0)
 def _validate_obstacle_heat(cfg: RunConfig) -> None:
     """The opt-in obstacle heat exchange's refusals (woof.core.obstacles)."""
     option = cfg.obstacle_heat_opt
-    if type(option) is not int or option not in (0, 1):
+    if type(option) is not int or option not in (0, 1, 2):
         raise ConfigurationRefused(
-            f"obstacle_heat_opt must be 0 (off) or 1 (prescribed facade and "
-            f"roof temperatures), got {option!r}")
+            f"obstacle_heat_opt must be 0 (off), 1 (prescribed facade and "
+            f"roof temperatures) or 2 (the facet energy balance), got "
+            f"{option!r}")
+    _validate_obstacle_facets(cfg)
     names = ("obstacle_wall_temperature", "obstacle_roof_temperature")
     for name in names:
         value = getattr(cfg, name)
@@ -10428,15 +10443,55 @@ def _validate_obstacle_heat(cfg: RunConfig) -> None:
         return
     if cfg.obstacle_opt not in (1, 2):
         raise ConfigurationRefused(
-            "obstacle_heat_opt = 1 heats the resolved obstacles' surfaces, "
-            "which needs obstacle_opt = 1 or 2")
+            f"obstacle_heat_opt = {option} heats the resolved obstacles' "
+            "surfaces, which needs obstacle_opt = 1 or 2")
     low, high = OBSTACLE_SURFACE_TEMPERATURE_K
     for name in names:
         value = getattr(cfg, name)
         if not low <= value <= high:
             raise ConfigurationRefused(
-                f"obstacle_heat_opt = 1 needs {name} in [{low:g}, {high:g}] "
-                f"K, got {value!r}")
+                f"obstacle_heat_opt = {option} needs {name} in [{low:g}, "
+                f"{high:g}] K, got {value!r}")
+
+
+def _validate_obstacle_facets(cfg) -> None:
+    """The facet energy balance's refusals (obstacle_heat_opt = 2,
+    woof.core.obstacle_facets)."""
+    option = cfg.obstacle_heat_opt
+    indoor = getattr(cfg, "obstacle_indoor_temperature", 0.0)
+    materials = {name: getattr(cfg, name, "")
+                 for name in ("obstacle_wall_material", "obstacle_roof_material")}
+    if (isinstance(indoor, bool) or not isinstance(indoor, (int, float))
+            or not math.isfinite(indoor)):
+        raise ConfigurationRefused(
+            f"obstacle_indoor_temperature must be a number (K), got {indoor!r}")
+    if option != 2:
+        named = [name for name, value in (
+            ("obstacle_indoor_temperature", indoor), *materials.items())
+            if value != OBSTACLE_FACET_RUN_DEFAULTS[name]]
+        if named:
+            raise ConfigurationRefused(
+                f"{', '.join(named)} set but obstacle_heat_opt = {option}: "
+                "the facet setting would be silently ignored; set "
+                "obstacle_heat_opt = 2 or drop it")
+        return
+    from woof.core.obstacle_facets import MATERIALS
+    for name, value in materials.items():
+        if not isinstance(value, str) or (value and value not in MATERIALS):
+            raise ConfigurationRefused(
+                f"{name} must be one of {sorted(MATERIALS)} (or unset for "
+                f"concrete), got {value!r}")
+    low, high = OBSTACLE_SURFACE_TEMPERATURE_K
+    if not low <= indoor <= high:
+        raise ConfigurationRefused(
+            f"obstacle_heat_opt = 2 needs obstacle_indoor_temperature in "
+            f"[{low:g}, {high:g}] K, got {indoor!r}")
+    if _correct_mode.resolution_of(cfg).mode == _correct_mode.PHYSICS_MODE_EXACT:
+        raise ConfigurationRefused(
+            "obstacle_heat_opt = 2 (the facet energy balance on resolved "
+            "obstacles) is woof's own physics with no WRF reference, so exact "
+            "mode (physics.mode = 'exact', or a strict GPUWM_WRF_EXACT=1 "
+            "process) refuses it; run correct mode, or obstacle_heat_opt = 1")
 
 
 def _validate_obstacle_diffusion(cfg: RunConfig) -> None:

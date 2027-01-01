@@ -656,6 +656,147 @@ stay so. It is also still changing at 10 minutes. In 3-D
 of street, a random start of 0.05 m/s) a heated windward wall no longer
 weakens the vortex; the table under the hex dycore below has the numbers.
 
+### Live surfaces: the facet energy balance (`obstacle_heat_opt = 2`)
+
+`obstacle_heat_opt = 2` (woof's own, WRF route, per domain) gives every
+heated surface of option 1 a live temperature. Each surface is a *facet*: a
+skin node and a slab of four equal layers behind it (five nodes, the last
+the inside surface).
+
+```toml
+[[domain]]
+obstacle_opt = 1
+obstacle_file = "buildings_d03.nc"
+obstacle_heat_opt = 2
+obstacle_wall_temperature = 293.0     # K, every facade's start
+obstacle_roof_temperature = 293.0     # K, every roof's start
+obstacle_indoor_temperature = 295.0   # K, the indoor air behind every facet
+obstacle_wall_material = "brick"      # default concrete
+obstacle_roof_material = "asphalt"    # default concrete
+```
+
+- **Materials** (`woof.core.obstacle_facets.MATERIALS`): concrete, brick,
+  stone, asphalt and wood, each with a slab thickness, conductivity,
+  volumetric heat capacity, albedo and emissivity (dry values from Oke 1987,
+  *Boundary Layer Climates*).
+- **Air side**: the Louis (1979) wall function. Roofs use BEP+BEM's
+  `flux_flat` with its stability functions over half the cell height, as
+  option 1 does. Facades use the same law, neutral (buoyancy acts along a
+  wall, not across it), over half the wall-normal spacing, with the wind
+  along the wall (v and w on an x facade, u and w on a y facade).
+- **Inside**: the inside surface exchanges heat with the indoor air through
+  ISO 6946's interior surface coefficients (1/0.13 W m-2 K-1 on walls,
+  1/0.10 on roofs).
+- **Conduction**: one backward-Euler step per model step, after the last RK
+  stage, from that stage's air-side flux. That is the flux the air took
+  over the whole step, so the heat the air gains is the heat the facets give
+  up. Each slab stores exactly the heat its two surfaces take (the rows of
+  its tridiagonal system telescope). The temperatures are float32 pairs,
+  because one step's increment is often far below one float32 word of
+  300 K.
+
+**Shortwave.** At every radiation call each facet absorbs
+
+`(1 - albedo) (DNI cos_i lit + SWDDIF F_sky + albedo_ground (SWDDIR + SWDDIF) F_ground)`
+
+with the radiation driver's direct and diffuse split (SWDDIR, SWDDIF: the
+Ruiz-Arias split for Dudhia and GSFC, which the option turns on, or the
+scheme's own beam), `DNI = SWDDIR / cos(zenith)`, the ground albedo of
+the facet's column, and the sun of WRF's solar geometry (declination and
+hour angle, as the radiation driver computes COSZEN) at the facet's own
+column, turned by the column's map rotation. `lit` is a ray marched towards
+the sun over the solid mask (steps of a quarter of the smallest spacing):
+the facet is lit when the ray climbs above the tallest building without
+entering a solid cell. `F_sky` and `F_ground` are each facet's view factors
+of the sky and the ground. They come from 512 equal-weight, cosine-weighted
+rays (16 rings by 32 azimuths) marched once at attach; the rest of the
+hemisphere is other walls. A periodic axis wraps rays. Beyond an open side
+the ground is taken flat and bare. A run without a shortwave scheme gives
+the facets no shortwave. A scheme that hands over sunlight but no split is
+refused by name at the first period. The shortwave is recomputed from the
+held fields and the call's time, so a resume needs no extra record.
+
+**Longwave.** Every step each facet receives
+
+`F_sky GLW + F_ground (eps_g sigma T_g^4 + (1 - eps_g) GLW)`
+
+from the radiation driver's GLW and the land surface's TSK and EMISS at its
+column, through the same view factors. It emits `eps sigma T_s^4` over the
+same share `F_sky + F_ground` of its hemisphere. The walls it sees are taken
+at its own temperature, so that exchange nets to zero. The emission is
+linearised implicitly in the step. A run without a longwave scheme gives
+the facets no longwave.
+
+The facets are checkpointed as records keyed by face, `(global mass-cell
+index) * 5 + slot` (slots x-, x+, y-, y+, roof), sorted by key, in the
+`facets/` namespace. The key names a face of the whole domain, not a rank's
+window, so records from any rank layout gather to the same bytes
+(`obstacle_facets.gather`). A resume installs them by key and refuses
+records of other faces.
+
+**Split grids** (`[devices] count > 1` slabs, streamed `[tiles]`): each
+window builds its facets with the domain's keys and marks the ones its
+interior owns. Their rays cross the whole domain: the window takes the
+domain's level heights from the domain geography (`setup/phb`, `setup/ht`)
+once and the domain's solid mask from the buildings product, so a window's
+facets see the shadows and sky the resident run's do. The sun is computed
+per column. A halo facet steps beside its owner and only heats halo air,
+which the exchange overwrites. A split checkpoint gathers the owned records
+by key into the resident file's `facets/` members and header. A split
+resume hands every window its faces, including the halo ones, from the same
+records.
+
+Exact mode refuses the option by name, because WRF has no resolved-building
+energy balance to match; correct mode runs it. The hex mesh refuses it by
+name (it takes options 0 and 1). Off, nothing is imported and runs are
+unchanged. Two kernels (`kernels/obstacle_facets.cu`, CUDA and Metal,
+rounding to nearest with no contraction) run one thread per heated cell and
+one per facet.
+
+**Checks** (`tests/test_obstacle_facets.py`, CUDA and Metal):
+
+- Four layers with 100 W m-2 into a 0.3 m concrete slab, insulated inside:
+  after 100 h the profile about its mean matches the analytic quasi-steady
+  profile `(Q D / k)(1/3 - x/D + x^2 / 2D^2)` and the mean warms at
+  `Q / (C D)`. Forty layers match the Fourier series of the transient at
+  5.6 h.
+- With every surface term on, each slab's change of heat content equals
+  `dt (q_surf + q_inside)` to a relative 1e-4.
+- The heated canyon (`obstacle_canyon.run_facets`, H/W = 1, the leeward
+  wall's facets started 10 K above the air, one minute, RTX 3070): wall
+  flux 52 W m-2 and skin cooling 0.04 K. The slabs' heat change matches
+  their surface fluxes to 5e-8, and the air's theta gain matches the
+  facets' heat to 0.988, as option 1's air side does.
+- View factors: an isolated block's roof sees only sky (1 exactly), and its
+  walls see sky 0.5 and ground 0.5 (exactly, by the up-down symmetric
+  ray set). A 2-D canyon wall at height z (H = W = 20 m) sees the sky
+  `0.5 (1 - a / sqrt(a^2 + W^2))` (a = H - z) and the floor
+  `0.5 (1 - z / sqrt(z^2 + W^2))`, both to 0.013.
+- Shadows: a 12 m cube in front of a 20 m block, under three suns (20-30
+  degrees high, 0 and +-20-25 degrees off the axis). Every facet whose
+  answer is clear by two ray steps (1,872 facet-suns) is lit exactly when
+  the exact ray-box intersection says so. The absorbed shortwave matches the
+  formula above.
+- The driver's sun (Edinburgh, 21 June, 16:05 UTC) lights the south- and
+  west-facing walls and not the others. It reads SWDDIR and SWDDIF once
+  per radiation period.
+- Longwave: an insulated brick slab with 350 W m-2 from a sky and ground
+  that fill 0.6 of its hemisphere settles at `(L / (sigma 0.6))^(1/4)` =
+  318.48 K, to 1e-5 K. Each facet's incoming longwave matches the formula
+  above, prescribed and from the driver's fields.
+- The canyon under sun and sky, with the shortwave and longwave above: the
+  slabs' heat change matches their surface fluxes to 1e-4.
+- Split equals one card (`tests/test_obstacle_facets_split.py`, under a
+  prescribed sun and sky): two and four slabs in threads mode, two slabs in
+  sequential mode, and four streamed tiles through one buffer. Every
+  carrier word is the resident run's, and the windows' owned facet records
+  gather to the resident records' bytes. A split checkpoint written half
+  way and resumed on two slabs continues to the resident words.
+- With no buildings the run steps to the words of the run without
+  obstacles. A checkpoint continues to the words of the unbroken run, the
+  facet records included, and records split over two column windows (each
+  holding the other's edge column) gather to the one-rank bytes.
+
 ### On the hex (MPAS) dycore
 
 `woof hex forecast` takes the same option on the WOOF-physics route and on

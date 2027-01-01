@@ -53,7 +53,25 @@
             "dratio": {"type": "number"},
             "scpr23": {"type": "number"},
             "arm": {"enum": ["general", "ozone", "sulfur_dioxide", "ammonia", "zero_surface", "particle"]},
-            "from": {"type": "string", "minLength": 1}
+            "from": {"type": "string", "minLength": 1},
+            "by_set": {
+              "description": "Per-set replacement of this block: in a run selecting one of the named sets (each one of the row's own sets) the row's Wesely numbers and arm are the named block's (woof.chem_table applies it when it loads a selection; every other selection sees the block without by_set).",
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["hstar", "dhr", "f0", "dratio", "scpr23", "arm", "from"],
+                "properties": {
+                  "hstar": {"type": "number"},
+                  "dhr": {"type": "number"},
+                  "f0": {"type": "number"},
+                  "dratio": {"type": "number"},
+                  "scpr23": {"type": "number"},
+                  "arm": {"enum": ["general", "ozone", "sulfur_dioxide", "ammonia", "zero_surface", "particle"]},
+                  "from": {"type": "string", "minLength": 1}
+                }
+              }
+            }
           }
         }
       }

@@ -1170,6 +1170,8 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # The one-map urban scale rule: read when the physics initialises the
     # urban model, never by preparation.
     "run.urban_scale_opt", "run.urban_scale_dx_m",
+    "run.obstacle_indoor_temperature", "run.obstacle_wall_material",
+    "run.obstacle_roof_material",
     # The gridded urban morphology (woof.core.urban_param): read when the
     # physics initialises the urban model, never by preparation, so one
     # prepared bundle serves a run with and without it.  The restart

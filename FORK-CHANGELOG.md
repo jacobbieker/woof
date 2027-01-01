@@ -11,6 +11,33 @@ releases and is kept as upstream wrote it.
   subgrid-orography drag and Warner-McIntyre-Scinocca non-orographic drag (woof.core.ifs_gwd, word for word against
   OpenIFS) after the PBL scheme. Preparation adds the four IFS subgrid-orography fields from the 30" terrain. Not
   with `gwd_opt`; no checkpoints with it on; the hex routes do not offer it yet. Off (the default) is byte-identical.
+- Resolved obstacles, `obstacle_heat_opt = 2`: the facet energy balance runs on split grids (`[devices]` slabs and
+  streamed tiles), no longer refused. Each window keys its facets as the domain does and marches their rays over the
+  whole domain's solid mask and heights. Split checkpoints gather the owned records by face and a split resume hands
+  them back. The sun is now evaluated per column. Split equals one card word for word, including across a split
+  checkpoint and resume. CUDA and Metal.
+- Resolved obstacles, `obstacle_heat_opt = 2`: the facets exchange longwave with the sky (GLW) and the ground (TSK,
+  EMISS) through their view factors, the emission linearised implicitly; the walls a facet sees are taken at its
+  own temperature. An insulated slab settles at the radiative equilibrium to 1e-5 K. CUDA and Metal.
+- Resolved obstacles, `obstacle_heat_opt = 2`: the facets absorb shortwave. That is the radiation driver's direct
+  beam (SWDDIR, WRF's sun at the domain centre) on facets lit by a ray marched over the obstacle mask, plus the diffuse
+  SWDDIF times each facet's sky view factor and the ground's reflection times its ground view factor (512
+  cosine-weighted rays per facet at attach). Shadows match exact ray-box geometry; view factors match the analytic
+  cube and 2-D canyon. Off, nothing changes. CUDA and Metal.
+- Resolved obstacles run on split grids: `obstacle_opt = 1` or `2`, with `obstacle_heat_opt` and
+  `obstacle_diffusion_opt`, are no longer refused on `[devices]` (multi-card) or `[tiles]` (streamed) runs. Each
+  slab or tile builds its obstacle faces and masks from the domain's buildings product and boundary ring cropped to
+  its window, so a building across a seam is kept and one in the domain's boundary ring is dropped, as in the
+  one-card run. Split runs write the one-card words (1x2, 2x2 and 2x1 slabs and streamed tiles, on one card).
+  Without obstacles nothing changes. `obstacle_heat_opt = 2` (facets with live temperatures) stays refused by name
+  on split runs: no slab store or split checkpoint carries its facet state yet.
+- Resolved obstacles: new opt-in `obstacle_heat_opt = 2` (woof's own, WRF route, correct mode; exact mode and the
+  hex mesh refuse it by name) gives every resolved facade and roof a live temperature: a skin and a four-layer slab
+  per surface (`obstacle_wall_material`, `obstacle_roof_material`: concrete, brick, stone, asphalt, wood), the Louis
+  wall function on the air side, conduction to indoor air at `obstacle_indoor_temperature`, and checkpoint records
+  keyed by face. The slabs match the analytic slab and store exactly what their surfaces take; in the heated canyon
+  the air gains what the facets give up. Shortwave and longwave coupling follow. Off, nothing changes. CUDA and
+  Metal (new unit `kernels/obstacle_facets.cu`).
 - LES nests: `box_perturbation` (opt-in, per domain): random theta forcing in boxes inside every chosen face of a
   nest child, after DeLeon et al. (2018) and Ma & Senocak (2023), as ERF's box perturbation (BSD-3). `"source"`
   forces the theta tendency, `"direct"` theta itself; layers and offset per face, box size and depth from the parent
