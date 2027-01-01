@@ -4973,7 +4973,7 @@
    },
    {
     "file": "woof/core/kernels/ntiedtke.cu",
-    "sha256": "5cc5944d841ec39a0869bbe340488fe0d2995e86e56864ba6437d0f0d1b6f20b"
+    "sha256": "9daf204c5298c069c42719fb7a646ea94f003285810eceebd75a5e0845610984"
    },
    {
     "file": "woof/core/kernels/ntu.cu",
@@ -6491,7 +6491,7 @@
    },
    {
     "file": "woof/backend/translate/__init__.py",
-    "sha256": "786d651d92897729c1f7df20f4e87f7e1c8aa7e570c52bc2ef961fbe0d291e31"
+    "sha256": "26d0a07de3f77e28aa4561e8fefc7d0d7bad139ad68b57fbcb93013d1037039f"
    },
    {
     "file": "woof/chem_micm.py",
@@ -6707,7 +6707,7 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "b9a8d5030bdca104f6b46a21d9481f47228dba7864e0eaa008d214338b24b480"
+    "sha256": "71bf344c7d098cac88e80d8e059a2b5fb4f45fd49e69f8efc433274d8cdb8a87"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -6843,7 +6843,7 @@
    },
    {
     "file": "woof/core/ntiedtke.py",
-    "sha256": "29b8044e4dd640772dbf05eeef1eddd1c208ddeae408a1379b41cc5f03e69dc5"
+    "sha256": "d50ec3ce3fc8275de640181f36c7fb71fff5301478a2d38e8a79bab7f26aa66d"
    },
    {
     "file": "woof/core/ntiedtke_fused.py",
@@ -6867,7 +6867,7 @@
    },
    {
     "file": "woof/core/physics.py",
-    "sha256": "bc180475a80e8c51aa3108eeef57a428c2be082dd2faf800aed0e494db1afe1c"
+    "sha256": "650dacc5c7532f039ce7132fb999a38ef112e4190d8045711efd48994a2e3911"
    },
    {
     "file": "woof/core/physics_fast.py",
@@ -8409,10 +8409,6 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "19de4363ceff5c17334b3be1a06feefe0ae03424142bfa0e3a3192ce4fff9ab2"
-   },
-   {
-    "file": "woof/core/kernels/__init__.py",
     "sha256": "248fea357abb75a07239d39ee7ff7fc7814b9b77682ad5185b7ffabae959da1a"
    },
    {
@@ -8430,6 +8426,10 @@
    {
     "file": "woof/core/kernels/__init__.py",
     "sha256": "444fe130d3c3c7f975928377a213f7e164783bcb39bcd44762bc18de82e20000"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "47533ddde4819212b8f14fef4055c54062f62b60f67024c0d17963fa12326ca0"
    },
    {
     "file": "woof/core/kernels/__init__.py",
@@ -11192,7 +11192,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "3774943279b4e1c28aac4710226d2d19822bf4de587f3ea366dcd35fa1e3cbcd"
+   "source_sha256": "ca2bed5e346469d5828fe365a21fa2d9d6e39bce8bd576126f9aaefe4b84ae42"
   },
   "composed:open_pd_fct": {
    "assessment": "static_diagnostic_only",
@@ -23581,7 +23581,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "999c979dec69e96b0f297924b405100c972337fd67e1c9eb2376e335a15e172c"
+   "source_sha256": "98998a4909cf7b2c7acf59e536bfb00b1675ad7803720234e7e2b6df9581b026"
   },
   "kernels:ntu": {
    "assessment": "static_diagnostic_only",

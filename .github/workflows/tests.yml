@@ -184,6 +184,46 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
+  # The CPU backend (WOOF_BACKEND=host, woof/backend/host) builds CUDA units
+  # as host C++, with clang++ first (loader.compiler).  Ubuntu 24.04 carries
+  # glibc 2.39, so no other leg sees a current glibc's headers or clang; on
+  # glibc 2.44 with clang the backend refused MYNN 4.8.0 (a loose unroll
+  # hint) and bound glibc's own `advance`/`step` in place of kernels of
+  # those names until #1953 (seen 2026-12-28, nothing in CI caught it).  This leg
+  # builds the backend's runtime, its binary32 libm and the units
+  # tests/test_host_backend.py launches with clang++ on Arch Linux, which
+  # tracks the newest glibc and clang.  The image tag is deliberately
+  # unpinned: the point is the newest headers.
+  host-tier-clang:
+    name: CPU backend (clang++, newest glibc)
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    timeout-minutes: 60
+    env:
+      GPUWM_NO_LOCAL_GPU: "1"
+      WOOF_HEX_NO_LOCAL_GPU: "1"
+      WOOF_HOST_CXX: clang++
+      CXX: clang++
+    steps:
+      - name: clang and git from the distribution
+        run: |
+          pacman -Syu --noconfirm --needed clang git
+          ldd --version | head -n 1
+          clang++ --version | head -n 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: prefix-dev/setup-pixi@ad1da6449d9e506fd127fd67ab2d054a769f6a94 # v0.11.2
+        with:
+          pixi-version: ${{ env.PIXI_VERSION }}
+          environments: cpu
+          locked: true
+          cache: true
+          cache-write: false
+      - name: the binary32 libm (woof.backend.host.libm32) builds with clang++
+        run: pixi run -e cpu --locked python -c "from woof.backend.host import libm32; print(libm32())"
+      - name: tests/test_host_backend.py (runtime and units built with clang++)
+        run: pixi run -e cpu --locked python -m pytest -q -rfE -p no:cacheprovider -o faulthandler_timeout=1200 -n auto tests/test_host_backend.py
+
   # The rw-mpas Rust test targets (unit and integration tests the release
   # build never compiles).  Own job so its debug build does not lengthen
   # native-linux; ubuntu x86-64 because some parity tests expect x86-64 Linux

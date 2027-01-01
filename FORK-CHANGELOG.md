@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Anelastic LES leaf, stage 4 (research tier): a constant-Cd surface drag, and the dry CBL against the compressible
+  leaf (`woof.verify.cases.anelastic_cbl`). On the em_les-shaped case the anelastic zi is within 4.5% of the
+  compressible leaf's, peak var(w)/w*^2 within 10%, and mixed-layer theta within 0.01 K. CUDA and Metal.
+- Anelastic LES leaf, stage 3 (research tier): the Taylor-Green vortex and restarts.
+  - Taylor-Green holds its shape to 4e-7 and decays at the discrete viscous rate to 2e-6. Inviscid, its energy is
+    kept to 2e-6.
+  - Checkpoints (`save` / `load`) resume to the unbroken run's words and refuse other settings by name.
+  - A constant `viscosity` option is added for verification. CUDA and Metal.
 - Anelastic LES leaf, stage 2 (research tier): the dry Lipps-Hemler dynamics, `woof.core.anelastic.leaf`.
   - RK3 with a projection every stage; flux-form 5th/3rd-order upwind advection; buoyancy; Smagorinsky-Lilly
     mixing; a surface heat flux.

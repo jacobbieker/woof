@@ -594,8 +594,39 @@ compressible RunConfig, and exact mode refuses it by name. Its checks are in
 - w stays mirror-symmetric to 2e-7.
 - A 0.2 K m/s surface flux adds its heat to 2e-7.
 
-A Taylor-Green check with restart and CBL statistics against the
-compressible leaf follow.
+**Taylor-Green check** (`tests/test_anelastic_taylor_green.py`). The 2-D
+Taylor-Green vortex on every level, 32 points per wavelength, with a
+constant viscosity of 50 m2/s (the leaf's `viscosity`, a verification
+setting that replaces Smagorinsky-Lilly):
+
+- After 100 s it keeps its shape to 4e-7 of its amplitude.
+- It decays at the discrete rate `exp(-nu k_d^2 t)` to 2e-6.
+- Inviscid, it keeps its kinetic energy to 2e-6.
+
+**Restart.** `AnelasticLeaf.save` / `load` carry the fields, the pressure
+and the clock, with the settings they ran under. A checkpoint written half
+way continues to the words of the unbroken run, and other settings refuse
+by name.
+
+**The CBL against the compressible leaf.** The leaf has a constant-Cd
+surface drag (`drag_coefficient`, WRF's isfflx = 0 `tke_drag_coefficient`).
+`woof.verify.cases.anelastic_cbl.compare` runs the em_les-shaped dry CBL of
+`convective_boundary_layer` on both leaves. Both start from the same
+perturbation and share the same levels, sounding, 0.24 K m/s heat flux,
+Cd 0.0013, Cs 0.18 and 0.5 s step. The statistics below are on 32 x 32 x 40
+at 100 m, 45 minutes, averaged over the last 15 (RTX 3070, 10 minutes for
+both):
+
+| | compressible (km_opt = 3) | anelastic |
+|---|---|---|
+| zi (min resolved heat flux) | 1346 m | 1285 m (-4.5%) |
+| peak var(w) / w*^2 | 0.42 | 0.46 (+9 to 10%) |
+| mixed-layer theta | 300.514 K | 300.507 K |
+| resolved w'theta' at 0.3 zi / Q | 0.570 | 0.616 |
+
+The same boundary layer within the gate's bands (zi 15%, var(w) 30%,
+theta 0.3 K), not the same words. The equations, the lid and the SGS
+details differ.
 
 ## 5. Open: what is NOT claimed
 
