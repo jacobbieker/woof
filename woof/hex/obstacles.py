@@ -848,15 +848,19 @@ def install_facets(driver, carried) -> None:
     facets = None if heat is None else heat.facets
     if facets is None and carried is None:
         return
+    declaration = ("--obstacle-heat-opt and the obstacle product the checkpoint was "
+                   "written with")
     if facets is None or carried is None:
         raise ConfigurationRefusal(
+            "obstacle_heat_opt", 2 if facets is not None else 0,
             "the checkpoint's obstacle facets do not match this run's "
             f"(checkpoint {'with' if carried is not None else 'without'} facet "
-            f"records, run {'with' if facets is not None else 'without'} facets)")
+            f"records, run {'with' if facets is not None else 'without'} facets)",
+            declaration)
     try:
         facets.install({name: np.asarray(value) for name, value in carried.items()})
     except RuntimeError as error:
-        raise ConfigurationRefusal(str(error)) from error
+        raise ConfigurationRefusal("obstacle_heat_opt", 2, str(error), declaration) from error
 
 
 def _qv_index(driver) -> int:

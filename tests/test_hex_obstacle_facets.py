@@ -141,7 +141,7 @@ def test_the_air_gains_what_the_facets_give_up():
     finals = calls[per - 1::per]
     surface = sum(dt * watts for dt, watts, _ in finals)
     taken = sum(dt * q for dt, _, q in finals)
-    air = case._theta_content(driver, mesh, frames["z_w"]) - content0
+    air = case.CP_DRY * (case._theta_content(driver, mesh, frames["z_w"]) - content0)
     stored = float((storage() * area).sum()) - stored0
     assert surface > 0 and stored < 0
     assert abs(air / surface - 1.0) < 1e-3, (air, surface)
