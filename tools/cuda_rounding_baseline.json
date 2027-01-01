@@ -4004,6 +4004,10 @@
     "sha256": "165d37168e5a92462600d3feab781f9d56514643653cdb2d66f5c3142944ff34"
    },
    {
+    "file": "woof/core/kernels/ecrad_cloud_optics.cu",
+    "sha256": "e28a5a3ab7bdea423f0fa8334ef4ae0a2fb235e6d97266db30df61e2159c86de"
+   },
+   {
     "file": "woof/core/kernels/ecrad_mcica.cu",
     "sha256": "f85a846fd6f0d6b311d1b50734d217a5f801d008aaff6124123018dc8b3649c4"
    },
@@ -6611,7 +6615,7 @@
    },
    {
     "file": "woof/core/ecrad.py",
-    "sha256": "81fcbf286cf2a18b20efad7e2cefe69dfb492d552b24c667b09d0d8d643beeec"
+    "sha256": "70ef6113b668801b7425b46f9043a37b3e124f0b89eb3c1c26a1371070094dc8"
    },
    {
     "file": "woof/core/etanew.py",
@@ -6727,7 +6731,7 @@
    },
    {
     "file": "woof/core/kernel_frame_recordings.py",
-    "sha256": "443757b4dcf6234b9df4bd92054c19f838ee400a218b7d44458f4afc75cb67ce"
+    "sha256": "0674c2a5b845bc3368d2523466a8cf432a05afeb95509851a09c68526a9f46b6"
    },
    {
     "file": "woof/core/kernels/__init__.py",
@@ -6899,7 +6903,7 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "a6703ff9e43625f8bcb0b53b10293ad5c86217fefb91ecf0309a20336623adde"
+    "sha256": "e0da44466aeb62f15690060fca260bc02db8195e0ba4428c3dcc6979d6074170"
    },
    {
     "file": "woof/core/refl.py",

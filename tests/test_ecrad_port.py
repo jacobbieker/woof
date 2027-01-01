@@ -183,3 +183,85 @@ def test_a_data_file_that_is_not_the_pinned_one_is_refused(tmp_path, monkeypatch
         ecrad_data.path("mcica_gamma.nc")
     with pytest.raises(KeyError):
         ecrad_data.path("not_an_ecrad_file.nc")
+
+
+_CLOUD_TABLES = pytest.mark.skipif(
+    not (ecrad_data_cached(ecrad.LIQUID_OPTICS_FILE) and ecrad_data_cached(ecrad.ICE_OPTICS_FILE))
+    and os.environ.get("WOOF_NETWORK_TESTS") != "1",
+    reason="needs ecRad's cloud-optics coefficient files (fetched once; set WOOF_NETWORK_TESTS=1)")
+
+
+@requires_gpu
+@pytest.mark.network
+@_CLOUD_TABLES
+def test_cloud_optics_word_for_word_against_ecrad():
+    import cupy as cp
+    import hashlib
+    import json
+    inp = _load("inputs.npz")
+    i = {k[3:]: v for k, v in inp.items()}
+    got = ecrad.cloud_optics(i["pressure_hl"], i["cloud_fraction"], i["q_liquid"], i["q_ice"], i["re_liquid"],
+                             i["re_ice"])
+    got = {k: cp.asnumpy(v) for k, v in got.items()}
+    opt = _load("optics.npz")
+    cols = opt["columns"]
+    names = {"cloud_fraction": "cloud_fraction", "od_lw_cloud": "od_lw_cloud", "ssa_lw_cloud": "ssa_lw_cloud",
+             "g_lw_cloud": "asymmetry_lw_cloud", "od_sw_cloud": "od_sw_cloud", "ssa_sw_cloud": "ssa_sw_cloud",
+             "g_sw_cloud": "asymmetry_sw_cloud"}
+    bad = {}
+    for k, saved in names.items():
+        n = int((got[k][cols].view(np.uint64) != opt["opt_" + saved].view(np.uint64)).sum())
+        if n:
+            bad[k] = n
+    sha = json.loads((DATA / "manifest.json").read_text())["optics"]["sha256_per_column"]
+    for k, saved in names.items():
+        for c in range(got[k].shape[0]):
+            if hashlib.sha256(np.ascontiguousarray(got[k][c]).tobytes()).hexdigest() != sha[saved][c]:
+                bad.setdefault(k + "@columns", []).append(c)
+    assert not bad, bad
+
+
+def _band_index(inputs, saved, columns):
+    """Which input band each g-point takes (ecRad's nearest-wavelength mapping), read from saved optics."""
+    pick = np.stack([inputs[columns, j][:, None] == saved for j in range(inputs.shape[1])])
+    index = np.argmax(pick, axis=0)
+    assert pick.any(axis=0).all() and (index == index[0]).all()
+    return index[0]
+
+
+@requires_gpu
+@pytest.mark.network
+@_TABLES
+@_CLOUD_TABLES
+@pytest.mark.parametrize("solver", ["mcica", "tripleclouds"])
+def test_the_whole_scheme_word_for_word_against_ecrad(solver):
+    """From the oracle's inputs to its fluxes on all thirty columns (ecRad's gas and cloud optics, then the
+    solver); the Tripleclouds longwave derivatives in exact mode."""
+    import cupy as cp
+    inp = _load("inputs.npz")
+    i = {k[3:]: v for k, v in inp.items()}
+    opt = _load("optics.npz")
+    cols = opt["columns"]
+    ncol, nlev = i["q"].shape
+    gases = {"h2o": i["q"], "o3": i["o3_mmr"]}
+    units = {"h2o": "mmr", "o3": "mmr"}
+    for g in ("co2", "ch4", "n2o", "cfc11", "cfc12", "hcfc22", "ccl4"):
+        gases[g] = np.full((ncol, nlev), i[f"{g}_vmr"][0])
+        units[g] = "vmr"
+    e = i["lw_emissivity"]
+    lw_index = _band_index(1.0 - (1.0 - e), opt["opt_lw_emissivity"], cols)
+    sw_index = _band_index(i["sw_albedo"], opt["opt_sw_albedo"], cols)
+    got = ecrad.radiation(i["pressure_hl"], i["temperature_hl"], gases, units, i["cloud_fraction"], i["q_liquid"],
+                          i["q_ice"], i["re_liquid"], i["re_ice"], i["fractional_std"], i["overlap_param"],
+                          i["skin_temperature"], i["cos_solar_zenith_angle"], i["sw_albedo_direct"][:, sw_index],
+                          i["sw_albedo"][:, sw_index], 1.0 - e[:, lw_index], solver=solver,
+                          iseed=i["iseed"].astype(np.int32), solar_irradiance=float(i["solar_irradiance"][0]),
+                          exact=True)
+    ref = _load(f"{solver}.npz")
+    bad = {}
+    for k, v in got.items():
+        r = ref["out_" + k]
+        n = int((cp.asnumpy(v).view(np.uint64) != r.view(np.uint64)).sum())
+        if n:
+            bad[k] = n
+    assert not bad, bad

@@ -2049,7 +2049,10 @@ on first use; WOOF does not ship them. woof/core/kernels/ecrad_rrtm.cu
 holds ecRad's RRTMG-IFS gas optics: its ifsrrtm routines (RRTMG, (C) AER,
 3-clause BSD, as modified by ECMWF) translated by
 tools/ecrad_rrtm/transcribe_rrtm.py, and radiation_ifs_rrtm's gas_optics
-glue ((C) ECMWF). woof/core/ecrad_tables.py builds their tables from
+glue ((C) ECMWF); woof/core/kernels/ecrad_cloud_optics.cu its cloud
+optics (radiation_cloud_optics, radiation_liquid_optics_socrates,
+radiation_ice_optics_fu, crop_cloud_fraction; (C) ECMWF).
+woof/core/ecrad_tables.py builds the gas-optics tables from
 ecRad's fetched sources and data files on first use. ecRad's gas
 optics (ifsrrtm, data/RADRRTM and data/RADSRTM) are a modified RRTMG
 from Atmospheric & Environmental Research, Inc. (AER), 3-clause BSD.

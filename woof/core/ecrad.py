@@ -472,3 +472,128 @@ def rrtm_gas_optics(pressure_hl, temperature_hl, gases: dict, units: dict, skin_
         for k in out:
             out[k][s] = res[k]
     return out
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Cloud optics (kernels/ecrad_cloud_optics.cu): crop_cloud_fraction, SOCRATES liquid and Fu-IFS ice per band
+
+CLOUD_KERNEL = KERNEL.parent / "ecrad_cloud_optics.cu"
+#: radiation_config's default cloud_mixing_ratio_threshold
+CLOUD_MIXING_RATIO_THRESHOLD = 1.0e-9
+LIQUID_OPTICS_FILE = "socrates_droplet_scattering_rrtm.nc"
+ICE_OPTICS_FILE = "fu_ice_scattering_rrtm.nc"
+
+
+def cloud_kernel_source() -> str:
+    return CLOUD_KERNEL.read_text()
+
+
+@lru_cache(maxsize=None)
+def cloud_coefficients() -> dict:
+    """ecRad's cloud-optics coefficient tables (binary64, [band][coeff]) from its pinned data files."""
+    import netCDF4
+    from woof.core import ecrad_data
+    out = {}
+    for kind, name, ncoeff in (("liq", LIQUID_OPTICS_FILE, (16, 16)), ("ice", ICE_OPTICS_FILE, (11, 10))):
+        with netCDF4.Dataset(ecrad_data.path(name)) as f:
+            lw = np.ascontiguousarray(np.asarray(f.variables["coeff_lw"][:], np.float64))
+            sw = np.ascontiguousarray(np.asarray(f.variables["coeff_sw"][:], np.float64))
+        if lw.shape != (16, ncoeff[0]) or sw.shape != (14, ncoeff[1]):
+            raise ValueError(f"{name}: coefficient tables are {lw.shape} and {sw.shape}")
+        out[kind + "_lw"], out[kind + "_sw"] = lw, sw
+    return out
+
+
+def cloud_optics(pressure_hl, cloud_fraction, q_liquid, q_ice, re_liquid, re_ice, *,
+                 cloud_fraction_threshold=CLOUD_FRACTION_THRESHOLD,
+                 cloud_mixing_ratio_threshold=CLOUD_MIXING_RATIO_THRESHOLD, xp=None):
+    """ecRad's ``crop_cloud_fraction`` and per-band ``cloud_optics`` (SOCRATES liquid, Fu-IFS ice) on ``ncol``
+    columns, level 0 at the top: grid-box mean mixing ratios and effective radii (m) (ncol, nlev), pressure at
+    half levels (ncol, nlev + 1).  Returns the cropped ``cloud_fraction`` and ``od_lw_cloud``,
+    ``ssa_lw_cloud``, ``g_lw_cloud`` (ncol, nlev, 16), ``od_sw_cloud``, ``ssa_sw_cloud``, ``g_sw_cloud``
+    (ncol, nlev, 14)."""
+    import cupy as cp
+    xp = xp or cp
+    cf = _f64(xp, cloud_fraction)
+    ncol, nlev = cf.shape
+    ph = _f64(xp, pressure_hl)
+    _check("pressure_hl", ph, (ncol, nlev + 1))
+    fields = [_f64(xp, a) for a in (q_liquid, q_ice, re_liquid, re_ice)]
+    for name, a in zip(("q_liquid", "q_ice", "re_liquid", "re_ice"), fields):
+        _check(name, a, (ncol, nlev))
+    co = {k: xp.asarray(v) for k, v in cloud_coefficients().items()}
+    out = {"cloud_fraction": xp.zeros((ncol, nlev))}
+    for k, nb in (("od_lw_cloud", 16), ("ssa_lw_cloud", 16), ("g_lw_cloud", 16), ("od_sw_cloud", 14),
+                  ("ssa_sw_cloud", 14), ("g_sw_cloud", 14)):
+        out[k] = xp.zeros((ncol, nlev, nb))
+    fn = _module(cloud_kernel_source()).get_function("ecrad_cloud_optics")
+    fn(*_grid(ncol * nlev), (np.int32(ncol), np.int32(nlev), np.float64(cloud_fraction_threshold),
+                             np.float64(cloud_mixing_ratio_threshold), ph, cf, *fields, co["liq_lw"], co["liq_sw"],
+                             co["ice_lw"], co["ice_sw"], out["cloud_fraction"], out["od_lw_cloud"],
+                             out["ssa_lw_cloud"], out["g_lw_cloud"], out["od_sw_cloud"], out["ssa_sw_cloud"],
+                             out["g_sw_cloud"]))
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------------
+# The whole scheme: radiation_interface's radiation() for the IFS configuration without aerosols
+
+SOLVERS = ("mcica", "tripleclouds")
+
+
+def radiation(pressure_hl, temperature_hl, gases: dict, units: dict, cloud_fraction, q_liquid, q_ice, re_liquid,
+              re_ice, fractional_std, overlap_param, skin_temperature, cos_sza, sw_albedo_direct, sw_albedo_diffuse,
+              lw_albedo, *, solver="mcica", iseed=None, solar_irradiance=1366.0, exact=False, xp=None):
+    """ecRad 1.8.0's ``radiation`` for the IFS setup without aerosols: RRTMG-IFS gas optics
+    (:func:`rrtm_gas_optics`), cropped clouds with SOCRATES/Fu-IFS optics (:func:`cloud_optics`), then the
+    McICA or Tripleclouds solvers.  Surface properties per g-point: ``sw_albedo_direct``/``_diffuse``
+    (ncol, 112), ``lw_albedo`` (ncol, 140) = 1 - emissivity (:func:`surface_per_gpoint` spreads broadband
+    values).  ``iseed`` (McICA) defaults to ecRad's ``init_seed_simple`` (1..ncol).  Returns the fluxes
+    (``flux_up_lw``, ``flux_dn_lw``, ..., ``lw_derivative``) and ``cloud_cover_lw``/``_sw`` (ncol, nlev + 1)."""
+    import cupy as cp
+    xp = xp or cp
+    if solver not in SOLVERS:
+        raise ValueError(f"ecRad solver {solver!r}: WOOF has {SOLVERS}")
+    ncol = np.shape(cloud_fraction)[0]
+    gas = rrtm_gas_optics(pressure_hl, temperature_hl, gases, units, skin_temperature, cos_sza, lw_albedo,
+                          solar_irradiance=solar_irradiance, xp=xp)
+    cld = cloud_optics(pressure_hl, cloud_fraction, q_liquid, q_ice, re_liquid, re_ice, xp=xp)
+    cf = cld["cloud_fraction"]
+    if solver == "mcica":
+        seeds = np.arange(1, ncol + 1, dtype=np.int32) if iseed is None else np.asarray(iseed, np.int32)
+        lw = mcica_lw(cf, fractional_std, overlap_param, seeds, gas["od_lw"], cld["od_lw_cloud"],
+                      cld["ssa_lw_cloud"], cld["g_lw_cloud"], gas["planck_hl"], gas["lw_emission"], lw_albedo, xp=xp)
+        sw = mcica_sw(cf, fractional_std, overlap_param, seeds, cos_sza, gas["od_sw"], gas["ssa_sw"],
+                      xp.zeros_like(gas["ssa_sw"]), cld["od_sw_cloud"], cld["ssa_sw_cloud"], cld["g_sw_cloud"],
+                      sw_albedo_direct, sw_albedo_diffuse, gas["incoming_sw"], xp=xp)
+    else:
+        lw = tripleclouds_lw(cf, fractional_std, overlap_param, gas["od_lw"], cld["od_lw_cloud"],
+                             cld["ssa_lw_cloud"], cld["g_lw_cloud"], gas["planck_hl"], gas["lw_emission"], lw_albedo,
+                             exact=exact, xp=xp)
+        sw = tripleclouds_sw(cf, fractional_std, overlap_param, cos_sza, gas["od_sw"], gas["ssa_sw"],
+                             xp.zeros_like(gas["ssa_sw"]), cld["od_sw_cloud"], cld["ssa_sw_cloud"],
+                             cld["g_sw_cloud"], sw_albedo_direct, sw_albedo_diffuse, gas["incoming_sw"], xp=xp)
+    out = {}
+    for k in ("flux_up", "flux_dn", "flux_up_clear", "flux_dn_clear"):
+        out[k.replace("flux_up", "flux_up_lw").replace("flux_dn", "flux_dn_lw")] = lw[k]
+    out["lw_derivative"] = lw["lw_derivative"]
+    out["cloud_cover_lw"] = lw["cloud_cover"]
+    for k in ("flux_up", "flux_dn", "flux_dn_direct"):
+        out[k + "_sw"] = sw[k]
+        out[k + "_sw_clear"] = sw[k + "_clear"]
+    out["cloud_cover_sw"] = sw["cloud_cover"]
+    return out
+
+
+def surface_per_gpoint(sw_albedo, lw_emissivity, *, sw_albedo_direct=None, xp=None):
+    """Broadband surface properties per g-point as ``get_albedos`` forms them from a single albedo and
+    emissivity band: ``sw_albedo_direct``/``_diffuse`` (ncol, 112) and ``lw_albedo`` = 1 - emissivity
+    (ncol, 140)."""
+    import cupy as cp
+    xp = xp or cp
+    a = _f64(xp, sw_albedo)
+    ad = a if sw_albedo_direct is None else _f64(xp, sw_albedo_direct)
+    e = _f64(xp, lw_emissivity)
+    return {"sw_albedo_diffuse": xp.repeat(a[:, None], 112, axis=1),
+            "sw_albedo_direct": xp.repeat(ad[:, None], 112, axis=1),
+            "lw_albedo": xp.repeat((1.0 - e)[:, None], 140, axis=1)}

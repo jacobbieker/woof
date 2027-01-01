@@ -177,6 +177,7 @@ BASELINE_PINNED: dict[str, str] = {
     # ecRad 1.8.0 RRTMG-IFS gas optics (opt-in): the ifsrrtm block regenerates from the pinned sources
     # (tools/ecrad_rrtm/transcribe_rrtm.py --check); word for word on the oracle columns (tests/test_ecrad_gas_optics.py).
     "ecrad_rrtm": "5af4339c0a583fbfb3890c0251d0fcc267d53711f8eca0a3f80789110903db7f",
+    "ecrad_cloud_optics": "e28a5a3ab7bdea423f0fa8334ef4ae0a2fb235e6d97266db30df61e2159c86de",
     # The GFS v17 group's translation units (experimental, opt-in suite gfs_v17; 3.0.8): each graded
     # against NOAA's Fortran, built unchanged, by the gfs_v17 end-to-end harness and its own tests.
     "gfs_mp_post": '1c4fca6c237414865680ebba1e369c4f07cc55ec7e70169954056babaca93cdc',

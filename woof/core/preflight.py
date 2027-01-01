@@ -2646,6 +2646,7 @@ KERNEL_MAX_LOCAL_SIZE_BYTES: dict[str, int] = {
     "ecrad_tripleclouds": 0,  # sm_86 at NVRTC 13.4.92 (2027-01-01): every entry 0 B
     "ecrad_mcica": 2432,  # sm_86 at NVRTC 13.4.92 (2027-01-01): ecrad_mcica_generator (random stream state)
     "ecrad_rrtm": 128,  # sm_86 at NVRTC 13.4.92 (2027-01-01): ecrad_rrtm_gas_optics
+    "ecrad_cloud_optics": 800,  # sm_86 at NVRTC 13.4.92 (2027-01-01): ecrad_cloud_optics
     "chem_megan": 144,  # sm_86 at NVRTC 13.4.92 (2026-12-31)
     "chem_drydep_gocart": 0,
     "chem_dust": 72,
