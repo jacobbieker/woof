@@ -61,6 +61,9 @@ class AnelasticConfig:
     prandtl: float = 1.0 / 3.0
     surface_heat_flux: float = 0.0     # kinematic, K m/s
     sgs: bool = True
+    #: A constant kinematic viscosity (m2/s) in place of Smagorinsky-Lilly
+    #: (the verification cases; 0 = Smagorinsky), diffusivity viscosity / Pr.
+    viscosity: float = 0.0
 
     def __post_init__(self):
         from woof.correct_mode import exact_run
@@ -279,6 +282,8 @@ class AnelasticLeaf:
         s2 = 2 * (dudx ** 2 + dvdy ** 2 + dwdz ** 2) + (dudy + dvdx) ** 2
         delta = (self.dz * np.float32(c.dx * c.dy)) ** np.float32(1.0 / 3.0)
         km = (np.float32(c.smagorinsky) * delta[:, None, None]) ** 2 * cp.sqrt(s2)
+        if c.viscosity > 0.0:
+            km = cp.full(th.shape, np.float32(c.viscosity), cp.float32)
         kh = km / np.float32(c.prandtl)
 
         def diffuse(phi, k, lid_zero=True):
@@ -329,6 +334,44 @@ class AnelasticLeaf:
             s.time += dt
             s.steps += 1
         return s
+
+    # ---- checkpoints ------------------------------------------------------------
+    CHECKPOINT_FIELDS = ("u", "v", "w", "theta", "pi")
+
+    def checkpoint(self, s: AnelasticState) -> dict:
+        """The state's words and clock, with the settings it ran under."""
+        import dataclasses
+
+        import cupy as cp
+        out = {name: cp.asnumpy(getattr(s, name)) for name in self.CHECKPOINT_FIELDS}
+        out.update(time=np.float64(s.time), steps=np.int64(s.steps),
+                   config=np.asarray(repr(dataclasses.asdict(self.cfg))))
+        return out
+
+    def restore(self, saved: dict) -> AnelasticState:
+        """A state from :meth:`checkpoint`; other settings refuse by name."""
+        import dataclasses
+
+        import cupy as cp
+        if str(np.asarray(saved["config"])) != repr(dataclasses.asdict(self.cfg)):
+            raise AnelasticRefused("the checkpoint was written under other anelastic "
+                                   "settings; a resume continues the run it was written by")
+        s = self.zeros()
+        for name in self.CHECKPOINT_FIELDS:
+            value = np.asarray(saved[name])
+            if value.shape != getattr(s, name).shape or value.dtype != np.float32:
+                raise AnelasticRefused(f"checkpoint field {name!r} is {value.dtype}{value.shape}")
+            setattr(s, name, cp.asarray(value))
+        s.time = float(saved["time"])
+        s.steps = int(saved["steps"])
+        return s
+
+    def save(self, path, s: AnelasticState) -> None:
+        np.savez(path, **self.checkpoint(s))
+
+    def load(self, path) -> AnelasticState:
+        with np.load(path) as saved:
+            return self.restore({k: saved[k] for k in saved.files})
 
     def divergence(self, s: AnelasticState):
         return self.poisson.divergence(s.u, s.v, s.w)
