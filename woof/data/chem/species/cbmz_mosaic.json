@@ -1,7 +1,7 @@
 {
   "schema": "gpuwm.chem.species.v1",
   "owner": "pnnl-cbmz-mosaic",
-  "description": "WRF-Chem's CBMZ_MOSAIC_4BIN package (chem_opt 7): the CBM-Z gases no other set carries and MOSAIC's 4-section aerosol (11 rows per section), one row per species (registry.chem:3948, WRF v4.8.1; tools/chem_cbmz/make_cbmz_rows.py). The CBM-Z gas phase (chem.cbmz) and MOSAIC (aerosol.mosaic) run only in the Battelle/PNNL opt-in (optional/wrfchem_pnnl, WOOF_ENABLE_WRFCHEM_PNNL=1).",
+  "description": "WRF-Chem's CBMZ_MOSAIC_4BIN and CBMZ_MOSAIC_4BIN_AQ packages (chem_opt 7 and 9): the CBM-Z gases no other set carries, MOSAIC's 4-section aerosol (11 rows per section) and, for chem_opt 9, its cloud-borne aerosol (9 rows per section), one row per species (registry.chem:3948, 3950, WRF v4.8.1; tools/chem_cbmz/make_cbmz_rows.py). The CBM-Z gas phase (chem.cbmz) and MOSAIC (aerosol.mosaic) run only in the Battelle/PNNL opt-in (optional/wrfchem_pnnl, WOOF_ENABLE_WRFCHEM_PNNL=1).",
   "rows": [
     {
       "name": "ch3o2",
@@ -11,7 +11,8 @@
       "phase": "gas",
       "family": "radical",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -20,7 +21,9 @@
       "processes": [
         "emission.cbmz",
         "mixing.vertmx",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -31,7 +34,14 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -42,7 +52,8 @@
       "phase": "gas",
       "family": "radical",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -51,7 +62,9 @@
       "processes": [
         "emission.cbmz",
         "mixing.vertmx",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -62,7 +75,14 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -73,7 +93,8 @@
       "phase": "gas",
       "family": "voc",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -83,6 +104,8 @@
         "emission.cbmz",
         "mixing.vertmx",
         "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic",
         "drydep.wesely"
       ],
       "emissions": [],
@@ -105,7 +128,14 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -116,7 +146,8 @@
       "phase": "gas",
       "family": "voc",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -126,6 +157,8 @@
         "emission.cbmz",
         "mixing.vertmx",
         "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic",
         "drydep.wesely"
       ],
       "emissions": [],
@@ -148,7 +181,14 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -159,7 +199,8 @@
       "phase": "gas",
       "family": "voc",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -169,6 +210,8 @@
         "emission.cbmz",
         "mixing.vertmx",
         "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic",
         "drydep.wesely"
       ],
       "emissions": [],
@@ -191,7 +234,14 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -202,7 +252,8 @@
       "phase": "gas",
       "family": "radical",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -211,7 +262,9 @@
       "processes": [
         "emission.cbmz",
         "mixing.vertmx",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -222,7 +275,14 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -233,7 +293,8 @@
       "phase": "gas",
       "family": "radical",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -242,7 +303,9 @@
       "processes": [
         "emission.cbmz",
         "mixing.vertmx",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -253,7 +316,14 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -264,7 +334,8 @@
       "phase": "gas",
       "family": "voc",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -274,6 +345,8 @@
         "emission.cbmz",
         "mixing.vertmx",
         "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic",
         "drydep.wesely"
       ],
       "emissions": [],
@@ -296,7 +369,14 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -307,7 +387,8 @@
       "phase": "gas",
       "family": "voc",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -317,6 +398,8 @@
         "emission.cbmz",
         "mixing.vertmx",
         "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic",
         "drydep.wesely"
       ],
       "emissions": [],
@@ -339,7 +422,14 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -350,7 +440,8 @@
       "phase": "gas",
       "family": "radical",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -359,7 +450,9 @@
       "processes": [
         "emission.cbmz",
         "mixing.vertmx",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -370,7 +463,14 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -381,7 +481,8 @@
       "phase": "gas",
       "family": "radical",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -390,7 +491,9 @@
       "processes": [
         "emission.cbmz",
         "mixing.vertmx",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -401,7 +504,14 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -412,7 +522,8 @@
       "phase": "gas",
       "family": "radical",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -421,7 +532,9 @@
       "processes": [
         "emission.cbmz",
         "mixing.vertmx",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -432,7 +545,14 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -443,7 +563,8 @@
       "phase": "gas",
       "family": "radical",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -452,7 +573,9 @@
       "processes": [
         "emission.cbmz",
         "mixing.vertmx",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -463,7 +586,14 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -474,7 +604,8 @@
       "phase": "gas",
       "family": "radical",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -483,7 +614,9 @@
       "processes": [
         "emission.cbmz",
         "mixing.vertmx",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -494,7 +627,14 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -505,7 +645,8 @@
       "phase": "gas",
       "family": "radical",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -514,7 +655,9 @@
       "processes": [
         "emission.cbmz",
         "mixing.vertmx",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -525,7 +668,14 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -536,7 +686,8 @@
       "phase": "gas",
       "family": "voc",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -545,7 +696,9 @@
       "processes": [
         "emission.cbmz",
         "mixing.vertmx",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -556,7 +709,14 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -567,7 +727,8 @@
       "phase": "gas",
       "family": "radical",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -576,7 +737,9 @@
       "processes": [
         "emission.cbmz",
         "mixing.vertmx",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -587,7 +750,14 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -598,7 +768,8 @@
       "phase": "gas",
       "family": "radical",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -607,7 +778,9 @@
       "processes": [
         "emission.cbmz",
         "mixing.vertmx",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -618,7 +791,14 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -629,7 +809,8 @@
       "phase": "gas",
       "family": "radical",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -638,7 +819,9 @@
       "processes": [
         "emission.cbmz",
         "mixing.vertmx",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -649,7 +832,14 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -660,7 +850,8 @@
       "phase": "aerosol",
       "family": "sulfate",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -670,7 +861,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -681,7 +875,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -692,7 +899,8 @@
       "phase": "aerosol",
       "family": "nitrate",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -702,7 +910,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -713,7 +924,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -724,7 +948,8 @@
       "phase": "aerosol",
       "family": "inorganic",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -734,7 +959,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -745,7 +973,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -756,7 +997,8 @@
       "phase": "aerosol",
       "family": "ammonium",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -766,7 +1008,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -777,7 +1022,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -788,7 +1046,8 @@
       "phase": "aerosol",
       "family": "seasalt",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -798,7 +1057,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -809,7 +1071,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -820,7 +1095,8 @@
       "phase": "aerosol",
       "family": "pm_other",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -830,7 +1106,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -841,7 +1120,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -852,7 +1144,8 @@
       "phase": "aerosol",
       "family": "oc",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -862,7 +1155,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -873,7 +1169,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -884,7 +1193,8 @@
       "phase": "aerosol",
       "family": "bc",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -894,7 +1204,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -905,7 +1218,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -916,7 +1242,8 @@
       "phase": "aerosol",
       "family": "pm_other",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -926,7 +1253,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -937,7 +1267,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -948,7 +1291,8 @@
       "phase": "aerosol",
       "family": "pm_other",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -958,7 +1302,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -969,7 +1316,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -980,7 +1340,8 @@
       "phase": "aerosol",
       "family": "number",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -990,7 +1351,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1001,7 +1365,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1012,7 +1389,8 @@
       "phase": "aerosol",
       "family": "sulfate",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1022,7 +1400,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1033,7 +1414,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1044,7 +1438,8 @@
       "phase": "aerosol",
       "family": "nitrate",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1054,7 +1449,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1065,7 +1463,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1076,7 +1487,8 @@
       "phase": "aerosol",
       "family": "inorganic",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1086,7 +1498,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1097,7 +1512,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1108,7 +1536,8 @@
       "phase": "aerosol",
       "family": "ammonium",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1118,7 +1547,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1129,7 +1561,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1140,7 +1585,8 @@
       "phase": "aerosol",
       "family": "seasalt",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1150,7 +1596,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1161,7 +1610,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1172,7 +1634,8 @@
       "phase": "aerosol",
       "family": "pm_other",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1182,7 +1645,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1193,7 +1659,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1204,7 +1683,8 @@
       "phase": "aerosol",
       "family": "oc",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1214,7 +1694,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1225,7 +1708,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1236,7 +1732,8 @@
       "phase": "aerosol",
       "family": "bc",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1246,7 +1743,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1257,7 +1757,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1268,7 +1781,8 @@
       "phase": "aerosol",
       "family": "pm_other",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1278,7 +1792,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1289,7 +1806,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1300,7 +1830,8 @@
       "phase": "aerosol",
       "family": "pm_other",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1310,7 +1841,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1321,7 +1855,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1332,7 +1879,8 @@
       "phase": "aerosol",
       "family": "number",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1342,7 +1890,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1353,7 +1904,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1364,7 +1928,8 @@
       "phase": "aerosol",
       "family": "sulfate",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1374,7 +1939,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1385,7 +1953,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1396,7 +1977,8 @@
       "phase": "aerosol",
       "family": "nitrate",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1406,7 +1988,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1417,7 +2002,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1428,7 +2026,8 @@
       "phase": "aerosol",
       "family": "inorganic",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1438,7 +2037,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1449,7 +2051,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1460,7 +2075,8 @@
       "phase": "aerosol",
       "family": "ammonium",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1470,7 +2086,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1481,7 +2100,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1492,7 +2124,8 @@
       "phase": "aerosol",
       "family": "seasalt",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1502,7 +2135,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1513,7 +2149,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1524,7 +2173,8 @@
       "phase": "aerosol",
       "family": "pm_other",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1534,7 +2184,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1545,7 +2198,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1556,7 +2222,8 @@
       "phase": "aerosol",
       "family": "oc",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1566,7 +2233,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1577,7 +2247,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1588,7 +2271,8 @@
       "phase": "aerosol",
       "family": "bc",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1598,7 +2282,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1609,7 +2296,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1620,7 +2320,8 @@
       "phase": "aerosol",
       "family": "pm_other",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1630,7 +2331,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1641,7 +2345,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1652,7 +2369,8 @@
       "phase": "aerosol",
       "family": "pm_other",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1662,7 +2380,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1673,7 +2394,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1684,7 +2418,8 @@
       "phase": "aerosol",
       "family": "number",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1694,7 +2429,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1705,7 +2443,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1716,7 +2467,8 @@
       "phase": "aerosol",
       "family": "sulfate",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1726,7 +2478,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1737,7 +2492,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1748,7 +2516,8 @@
       "phase": "aerosol",
       "family": "nitrate",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1758,7 +2527,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1769,7 +2541,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1780,7 +2565,8 @@
       "phase": "aerosol",
       "family": "inorganic",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1790,7 +2576,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1801,7 +2590,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1812,7 +2614,8 @@
       "phase": "aerosol",
       "family": "ammonium",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1822,7 +2625,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1833,7 +2639,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1844,7 +2663,8 @@
       "phase": "aerosol",
       "family": "seasalt",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1854,7 +2674,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1865,7 +2688,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1876,7 +2712,8 @@
       "phase": "aerosol",
       "family": "pm_other",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1886,7 +2723,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1897,7 +2737,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1908,7 +2761,8 @@
       "phase": "aerosol",
       "family": "oc",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1918,7 +2772,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1929,7 +2786,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1940,7 +2810,8 @@
       "phase": "aerosol",
       "family": "bc",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1950,7 +2821,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1961,7 +2835,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -1972,7 +2859,8 @@
       "phase": "aerosol",
       "family": "pm_other",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1982,7 +2870,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1993,7 +2884,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -2004,7 +2908,8 @@
       "phase": "aerosol",
       "family": "pm_other",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -2014,7 +2919,10 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -2025,7 +2933,20 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
       "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
     },
     {
@@ -2036,7 +2957,8 @@
       "phase": "aerosol",
       "family": "number",
       "sets": [
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -2046,7 +2968,57 @@
         "emission.cbmz",
         "drydep.mosaic",
         "mixing.vertmx",
-        "aerosol.mosaic"
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": {
+        "mixing.vertmx": [
+          "cbmz_mosaic_4bin"
+        ],
+        "activation.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ]
+      },
+      "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "so4_cw01",
+      "output_name": "so4_cw01",
+      "long_name": "Sulfate, aerosol in cloud bin 01",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "sulfate",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -2058,7 +3030,1197 @@
       "mp_coupling": null,
       "exclusive_group": null,
       "process_sets": null,
-      "provenance": "registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled boundary source); tools/chem_cbmz/make_cbmz_rows.py"
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "no3_cw01",
+      "output_name": "no3_cw01",
+      "long_name": "Nitrate, aerosol in cloud bin 01",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "nitrate",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "cl_cw01",
+      "output_name": "cl_cw01",
+      "long_name": "Chloride, aerosol in cloud bin 01",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "inorganic",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "nh4_cw01",
+      "output_name": "nh4_cw01",
+      "long_name": "Ammonium, aerosol in cloud bin 01",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "ammonium",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "na_cw01",
+      "output_name": "na_cw01",
+      "long_name": "Sodium, aerosol in cloud bin 01",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "seasalt",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "oin_cw01",
+      "output_name": "oin_cw01",
+      "long_name": "Other inorganics, aerosol in cloud bin 01",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "pm_other",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "oc_cw01",
+      "output_name": "oc_cw01",
+      "long_name": "Organic carbon, aerosol in cloud bin 01",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "oc",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "bc_cw01",
+      "output_name": "bc_cw01",
+      "long_name": "Black carbon, aerosol in cloud bin 01",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "bc",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "num_cw01",
+      "output_name": "num_cw01",
+      "long_name": "Number, aerosol in cloud bin 01",
+      "units": "kg-1",
+      "phase": "aerosol",
+      "family": "number",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "so4_cw02",
+      "output_name": "so4_cw02",
+      "long_name": "Sulfate, aerosol in cloud bin 02",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "sulfate",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "no3_cw02",
+      "output_name": "no3_cw02",
+      "long_name": "Nitrate, aerosol in cloud bin 02",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "nitrate",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "cl_cw02",
+      "output_name": "cl_cw02",
+      "long_name": "Chloride, aerosol in cloud bin 02",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "inorganic",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "nh4_cw02",
+      "output_name": "nh4_cw02",
+      "long_name": "Ammonium, aerosol in cloud bin 02",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "ammonium",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "na_cw02",
+      "output_name": "na_cw02",
+      "long_name": "Sodium, aerosol in cloud bin 02",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "seasalt",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "oin_cw02",
+      "output_name": "oin_cw02",
+      "long_name": "Other inorganics, aerosol in cloud bin 02",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "pm_other",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "oc_cw02",
+      "output_name": "oc_cw02",
+      "long_name": "Organic carbon, aerosol in cloud bin 02",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "oc",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "bc_cw02",
+      "output_name": "bc_cw02",
+      "long_name": "Black carbon, aerosol in cloud bin 02",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "bc",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "num_cw02",
+      "output_name": "num_cw02",
+      "long_name": "Number, aerosol in cloud bin 02",
+      "units": "kg-1",
+      "phase": "aerosol",
+      "family": "number",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "so4_cw03",
+      "output_name": "so4_cw03",
+      "long_name": "Sulfate, aerosol in cloud bin 03",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "sulfate",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "no3_cw03",
+      "output_name": "no3_cw03",
+      "long_name": "Nitrate, aerosol in cloud bin 03",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "nitrate",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "cl_cw03",
+      "output_name": "cl_cw03",
+      "long_name": "Chloride, aerosol in cloud bin 03",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "inorganic",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "nh4_cw03",
+      "output_name": "nh4_cw03",
+      "long_name": "Ammonium, aerosol in cloud bin 03",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "ammonium",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "na_cw03",
+      "output_name": "na_cw03",
+      "long_name": "Sodium, aerosol in cloud bin 03",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "seasalt",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "oin_cw03",
+      "output_name": "oin_cw03",
+      "long_name": "Other inorganics, aerosol in cloud bin 03",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "pm_other",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "oc_cw03",
+      "output_name": "oc_cw03",
+      "long_name": "Organic carbon, aerosol in cloud bin 03",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "oc",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "bc_cw03",
+      "output_name": "bc_cw03",
+      "long_name": "Black carbon, aerosol in cloud bin 03",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "bc",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "num_cw03",
+      "output_name": "num_cw03",
+      "long_name": "Number, aerosol in cloud bin 03",
+      "units": "kg-1",
+      "phase": "aerosol",
+      "family": "number",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "so4_cw04",
+      "output_name": "so4_cw04",
+      "long_name": "Sulfate, aerosol in cloud bin 04",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "sulfate",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "no3_cw04",
+      "output_name": "no3_cw04",
+      "long_name": "Nitrate, aerosol in cloud bin 04",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "nitrate",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "cl_cw04",
+      "output_name": "cl_cw04",
+      "long_name": "Chloride, aerosol in cloud bin 04",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "inorganic",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "nh4_cw04",
+      "output_name": "nh4_cw04",
+      "long_name": "Ammonium, aerosol in cloud bin 04",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "ammonium",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "na_cw04",
+      "output_name": "na_cw04",
+      "long_name": "Sodium, aerosol in cloud bin 04",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "seasalt",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "oin_cw04",
+      "output_name": "oin_cw04",
+      "long_name": "Other inorganics, aerosol in cloud bin 04",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "pm_other",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "oc_cw04",
+      "output_name": "oc_cw04",
+      "long_name": "Organic carbon, aerosol in cloud bin 04",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "oc",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "bc_cw04",
+      "output_name": "bc_cw04",
+      "long_name": "Black carbon, aerosol in cloud bin 04",
+      "units": "ug kg-1",
+      "phase": "aerosol",
+      "family": "bc",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
+    },
+    {
+      "name": "num_cw04",
+      "output_name": "num_cw04",
+      "long_name": "Number, aerosol in cloud bin 04",
+      "units": "kg-1",
+      "phase": "aerosol",
+      "family": "number",
+      "sets": [
+        "cbmz_mosaic_4bin_aq"
+      ],
+      "transported": true,
+      "floor": 1e-16,
+      "default_inflow": 1e-16,
+      "molar_mass_g_mol": null,
+      "processes": [
+        "emission.cbmz",
+        "drydep.mosaic",
+        "activation.mosaic",
+        "aerosol.mosaic",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
+      ],
+      "emissions": [],
+      "boundary": [],
+      "drydep": null,
+      "settling": null,
+      "wetdep_ls_alpha": 0.0,
+      "aging": null,
+      "optics": null,
+      "mp_coupling": null,
+      "exclusive_group": null,
+      "process_sets": null,
+      "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc 1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py"
     }
   ]
 }

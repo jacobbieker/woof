@@ -478,7 +478,8 @@ def test_radm2_set_keeps_gocart_and_cams_namelists_unchanged():
 
 
 def test_cbmz_mosaic_packages_are_refused_naming_their_terms(tmp_path):
-    for value, name in ((9, "CBMZ_MOSAIC_4BIN_AQ"), (120, "CBMZ_BB_KPP"),
+    # chem_opt 7 and 9 run in the opt-in (tests/test_chem_cbmz_mosaic_chain_gpu.py)
+    for value, name in ((10, "CBMZ_MOSAIC_8BIN_AQ"), (120, "CBMZ_BB_KPP"),
                         (170, "CBMZ_MOSAIC_KPP")):
         with pytest.raises(NamelistRefusal) as caught:
             _import(tmp_path, _with_chem(f" chem_opt = {value}, {value},\n"))
