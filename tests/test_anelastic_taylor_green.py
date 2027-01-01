@@ -94,6 +94,8 @@ def test_a_checkpoint_continues_to_the_words_of_the_unbroken_run(tmp_path):
     resumed = leaf.load(path)
     leaf.step(resumed, n=5)
     for name in leaf.CHECKPOINT_FIELDS:
+        if getattr(whole, name) is None:
+            continue
         assert np.array_equal(cp.asnumpy(getattr(whole, name)).view(np.uint32),
                               cp.asnumpy(getattr(resumed, name)).view(np.uint32)), name
     assert resumed.steps == whole.steps == 10 and resumed.time == whole.time

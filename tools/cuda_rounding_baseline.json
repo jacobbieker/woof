@@ -4581,7 +4581,7 @@
    },
    {
     "file": "woof/core/kernels/morrison_aero.cu",
-    "sha256": "ab099e3904c24670d00a3bc8f472a049c6082f19b8f94ab5a78ad2f335eee345"
+    "sha256": "1e49d250428c312a28a42ffdfe006629daef7b8fe47b26cdd89eaa88ac72e437"
    },
    {
     "file": "woof/core/kernels/morrison_aero_refl.cu",
@@ -6419,7 +6419,7 @@
    },
    {
     "file": "woof/ad/regional/warm.py",
-    "sha256": "caf44d31de0220f0406abb32a5a34aa9dbb87e0268f34818bc4b7847886b2454"
+    "sha256": "88435823961598f8fdc30d39604100025a61947d1b2b92a85ffc52ed35aa5055"
    },
    {
     "file": "woof/ad/samf_host_probe.py",
@@ -6491,7 +6491,7 @@
    },
    {
     "file": "woof/backend/translate/__init__.py",
-    "sha256": "bf9fc529711ba933907e15104bf58d11c3a94751b3e18495c69b67a20fe0b006"
+    "sha256": "26d0a07de3f77e28aa4561e8fefc7d0d7bad139ad68b57fbcb93013d1037039f"
    },
    {
     "file": "woof/chem_micm.py",
@@ -6707,7 +6707,7 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "713e92069ca81f1e030bb6efd0882f43ab5375342c91758188a71a30e1e6c7fd"
+    "sha256": "71bf344c7d098cac88e80d8e059a2b5fb4f45fd49e69f8efc433274d8cdb8a87"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -6867,7 +6867,7 @@
    },
    {
     "file": "woof/core/physics.py",
-    "sha256": "d324aa743d788147ea14071fcf9d84ff7b6884f57bdf38c41e0688d0ff72f8d3"
+    "sha256": "da1773e21e9d915c6936887c78017da693e0ac2e24b914294006b2116594c792"
    },
    {
     "file": "woof/core/physics_fast.py",
@@ -7123,7 +7123,7 @@
    },
    {
     "file": "woof/doctor.py",
-    "sha256": "7b610c261cdd402b1f220be0820308ff877ee71e38e5be60b8a2d9e24d902bef"
+    "sha256": "c07ea4df4f51bdb1573d4c51b4c92318a2530ba1cf0f4bf63cec8869fec6f47d"
    },
    {
     "file": "woof/ensemble/batch_acoustic_fusion.py",
@@ -8417,11 +8417,27 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
+    "sha256": "3bbb58bbee6de2d84bd5c929fd743d75eb9b467f20ce26dda60b6e6252363585"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "3bbb58bbee6de2d84bd5c929fd743d75eb9b467f20ce26dda60b6e6252363585"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
     "sha256": "444fe130d3c3c7f975928377a213f7e164783bcb39bcd44762bc18de82e20000"
    },
    {
     "file": "woof/core/kernels/__init__.py",
+    "sha256": "47533ddde4819212b8f14fef4055c54062f62b60f67024c0d17963fa12326ca0"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
     "sha256": "5a695190445b22969ee4a5aea61680d38625f081c26ffc11f48c5e03aff628a7"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "5efdf49bfae438d2be12b62ac576b20f9951edc271e7e5295598668fd26f70f2"
    },
    {
     "file": "woof/core/kernels/__init__.py",
@@ -8486,6 +8502,10 @@
    {
     "file": "woof/core/kernels/__init__.py",
     "sha256": "fc7bf0a85dbfe666eb1342322099e959b102645a044961871cd46b12e4bcf576"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "ff35ce4266c4e5211d471542aaec92a83cd3b1e06c655eec43f7f3d214a7446f"
    },
    {
     "file": "woof/core/lbc_nest_units.py",
@@ -20792,16 +20812,12 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "2148128f43fa11b4d68e4abd908bc9d9fcb016ca4921a84fda990bacd64c77fc",
-    "sites": {
-     "100": 702
-    }
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
    },
    "native_differences": {
-    "sha256": "e9461362e03828b438ed687f6807d56fadfff3d1ed8019efbaa3dac6cc8d2677",
-    "sites": {
-     "100": 52
-    }
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
    },
    "native_errors": {},
    "options": {
@@ -20820,7 +20836,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "48ebd0c846f1a24f74786def6303c16da3c6af2eee992b65e90b4977b0e72323"
+   "source_sha256": "bd42ecccfca150a5acb739ad0db4cc14d6545352d973f58834b328f901a16bbf"
   },
   "kernels:morrison_aero_refl": {
    "assessment": "static_diagnostic_only",

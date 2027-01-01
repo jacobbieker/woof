@@ -385,7 +385,8 @@ def _available_memory_bytes() -> int | None:
 
 
 def _free_cores() -> int:
-    cores = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else (os.cpu_count() or 1)
+    from woof.hex.cpu_budget import affinity_cpus
+    cores = affinity_cpus()
     try:
         busy = int(round(os.getloadavg()[0]))
     except (AttributeError, OSError):

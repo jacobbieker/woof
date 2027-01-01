@@ -36,6 +36,8 @@ REGIMES = {"deep_convective", "stratiform", "cold_dry", "warm_rain_only",
            "supersaturated", "near_zero_subnormal", "high_terrain",
            "phase_boundaries"}
 STRICT = os.environ.get("GPUWM_WRF_EXACT") == "1"
+#: WRF-Chem's wet-scavenging outputs (lin_et_al's optional qlsink/precr/preci/precs/precg)
+WET_FIELDS = ("qlsink", "precr", "preci", "precs", "precg")
 
 
 def _fixture():
@@ -46,7 +48,7 @@ def _expected(fx) -> dict[str, np.ndarray]:
     return {name: fx[f"out_{name}"] for name in STATE_FIELDS + SURFACE_FIELDS}
 
 
-def run_fixture_columns(fx, kernel=None) -> dict[str, np.ndarray]:
+def run_fixture_columns(fx, kernel=None, wet=False) -> dict[str, np.ndarray]:
     """Run the CUDA scheme over every fixture column, one launch per dt.
 
     Columns are laid side by side as an (nz, 1, ncol) domain.  ``kernel``
@@ -58,6 +60,9 @@ def run_fixture_columns(fx, kernel=None) -> dict[str, np.ndarray]:
     nz, ncol = fx["in_th"].shape
     out = {name: np.empty((nz, ncol), np.float32) for name in STATE_FIELDS}
     out.update({name: np.empty(ncol, np.float32) for name in SURFACE_FIELDS})
+    if wet:
+        # WRF-Chem's wet-scavenging planes (launch_lin's ``wet``), by name
+        out.update({name: np.empty((nz, ncol), np.float32) for name in WET_FIELDS})
     dts = fx["in_dt"]
     for dt in np.unique(dts):
         cols = np.flatnonzero(dts == dt)
@@ -71,6 +76,7 @@ def run_fixture_columns(fx, kernel=None) -> dict[str, np.ndarray]:
                 fx[f"in_{name}"][cols].reshape(1, cols.size)))
 
         state = {name: vol(name) for name in STATE_FIELDS}
+        planes = cp.full((5, nz, 1, cols.size), -9.0, cp.float32) if wet else None
         zeros = cp.zeros((1, cols.size), cp.float32)
         surface = {
             "rainnc": surf("rainnc"), "rainncv": zeros.copy(),
@@ -84,11 +90,14 @@ def run_fixture_columns(fx, kernel=None) -> dict[str, np.ndarray]:
                    surface["rainnc"], surface["rainncv"], surface["snownc"],
                    surface["snowncv"], surface["graupelnc"],
                    surface["graupelncv"], surface["sr"], float(dt),
-                   kernel=kernel)
+                   kernel=kernel, wet=planes)
         for name in STATE_FIELDS:
             out[name][:, cols] = cp.asnumpy(state[name]).reshape(nz, -1)
         for name in SURFACE_FIELDS:
             out[name][cols] = cp.asnumpy(surface[name]).reshape(-1)
+        if wet:
+            for k, name in enumerate(WET_FIELDS):
+                out[name][:, cols] = cp.asnumpy(planes[k]).reshape(nz, -1)
     return out
 
 

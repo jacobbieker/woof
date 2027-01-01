@@ -7,6 +7,18 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Anelastic LES leaf, stage 5b (research tier): an idealised JU2003-style urban dispersion case
+  (`woof.verify.cases.anelastic_ju2003`). It is NOT checked against the JU2003 field data, which this repository
+  does not carry.
+  - Setup: a block array of 30-150 m towers, a southerly wind and a street-level tracer release, against the same
+    case without buildings.
+  - The buildings dilute the plume 7-17x and widen it at the array's front.
+  - The walls stay shut and the tracer mass is conserved to 3e-8.
+- Anelastic LES leaf, stage 5a (research tier): resolved obstacles with walls that do not leak, and passive tracers.
+  - The masked projection uses preconditioned conjugate gradients, with the DFT solver as the preconditioner. It
+    converges in about 7 iterations and leaves the flux through a wall at exactly zero.
+  - Tracers are transported and mixed like theta'. Checkpoints bind the obstacle mask.
+  - CUDA and Metal.
 - Anelastic LES leaf, stage 4 (research tier): a constant-Cd surface drag, and the dry CBL against the compressible
   leaf (`woof.verify.cases.anelastic_cbl`). On the em_les-shaped case the anelastic zi is within 4.5% of the
   compressible leaf's, peak var(w)/w*^2 within 10%, and mixed-layer theta within 0.01 K. CUDA and Metal.

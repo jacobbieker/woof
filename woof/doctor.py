@@ -1885,6 +1885,8 @@ def _canonical(name: str) -> str:
 #: ``tests/test_doctor_extras.py`` fails if this project declares a
 #: requirement this table does not name.
 _IMPORT_NAME = {
+    # The PyPA build frontend ([dev] extra): the wheel-size pre-gate builds with it.
+    "build": "build",
     "cupy-cuda12x": "cupy",
     "cupy-cuda13x": "cupy",
     # The Apple-silicon backend ([gpu-mlx] extra): MLX, and libclang for

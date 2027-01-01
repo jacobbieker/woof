@@ -10,11 +10,11 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 1110,
+  "site_count": 1111,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 86,
     "cupy.RawKernel": 179,
-    "cupy.RawModule": 545,
+    "cupy.RawModule": 546,
     "cupy.ReductionKernel": 26,
     "cupy.cuda.compiler.compile_using_nvrtc": 274
   },
@@ -29,7 +29,7 @@
     "package": {
       "cupy.ElementwiseKernel": 70,
       "cupy.RawKernel": 62,
-      "cupy.RawModule": 256,
+      "cupy.RawModule": 257,
       "cupy.ReductionKernel": 13,
       "cupy.cuda.compiler.compile_using_nvrtc": 185
     },
@@ -12917,6 +12917,24 @@
       "options_are_literal": false,
       "text": "image, _ = compiler.compile_using_nvrtc(",
       "call_sha256": "bfe1afb2ef018a2fc2a6b8bed7829929ccac9c3e4d8d9027dee66b91f2c92548"
+    },
+    {
+      "site": "woof/core/ifs_gwd.py::_module#0",
+      "file": "woof/core/ifs_gwd.py",
+      "qualname": "_module",
+      "ordinal": 0,
+      "surface": "package",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "_module",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "MODULE_OPTIONS",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "return cp.RawModule(code=source, options=MODULE_OPTIONS)",
+      "call_sha256": "1efc05e40d50531c4fd750ebfc283716dbc293ab8c02c3c5b129cdc6841cf74a"
     },
     {
       "site": "woof/core/keps.py::load_keps_module#0",

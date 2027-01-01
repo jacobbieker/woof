@@ -7091,7 +7091,7 @@ class PhysicsDriver:
         entry_min = float(e_sgs.min())
         if not (math.isfinite(entry_min)
                 and entry_min >= float(entry_floor)):
-            xp = cp.get_array_module(e_sgs)
+            xp = np if cp is None else cp.get_array_module(e_sgs)
             good = xp.isfinite(e_sgs) & (e_sgs >= entry_floor)
             healed = int(e_sgs.size) - int(good.sum())
             e_sgs[...] = xp.where(good, e_sgs, entry_floor)
@@ -7159,7 +7159,7 @@ class PhysicsDriver:
         # policy raised over a diagnostic no tendency reads.
         invalid = invalid_shinhong_outputs(
             out, self.state.scratch(
-                (1,), "physics_validation_status").view(cp.uint32))
+                (1,), "physics_validation_status").view(np.uint32))
         fatal = [name for name in invalid
                  if name not in SHINHONG_PASSENGER_OUTPUTS]
         if fatal:
@@ -11222,7 +11222,7 @@ def initialize_physics(
         if set(_labels) & set(_ifs_spp.NTIEDTKE):
             driver.ifs_spp_cumulus = _ifs_spp.IfsSppFactors(
                 _labels, dx=float(cfg.dx), dt=float(getattr(driver, "cudt_seconds", cfg.dt) or cfg.dt),
-                seed=int(getattr(cfg, "ifs_spp_seed", 0)))
+                seed=int(getattr(cfg, "ifs_spp_seed", 0)), scale=float(getattr(cfg, "ifs_spp_scale", 1.0)))
     # ifs_gwd = 1 (woof.core.ifs_gwd_route): the IFS gravity-wave drag's statics on the device once.
     if int(getattr(cfg, "ifs_gwd", 0) or 0):
         from woof.core.ifs_gwd_route import build_ifs_gwd

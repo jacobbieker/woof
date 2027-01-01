@@ -2660,3 +2660,5 @@ tests/test_mesh_export.py
 # Fields on hex cells by shared area, and the RRFS dust file for any mesh (woof hex dust-file), host-only.
 tests/test_cell_overlap.py
 tests/test_dust_file.py
+# The graded test sphere's geometry closes at every level (host-only, no card, no assets).
+tests/test_graded_mesh_closure.py

@@ -85,7 +85,7 @@ IFS_SPP_PARAMETERS = (
 BY_LABEL = {p.label: p for p in IFS_SPP_PARAMETERS}
 
 
-def factor(label: str, pattern, *, magnitude: int = 0, xp=np):
+def factor(label: str, pattern, *, magnitude: int = 0, scale: float = 1.0, xp=np):
     """The multiplicative perturbation ``exp(mu + xmag * pattern)`` of parameter ``label`` (``magnitude``: which of
     its amplitudes, e.g. 0 land, 1 ocean).  Refused for the additive (``idistr`` 0) rows."""
     p = BY_LABEL.get(label)
@@ -96,7 +96,12 @@ def factor(label: str, pattern, *, magnitude: int = 0, xp=np):
                          "defines that form yet")
     if not 0 <= magnitude < len(p.xmag):
         raise ValueError(f"IFS SPP {label} has {len(p.xmag)} amplitude(s); asked for {magnitude}")
-    return xp.exp(p.mu[magnitude] + p.xmag[magnitude] * pattern)
+    if scale == 1.0:
+        return xp.exp(p.mu[magnitude] + p.xmag[magnitude] * pattern)
+    # ifs_spp_scale: every amplitude times ``scale``, the mean kept at 1 (ln1) as UPDATE_MU_SPP_PERTN keeps it
+    xmag = scale * p.xmag[magnitude]
+    mu = -0.5 * (xmag * SDEV) ** 2 if (p.ln1 and p.idistr == 1) else 0.0
+    return xp.exp(mu + xmag * pattern)
 
 
 #: WOOF consumers of the table so far (``RunConfig.ifs_spp``, comma-separated labels): HSDT on the IFS
@@ -169,9 +174,9 @@ class IfsSppFactors:
     """A run's New Tiedtke factors: one pattern per label, advanced once per cumulus call, land magnitudes
     (these labels have one).  ``factors(shape)`` returns {kernel array name: float32 (ny, nx)}."""
 
-    def __init__(self, labels, *, dx: float, dt: float, seed: int):
+    def __init__(self, labels, *, dx: float, dt: float, seed: int, scale: float = 1.0):
         self.labels = tuple(name for name in labels if name in NTIEDTKE)
-        self.dx, self.dt, self.seed = float(dx), float(dt), int(seed)
+        self.dx, self.dt, self.seed, self.scale = float(dx), float(dt), int(seed), float(scale)
         self.patterns = {}
 
     def factors(self, shape):
@@ -183,5 +188,5 @@ class IfsSppFactors:
                 pattern = self.patterns[name] = IfsSppPattern(name, tuple(shape), dx=self.dx, dy=self.dx,
                                                               dt=self.dt, seed=self.seed)
             psi = pattern.advance()
-            out[NTIEDTKE[name]] = cp.ascontiguousarray(factor(name, psi, xp=cp).astype(cp.float32))
+            out[NTIEDTKE[name]] = cp.ascontiguousarray(factor(name, psi, scale=self.scale, xp=cp).astype(cp.float32))
         return out

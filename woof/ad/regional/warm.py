@@ -93,7 +93,8 @@ def _cache_entries() -> int:
 
 def processors() -> int:
     """The processors this process may use."""
-    return len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    from woof.hex.cpu_budget import affinity_cpus
+    return affinity_cpus()
 
 
 def compile_derivatives(cfg, precision: str, held=(), workers: int | None = None) -> dict:

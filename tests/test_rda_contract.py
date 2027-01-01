@@ -180,11 +180,17 @@ def _check_call(obj, npos, kwnames, starred):
 def test_every_woof_name_rda_uses_exists_and_its_calls_bind(path):
     uses = _scan(path)
     problems = []
+    no_cupy = []   # names whose woof module imports cupy, on a host without it
     for lineno, dotted in sorted(set(uses.refs)):
         if dotted in ("woof",):
             continue
         try:
             _resolve(dotted)
+        except ModuleNotFoundError as exc:
+            if (exc.name or "").split(".")[0] == "cupy":
+                no_cupy.append(f"{path.name}:{lineno}: {dotted}")
+            else:
+                problems.append(f"{path.name}:{lineno}: {dotted} -> {type(exc).__name__}: {exc}")
         except Exception as exc:  # noqa: BLE001 - each is a finding, named below
             problems.append(f"{path.name}:{lineno}: {dotted} -> {type(exc).__name__}: {exc}")
     for lineno, dotted, npos, kwnames, starred in uses.calls:
@@ -201,6 +207,11 @@ def test_every_woof_name_rda_uses_exists_and_its_calls_bind(path):
         if why:
             problems.append(f"{path.name}:{lineno}: call of {dotted}: {why}")
     assert not problems, "WOOF-RDA uses a woof name that is gone or re-signed:\n  " + "\n  ".join(problems)
+    if no_cupy:
+        # The same rule as tests/conftest.py's "SKIPPED at call: this install has no cupy": these modules
+        # import cupy at module scope, so a host without it (the hosted CPU legs) cannot resolve them.  The
+        # rest of the file was checked above; a host with cupy or WOOF_BACKEND=host checks these too.
+        pytest.skip(f"no cupy in this install: {len(no_cupy)} name(s) need it to resolve, first {no_cupy[0]}")
 
 
 def test_the_scan_sees_the_private_names_rda_relies_on():

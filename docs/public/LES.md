@@ -624,6 +624,60 @@ both):
 | mixed-layer theta | 300.514 K | 300.507 K |
 | resolved w'theta' at 0.3 zi / Q | 0.570 | 0.616 |
 
+**Resolved obstacles and tracers.** `AnelasticLeaf.build(cfg, solid=mask)`
+takes an `(nz, ny, nx)` mask of obstacle cells. Every face of a solid cell
+is a wall:
+
+- The projection
+  (`woof.core.anelastic.poisson.MaskedProjection`) closes the walls before
+  it solves. The masked operator is solved on the fluid cells by conjugate
+  gradients, preconditioned by the DFT solver, which is exact away from the
+  walls. The flux through a wall is exactly zero after it: the walls do
+  not leak.
+- Sub-grid fluxes through walls are zero.
+- The ground under a building takes no surface heat.
+- Walls are free-slip: there is no wall stress yet.
+
+Passive tracers (`tracers`, `tracer_sources`) are transported and mixed as
+theta' is. Checkpoints carry them and bind the obstacle mask's sha256.
+
+Checks (`tests/test_anelastic_walls.py`):
+
+- The masked solver meets its operator to 2e-6 in 7 iterations.
+- A projection closes every wall exactly and leaves the fluid's divergence
+  at 2e-6 of the start.
+- Flow past a block for 40 steps keeps every wall shut and the tracer out
+  of the building. The tracer mass equals the source's to 1e-7.
+
+**An idealised JU2003-style case** (`woof.verify.cases.anelastic_ju2003`).
+This case is **idealised and not checked against field data**. The JU2003
+measurements (Oklahoma City, 2003) are distributed on request, and this
+repository carries no field data. The case only has the experiment's shape:
+
+- A 4 x 4 array of 60 m towers, 30-150 m tall, on 100 m centres, in a
+  640 m x 640 m x 400 m domain at 10 m.
+- A 5 m/s southerly held aloft, and a seeded 0.5 m/s random start.
+- A street-level tracer release 80 m upwind of the array, for 100 s after
+  a 60 s spin-up.
+- The same case without buildings as the control.
+
+Result on the RTX 3070 (15 minutes for both):
+
+| arc downwind | city: spread, peak | open: spread, peak |
+|---|---|---|
+| 100 m | 34 m, 0.030 | 3.0 m, 0.51 |
+| 200 m | 8.3 m, 0.080 | 2.4 m, 0.55 |
+| 300 m | 4.9 m, 0.075 | 7.8 m, 0.62 |
+
+- The buildings dilute the plume by 7-17x at every arc.
+- They widen it at the array's front.
+- Deeper in, the streets channel it narrower than the open plume.
+- The walls stay shut (wall flux exactly 0), no tracer enters a building,
+  and the tracer's mass equals the release to 3e-8.
+
+The gate (`WOOF_ANELASTIC_BENCHMARKS=1`) asks for the budgets and for the
+wider plume at 100 and 200 m. It asks for no number from the field.
+
 The same boundary layer within the gate's bands (zi 15%, var(w) 30%,
 theta 0.3 K), not the same words. The equations, the lid and the SGS
 details differ.
