@@ -549,6 +549,54 @@ checkpoint crosses the change.
 
 ---
 
+### The anelastic leaf (research tier, in progress)
+
+An opt-in anelastic LES leaf is being built in stages. Anelastic means the
+flow keeps `div(rho0 u) = 0`, with `rho0(z)` the base state's density. It is
+woof's own equation set, not WRF's, and exact mode will refuse it by name.
+The first stage is the pressure solver, `woof.core.anelastic.poisson`:
+
+- It solves the C-grid operator `div(rho0 grad pi)` on a domain periodic
+  in x and y, with stretched layers and no flux through the bottom or top.
+  It uses a discrete Fourier transform in x and y, with the stencil's own
+  eigenvalues, and one tridiagonal solve in z per mode.
+- The projection leaves `div(rho0 u)` at rounding.
+- Every step is an array expression (dense DFT products and a Thomas sweep
+  vectorised across the modes), so CUDA and Metal run the same device code.
+
+**Checks** (`tests/test_anelastic_poisson.py`):
+
+- On a stretched grid with a decaying density, the solver inverts its own
+  operator to 2e-4.
+- A projection takes the divergence of random winds down by more than 1e5.
+- Against `cos cos cos`, the error falls by 3.85 and then 3.96 per halving
+  of the spacing (second order).
+
+The dry dynamics are `woof.core.anelastic.leaf`, the Lipps-Hemler system:
+
+- **Time stepping.** WRF's RK3 (dt/3, dt/2, dt), with a projection after
+  every stage.
+- **Advection.** Flux form at WRF's default orders: 5th-order upwind
+  horizontally, 3rd-order upwind vertically, and 2nd order next to the
+  ground and the lid.
+- **Buoyancy.** `g theta' / theta0` on w.
+- **Mixing.** Smagorinsky-Lilly (Cs 0.18, Prandtl 1/3), with a prescribed
+  surface heat flux and a free-slip ground.
+- **Base state.** `theta0(z)` in hydrostatic balance.
+
+The leaf has its own settings (`AnelasticConfig`, the opt-in); it reads no
+compressible RunConfig, and exact mode refuses it by name. Its checks are in
+`tests/test_anelastic_leaf.py`:
+
+- A warm bubble rises, with `div(rho0 u)` at 1e-7 of `w/dx` after every
+  stage.
+- theta' is conserved to 2e-8.
+- w stays mirror-symmetric to 2e-7.
+- A 0.2 K m/s surface flux adds its heat to 2e-7.
+
+A Taylor-Green check with restart and CBL statistics against the
+compressible leaf follow.
+
 ## 5. Open: what is NOT claimed
 
 - **The WRF `em_les` comparison is measurement, not a maturity
