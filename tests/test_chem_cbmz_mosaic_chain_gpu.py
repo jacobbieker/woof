@@ -197,7 +197,9 @@ def _forecast(steps, sources="", monkeypatch=None, aq=False):
         fields={"xlat": plane(45.0), "xlong": plane(0.0), "ust": plane(0.3), "rmol": plane(-0.01),
                 "znt": plane(0.1), "tsk": plane(300.0), "gsw": plane(600.0), "vegfra": plane(50.0),
                 "ivgtyp": land, "exch_h": cp.full(state.p.shape, 5.0, cp.float32)},
-        noah_params=SimpleNamespace(lutype="USGS"))
+        noah_params=SimpleNamespace(lutype="USGS"),
+        # the bubble has no physics driver; the microphysics' result is the dycore's own
+        accept_microphysics=lambda result, dt=None: None)
     from datetime import datetime
     state.chem.start_time = datetime(2026, 6, 21, 12)
     table = state.chem.table
