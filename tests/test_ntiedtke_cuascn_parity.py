@@ -270,6 +270,7 @@ def cuda_cuascn():
         ro["pten"], ro["pqen"], ro["pqsen"], ro["pgeo"], ro["pgeoh"],
         ro["pap"], ro["paph"], ro["pverv"],
         ivec("lndj"), ivec("kdpl"), fvec("wbase"),
+        cp.ones(ncol, dtype=np.float32), cp.ones(ncol, dtype=np.float32),  # IFS SPP ENTRORG, RPRCON: unperturbed
         io_lev["ptenh"], io_lev["pqenh"], io_lev["ptu"], io_lev["pqu"],
         io_lev["plu"], io_lev["pmfu"], io_lev["pmfus"], io_lev["pmfuq"],
         io_lev["pmful"], io_lev["plude"], io_lev["pdmfup"],

@@ -39,6 +39,8 @@ class IfsGwdDrag:
     levels: dict
     nlev: int
     wms_step: float
+    #: ifs_spp's HSDT (woof.ensemble.ifs_spp): (label, seed) until the first call builds the pattern.
+    spp_hsdt: object = None
     held_u: object = None
     held_v: object = None
     next_wms: float = field(default=-1.0)
@@ -63,7 +65,10 @@ class IfsGwdDrag:
         zf = 0.5 * (zi[:-1] + zi[1:])
         geo_abs = cp.ascontiguousarray((ifs_gwd.RG * zf)[::-1])
         geo_sfc = cp.ascontiguousarray((ifs_gwd.RG * (zf - zi[0]))[::-1])
-        sso = ifs_gwd.gwdrag(aph, ap, geo_sfc, t, u, v, self.hstd, self.gamma, self.theta, self.sig,
+        hstd = self.hstd
+        if self.spp_hsdt is not None:
+            hstd = self._perturbed_hstd(ny, nx, dx, dt)
+        sso = ifs_gwd.gwdrag(aph, ap, geo_sfc, t, u, v, hstd, self.gamma, self.theta, self.sig,
                              levels=self.levels, xp=cp)
         du_e, dv_e = ifs_gwd.apply_sso(u, v, sso["soteu"], sso["sotev"], sso["sobeta"], float(dt))
         if self.held_u is None or float(elapsed) >= self.next_wms:
@@ -78,6 +83,21 @@ class IfsGwdDrag:
         # back to grid-relative
         du += (tu * c + tv * s).reshape(nz, ny, nx).astype(du.dtype)
         dv += (tv * c - tu * s).reshape(nz, ny, nx).astype(dv.dtype)
+
+
+def _perturbed_hstd_impl(self, ny, nx, dx, dt):
+    """HSDT: the subgrid standard deviation times exp(mu + xmag psi) (CALLPAR), one pattern draw per call."""
+    import cupy as cp
+    from woof.ensemble import ifs_spp
+    if not isinstance(self.spp_hsdt, ifs_spp.IfsSppPattern):
+        seed = int(self.spp_hsdt)
+        d = float(np.max(np.asarray(cp.asnumpy(cp.asarray(dx)), np.float64)))
+        self.spp_hsdt = ifs_spp.IfsSppPattern("HSDT", (ny, nx), dx=d, dy=d, dt=float(dt), seed=seed)
+    psi = cp.asarray(self.spp_hsdt.advance(), dtype=cp.float64).reshape(-1)
+    return self.hstd * ifs_spp.factor("HSDT", psi, xp=cp)
+
+
+IfsGwdDrag._perturbed_hstd = _perturbed_hstd_impl
 
 
 def reference_levels(state, nz: int) -> tuple[np.ndarray, np.ndarray]:
@@ -119,4 +139,10 @@ def build_ifs_gwd(state, cfg, static, latitude) -> IfsGwdDrag:
     return IfsGwdDrag(hstd=col(have["IFS_HSTD"]), gamma=col(have["IFS_GAMMA"]), theta=col(have["IFS_THETA"]),
                       sig=col(have["IFS_SIG"]), gelat=col(np.deg2rad(np.asarray(cp.asnumpy(cp.asarray(lat)),
                                                                               np.float64)).reshape(shape)),
-                      levels=levels, nlev=nz, wms_step=ifs_gwd.wms_timestep(float(cfg.dt)))
+                      levels=levels, nlev=nz, wms_step=ifs_gwd.wms_timestep(float(cfg.dt)),
+                      spp_hsdt=(int(getattr(cfg, "ifs_spp_seed", 0)) if "HSDT" in _spp_labels(cfg) else None))
+
+
+def _spp_labels(cfg):
+    from woof.ensemble import ifs_spp
+    return ifs_spp.labels(getattr(cfg, "ifs_spp", ""))

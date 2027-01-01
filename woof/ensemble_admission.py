@@ -35,7 +35,10 @@ IMPLEMENTED_RANDOM_SELECTORS = frozenset({
     # WRF-Solar EPS (woof/core/wrfsolar_eps.py): a RunConfig field each,
     # validated by woof.config.multi_perturb_refusal.
     "multi_perturb", "pert_farms", "pert_deng", "pert_thom", "pert_cld3",
-    "pert_mynn", "pert_noah"})
+    "pert_mynn", "pert_noah",
+    # IFS SPP (woof.ensemble.ifs_spp): a RunConfig field; the ensemble doors refuse it by name
+    # (woof.ensemble.recipe_door.member_configuration) until its spread is calibrated.
+    "ifs_spp"})
 #: The factors of the implemented pert_* switches, RunConfig fields too.
 IMPLEMENTED_PERT_PREFIXES = ("pert_farms_", "pert_deng_", "pert_thom_", "pert_cld3_",
                              "pert_mynn_", "pert_noah_")
@@ -43,6 +46,7 @@ RANDOM_SELECTORS = frozenset({
     "sppt", "skebs", "stoch_force_opt", "spp", "spp_conv", "spp_pbl", "spp_lsm",
     "rand_perturb", "multi_perturb", "perturb_bdy", "perturb_chem_bdy",
     "pert_cld3", "pert_deng", "pert_farms", "pert_mynn", "pert_noah", "pert_thom",
+    "ifs_spp",
 })
 
 #: The two keys every 2.8.4 overlay file carries (schema

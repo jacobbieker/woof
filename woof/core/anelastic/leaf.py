@@ -1,0 +1,388 @@
+"""The dry anelastic LES leaf (woof's own, opt-in research tier; not WRF).
+
+Equations (Lipps and Hemler 1982, dry, no Coriolis):
+
+    du/dt  = -(1/rho0) div(rho0 u u) - grad pi + b k + D(u)
+    dth/dt = -(1/rho0) div(rho0 u th') - w dth0/dz + D(th')
+    div(rho0 u) = 0,        b = g th' / th0
+
+on the C-grid of a domain periodic in x and y, flat ground, a rigid lid
+(w = 0 at the bottom and the top), the base state ``th0(z)`` in hydrostatic
+balance and ``rho0(z)`` from it.  ``pi`` is the pressure perturbation over
+``rho0`` and is the Lagrange multiplier of the constraint
+(:class:`woof.core.anelastic.poisson.AnelasticPoisson`).
+
+* Time: the Wicker-Skamarock RK3 (dt/3, dt/2, dt) of WRF's dycore; every
+  stage ends with a projection, so each stage's winds keep div(rho0 u) = 0.
+* Advection: flux form, the transported quantity interpolated to the
+  faces with WRF's default orders (5th-order upwind horizontally, 3rd-order
+  upwind vertically, 2nd order at the rows next to the ground and the lid),
+  the transporting velocity averaged to second order.
+* Mixing: Smagorinsky-Lilly (Cs, Prandtl 1/3), down-gradient with a
+  cell-centred eddy viscosity; the ground takes a prescribed kinematic heat
+  flux (K m/s) and no momentum flux (free slip).
+
+Everything is an array expression over the fields, so CUDA and Metal (the
+CuPy facade) run the same device code.  Exact mode refuses the leaf by
+name: there are no WRF words to match.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from woof.core.anelastic.poisson import AnelasticPoisson
+
+G = 9.81
+CP = 1004.0
+RD = 287.0
+P00 = 1.0e5
+
+
+class AnelasticRefused(ValueError):
+    """A configuration the anelastic leaf refuses by name."""
+
+
+@dataclass(frozen=True)
+class AnelasticConfig:
+    """The leaf's settings (its own; the compressible RunConfig is not read)."""
+
+    nx: int
+    ny: int
+    dx: float
+    dy: float
+    z_w: tuple          # w-level heights (m), nz + 1, from 0
+    dt: float
+    theta0: tuple       # base potential temperature at the mass levels (K)
+    p_surface: float = 1.0e5
+    smagorinsky: float = 0.18
+    prandtl: float = 1.0 / 3.0
+    surface_heat_flux: float = 0.0     # kinematic, K m/s
+    sgs: bool = True
+    #: A constant kinematic viscosity (m2/s) in place of Smagorinsky-Lilly
+    #: (the verification cases; 0 = Smagorinsky), diffusivity viscosity / Pr.
+    viscosity: float = 0.0
+
+    def __post_init__(self):
+        from woof.correct_mode import exact_run
+        if exact_run():
+            raise AnelasticRefused(
+                "the anelastic LES leaf (woof.core.anelastic) is woof's own "
+                "equation set with no WRF reference, so exact mode "
+                "(physics.mode = 'exact', or a strict GPUWM_WRF_EXACT=1 process) "
+                "refuses it; run correct mode")
+        z = np.asarray(self.z_w, float)
+        if z.ndim != 1 or z.size < 3 or z[0] != 0.0 or np.any(np.diff(z) <= 0):
+            raise AnelasticRefused("z_w must rise from 0 with at least 2 layers")
+        if len(self.theta0) != z.size - 1:
+            raise AnelasticRefused("theta0 needs one value per layer")
+        for name in ("dx", "dy", "dt"):
+            if not (math.isfinite(getattr(self, name)) and getattr(self, name) > 0):
+                raise AnelasticRefused(f"{name} must be positive")
+        if self.nx < 6 or self.ny < 6:
+            raise AnelasticRefused("the 5th-order stencil needs nx, ny >= 6")
+
+
+def base_state(cfg: AnelasticConfig):
+    """(theta0, rho0 at the mass levels, theta0 and rho0 at the w levels),
+    float64, hydrostatic: d(exner)/dz = -g / (cp theta0)."""
+    z_w = np.asarray(cfg.z_w, np.float64)
+    zm = 0.5 * (z_w[1:] + z_w[:-1])
+    th = np.asarray(cfg.theta0, np.float64)
+    thw = np.empty(z_w.size)
+    thw[1:-1] = 0.5 * (th[1:] + th[:-1])
+    thw[0], thw[-1] = th[0], th[-1]
+    exner_w = np.empty(z_w.size)
+    exner_w[0] = (cfg.p_surface / P00) ** (RD / CP)
+    for k in range(z_w.size - 1):
+        exner_w[k + 1] = exner_w[k] - G * (z_w[k + 1] - z_w[k]) / (CP * th[k])
+    exner = exner_w[:-1] - G * (zm - z_w[:-1]) / (CP * th)
+    rho = P00 * exner ** (CP / RD - 1.0) / (RD * th)
+    rhow = P00 * exner_w ** (CP / RD - 1.0) / (RD * thw)
+    return th, rho, thw, rhow
+
+
+@dataclass
+class AnelasticState:
+    u: object           # (nz, ny, nx) west faces
+    v: object           # (nz, ny, nx) south faces
+    w: object           # (nz + 1, ny, nx) w levels
+    theta: object       # (nz, ny, nx) theta'
+    pi: object          # (nz, ny, nx) the last stage's pressure
+    time: float = 0.0
+    steps: int = 0
+
+
+# ---- interpolation to faces --------------------------------------------------
+
+def _upwind5(cp, phi, vel, axis):
+    """phi at the faces between index i-1 and i along a periodic ``axis``
+    (the face index is i), 5th-order upwind for the face velocity ``vel``."""
+    r = lambda s: cp.roll(phi, s, axis)
+    p_m3, p_m2, p_m1, p_0, p_p1, p_p2 = r(3), r(2), r(1), phi, r(-1), r(-2)
+    f6 = (37.0 * (p_0 + p_m1) - 8.0 * (p_p1 + p_m2) + (p_p2 + p_m3)) / 60.0
+    corr = ((p_p2 - p_m3) - 5.0 * (p_p1 - p_m2) + 10.0 * (p_0 - p_m1)) / 60.0
+    return f6 - cp.sign(vel) * corr
+
+
+def _upwind3_vertical(cp, phi, vel):
+    """phi at the interior w levels 1..nz-1 (between layers k-1 and k) for
+    the level velocity ``vel`` (nz - 1 levels): 3rd-order upwind, 2nd order
+    next to the ground and the lid."""
+    nz = phi.shape[0]
+    out = 0.5 * (phi[1:] + phi[:-1])
+    if nz >= 4:
+        k = slice(1, nz - 2)    # levels 2..nz-2: phi[k-2..k+1] exist
+        pm2, pm1, p0, pp1 = phi[0:nz - 3], phi[1:nz - 2], phi[2:nz - 1], phi[3:nz]
+        f4 = (7.0 * (p0 + pm1) - (pp1 + pm2)) / 12.0
+        corr = ((pp1 - pm2) - 3.0 * (p0 - pm1)) / 12.0
+        out[k] = f4 + cp.sign(vel[k]) * corr
+    return out
+
+
+# ---- the leaf -----------------------------------------------------------------
+
+@dataclass
+class AnelasticLeaf:
+    cfg: AnelasticConfig
+    poisson: AnelasticPoisson
+    rho: object
+    rhow: object
+    theta0: object
+    theta0w: object
+    dz: object
+    dzw: object
+    dthdz: object
+    receipt: dict = field(default_factory=dict)
+
+    @classmethod
+    def build(cls, cfg: AnelasticConfig):
+        import cupy as cp
+        th, rho, thw, rhow = base_state(cfg)
+        z_w = np.asarray(cfg.z_w, np.float64)
+        zm = 0.5 * (z_w[1:] + z_w[:-1])
+        dzw = np.ones(z_w.size)
+        dzw[1:-1] = np.diff(zm)
+        dthdz = np.zeros(th.size)
+        if th.size > 1:
+            dthdz = np.gradient(th, zm)
+        f = lambda a: cp.asarray(np.ascontiguousarray(a, np.float32))
+        poisson = AnelasticPoisson.build(cfg.nx, cfg.ny, cfg.dx, cfg.dy, z_w, rho, rhow)
+        return cls(cfg=cfg, poisson=poisson, rho=f(rho), rhow=f(rhow), theta0=f(th),
+                   theta0w=f(thw), dz=f(np.diff(z_w)), dzw=f(dzw), dthdz=f(dthdz),
+                   receipt=dict(equations="anelastic (Lipps-Hemler), dry",
+                                advection="5th/3rd-order upwind flux form",
+                                mixing="Smagorinsky-Lilly" if cfg.sgs else "none"))
+
+    def zeros(self) -> AnelasticState:
+        import cupy as cp
+        c = self.cfg
+        nz = len(c.z_w) - 1
+        z = lambda n: cp.zeros((n, c.ny, c.nx), cp.float32)
+        return AnelasticState(u=z(nz), v=z(nz), w=z(nz + 1), theta=z(nz), pi=z(nz))
+
+    # ---- tendencies ----------------------------------------------------------
+    def _flux_div_h(self, cp, q_x, q_y, ux, vy):
+        """(1/rho0) div_h(rho0 ...) of the face fluxes: q_x along x on the
+        x faces of the control volume (index i: between i-1 and i), q_y
+        along y; rho0 is constant on a level, so it cancels horizontally."""
+        c = self.cfg
+        return -((cp.roll(ux * q_x, -1, 2) - ux * q_x) / np.float32(c.dx)
+                 + (cp.roll(vy * q_y, -1, 1) - vy * q_y) / np.float32(c.dy))
+
+    def tendencies(self, s: AnelasticState):
+        import cupy as cp
+        c = self.cfg
+        nz = s.theta.shape[0]
+        rho = self.rho[:, None, None]
+        rhow = self.rhow[:, None, None]
+        dz = self.dz[:, None, None]
+        dzw = self.dzw[:, None, None]
+        u, v, w, th = s.u, s.v, s.w, s.theta
+        half = np.float32(0.5)
+
+        # Scalars (theta') on the mass points: faces u (x), v (y), w (z).
+        tth = self._flux_div_h(cp, _upwind5(cp, th, u, 2), _upwind5(cp, th, v, 1), u, v)
+        fz = cp.zeros((nz + 1,) + th.shape[1:], cp.float32)
+        fz[1:-1] = rhow[1:-1] * w[1:-1] * _upwind3_vertical(cp, th, w[1:-1])
+        tth -= (fz[1:] - fz[:-1]) / (dz * rho)
+        tth -= half * (w[1:] + w[:-1]) * self.dthdz[:, None, None]
+
+        # u on the x faces: fluxes at the mass points (x), corners (y), and
+        # the (x-face, w-level) edges (z).
+        # along x the control volume's faces are the mass points i-1 and i
+        ux = half * (u + cp.roll(u, 1, 2))                   # at mass i-1 (face of u_i's cell, west)
+        qx = _upwind5(cp, u, ux, 2)
+        vy = half * (v + cp.roll(v, 1, 2))                   # v at the corner (i-1/2, j-1/2)
+        qy = _upwind5(cp, u, vy, 1)
+        tu = self._flux_div_h(cp, qx, qy, ux, vy)
+        wu = half * (w + cp.roll(w, 1, 2))                   # w at (x face, level)
+        fzu = cp.zeros_like(fz)
+        fzu[1:-1] = rhow[1:-1] * wu[1:-1] * _upwind3_vertical(cp, u, wu[1:-1])
+        tu -= (fzu[1:] - fzu[:-1]) / (dz * rho)
+
+        # v on the y faces.
+        uy = half * (u + cp.roll(u, 1, 1))                   # u at the corner
+        qx = _upwind5(cp, v, uy, 2)
+        vv = half * (v + cp.roll(v, 1, 1))                   # at mass j-1
+        qy = _upwind5(cp, v, vv, 1)
+        tv = self._flux_div_h(cp, qx, qy, uy, vv)
+        wv = half * (w + cp.roll(w, 1, 1))
+        fzv = cp.zeros_like(fz)
+        fzv[1:-1] = rhow[1:-1] * wv[1:-1] * _upwind3_vertical(cp, v, wv[1:-1])
+        tv -= (fzv[1:] - fzv[:-1]) / (dz * rho)
+
+        # w on the levels (interior 1..nz-1): horizontal fluxes at the
+        # (x face, level) and (y face, level) edges, vertical at the mass
+        # points.
+        ul = cp.zeros_like(w)
+        vl = cp.zeros_like(w)
+        ul[1:-1] = half * (u[1:] + u[:-1])
+        vl[1:-1] = half * (v[1:] + v[:-1])
+        tw = self._flux_div_h(cp, _upwind5(cp, w, ul, 2), _upwind5(cp, w, vl, 1), ul, vl)
+        wc = half * (w[1:] + w[:-1])                          # at the mass points
+        fm = rho * wc * wc                                    # 2nd order at the mass points
+        tw[1:-1] -= (fm[1:] - fm[:-1]) / (dzw[1:-1] * rhow[1:-1])
+        tw[1:-1] += np.float32(G) * half * (th[1:] + th[:-1]) / self.theta0w[1:-1, None, None]
+        tw[0] = 0.0
+        tw[-1] = 0.0
+
+        if c.sgs:
+            self._mixing(cp, s, tu, tv, tw, tth)
+        else:
+            self._surface(cp, tth)
+        return tu, tv, tw, tth
+
+    def _surface(self, cp, tth):
+        c = self.cfg
+        if c.surface_heat_flux:
+            tth[0] += np.float32(c.surface_heat_flux) * self.rhow[0] / (self.rho[0] * self.dz[0])
+
+    def _mixing(self, cp, s, tu, tv, tw, tth):
+        """Smagorinsky-Lilly, down-gradient, the ground free-slip with the
+        prescribed heat flux, no flux through the lid."""
+        c = self.cfg
+        dx, dy = np.float32(c.dx), np.float32(c.dy)
+        dz = self.dz[:, None, None]
+        dzw = self.dzw[:, None, None]
+        rho = self.rho[:, None, None]
+        rhow = self.rhow[:, None, None]
+        u, v, w, th = s.u, s.v, s.w, s.theta
+        half = np.float32(0.5)
+        # strain at the mass points (centred differences)
+        dudx = (cp.roll(u, -1, 2) - u) / dx
+        dvdy = (cp.roll(v, -1, 1) - v) / dy
+        dwdz = (w[1:] - w[:-1]) / dz
+        uc = half * (u + cp.roll(u, -1, 2))
+        vc = half * (v + cp.roll(v, -1, 1))
+        dudy = (cp.roll(uc, -1, 1) - cp.roll(uc, 1, 1)) / (2 * dy)
+        dvdx = (cp.roll(vc, -1, 2) - cp.roll(vc, 1, 2)) / (2 * dx)
+        s2 = 2 * (dudx ** 2 + dvdy ** 2 + dwdz ** 2) + (dudy + dvdx) ** 2
+        delta = (self.dz * np.float32(c.dx * c.dy)) ** np.float32(1.0 / 3.0)
+        km = (np.float32(c.smagorinsky) * delta[:, None, None]) ** 2 * cp.sqrt(s2)
+        if c.viscosity > 0.0:
+            km = cp.full(th.shape, np.float32(c.viscosity), cp.float32)
+        kh = km / np.float32(c.prandtl)
+
+        def diffuse(phi, k, lid_zero=True):
+            """div(K grad phi) for a mass-point field (periodic x, y)."""
+            kx = half * (k + cp.roll(k, 1, 2))
+            ky = half * (k + cp.roll(k, 1, 1))
+            fx = kx * (phi - cp.roll(phi, 1, 2)) / dx
+            fy = ky * (phi - cp.roll(phi, 1, 1)) / dy
+            out = (cp.roll(fx, -1, 2) - fx) / dx + (cp.roll(fy, -1, 1) - fy) / dy
+            kz = half * (k[1:] + k[:-1])
+            fz = cp.zeros((phi.shape[0] + 1,) + phi.shape[1:], cp.float32)
+            fz[1:-1] = rhow[1:-1] * kz * (phi[1:] - phi[:-1]) / dzw[1:-1]
+            out += (fz[1:] - fz[:-1]) / (dz * rho)
+            return out
+
+        tth += diffuse(th, kh)
+        if c.surface_heat_flux:
+            tth[0] += np.float32(c.surface_heat_flux) * self.rhow[0] / (self.rho[0] * self.dz[0])
+        tu += diffuse(u, half * (km + cp.roll(km, 1, 2)))
+        tv += diffuse(v, half * (km + cp.roll(km, 1, 1)))
+        # w: horizontal and vertical down-gradient mixing on the levels
+        kw = cp.zeros_like(w)
+        kw[1:-1] = half * (km[1:] + km[:-1])
+        kxw = half * (kw + cp.roll(kw, 1, 2))
+        kyw = half * (kw + cp.roll(kw, 1, 1))
+        fx = kxw * (w - cp.roll(w, 1, 2)) / dx
+        fy = kyw * (w - cp.roll(w, 1, 1)) / dy
+        hw = (cp.roll(fx, -1, 2) - fx) / dx + (cp.roll(fy, -1, 1) - fy) / dy
+        fzm = rho * km * (w[1:] - w[:-1]) / dz
+        tw[1:-1] += hw[1:-1] + (fzm[1:] - fzm[:-1]) / (dzw[1:-1] * rhow[1:-1])
+
+    # ---- the step --------------------------------------------------------------
+    def step(self, s: AnelasticState, n: int = 1) -> AnelasticState:
+        """``n`` RK3 steps, a projection after every stage."""
+        dt = float(self.cfg.dt)
+        for _ in range(n):
+            u0, v0, w0, t0 = s.u.copy(), s.v.copy(), s.w.copy(), s.theta.copy()
+            for frac in (1.0 / 3.0, 0.5, 1.0):
+                tu, tv, tw, tth = self.tendencies(s)
+                h = np.float32(frac * dt)
+                s.u = u0 + h * tu
+                s.v = v0 + h * tv
+                s.w = w0 + h * tw
+                s.theta = t0 + h * tth
+                s.w[0] = 0.0
+                s.w[-1] = 0.0
+                s.pi = self.poisson.project(s.u, s.v, s.w, frac * dt)
+            s.time += dt
+            s.steps += 1
+        return s
+
+    # ---- checkpoints ------------------------------------------------------------
+    CHECKPOINT_FIELDS = ("u", "v", "w", "theta", "pi")
+
+    def checkpoint(self, s: AnelasticState) -> dict:
+        """The state's words and clock, with the settings it ran under."""
+        import dataclasses
+
+        import cupy as cp
+        out = {name: cp.asnumpy(getattr(s, name)) for name in self.CHECKPOINT_FIELDS}
+        out.update(time=np.float64(s.time), steps=np.int64(s.steps),
+                   config=np.asarray(repr(dataclasses.asdict(self.cfg))))
+        return out
+
+    def restore(self, saved: dict) -> AnelasticState:
+        """A state from :meth:`checkpoint`; other settings refuse by name."""
+        import dataclasses
+
+        import cupy as cp
+        if str(np.asarray(saved["config"])) != repr(dataclasses.asdict(self.cfg)):
+            raise AnelasticRefused("the checkpoint was written under other anelastic "
+                                   "settings; a resume continues the run it was written by")
+        s = self.zeros()
+        for name in self.CHECKPOINT_FIELDS:
+            value = np.asarray(saved[name])
+            if value.shape != getattr(s, name).shape or value.dtype != np.float32:
+                raise AnelasticRefused(f"checkpoint field {name!r} is {value.dtype}{value.shape}")
+            setattr(s, name, cp.asarray(value))
+        s.time = float(saved["time"])
+        s.steps = int(saved["steps"])
+        return s
+
+    def save(self, path, s: AnelasticState) -> None:
+        np.savez(path, **self.checkpoint(s))
+
+    def load(self, path) -> AnelasticState:
+        with np.load(path) as saved:
+            return self.restore({k: saved[k] for k in saved.files})
+
+    def divergence(self, s: AnelasticState):
+        return self.poisson.divergence(s.u, s.v, s.w)
+
+    def theta_content(self, s: AnelasticState) -> float:
+        """sum(rho0 theta' dV) (kg K), float64 on the host."""
+        import cupy as cp
+        c = self.cfg
+        vol = cp.asnumpy(self.rho * self.dz).astype(np.float64) * c.dx * c.dy
+        return float((cp.asnumpy(s.theta).astype(np.float64).sum(axis=(1, 2)) * vol).sum())
+
+
+__all__ = ["AnelasticConfig", "AnelasticLeaf", "AnelasticRefused", "AnelasticState",
+           "base_state"]

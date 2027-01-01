@@ -74,7 +74,15 @@ def _install(summary: dict):
         twin_call = (dict(twin_fields, albedo=twin_fields["albsol"],
                           albbck=twin_fields["albbcksol"])
                      if alb_sol == 1 else twin_fields)
-        _ruc_lsm_step_reference(twin_call, twin_atm, **twin_kwargs)
+        # Likewise the snow energy closure: ruc_lsm_step opens its scope for
+        # the step, so the twin opens the same one around the reference arm.
+        closure = bool(twin_kwargs.pop("ruc_snow_closure", False))
+        if closure:
+            from woof.core.ruc_tier import ruc_snow_closure_scope
+            with ruc_snow_closure_scope(True):
+                _ruc_lsm_step_reference(twin_call, twin_atm, **twin_kwargs)
+        else:
+            _ruc_lsm_step_reference(twin_call, twin_atm, **twin_kwargs)
         summary["reference_is_production"] = bool(int(kwargs.get("spp_lsm", 0)))
         summary["calls"] = summary.get("calls", 0) + 1
         summary["mosaic_lu"] = int(kwargs.get("mosaic_lu", 0))
