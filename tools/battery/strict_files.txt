@@ -88,3 +88,4 @@ tests/test_metal_f32s_arithmetic.py
 tests/test_ntu_wrf481_oracle.py
 tests/test_tempo_v305.py
 tests/test_windfarm_fitch_cells_480.py
+tests/test_shinhong480_bep_replay_gpu.py

@@ -795,9 +795,16 @@ _CORE_MODULES = {
 #: forecast, from the LIVE parent and the relocation initializer's donor rule;
 #: its importers are `relocation_continuation.py` (excluded here),
 #: `woof/runtime.py` and `woof/core/physics_continuation.py`, neither staged.
+#: `tiled_spawn.py` is ranked_spawn's single-card twin: it builds a mid-run
+#: nest one tile window at a time from the LIVE parent, imports
+#: nest_spawn_init and ranked_spawn at module scope, and its only importer is
+#: `woof/prepared_domain_tree_forecast.py`, excluded above.  Staged, it
+#: pulled nest_spawn_init and through it woof/core/preflight.py, whose
+#: restart-inventory import this builder refuses.
 _INGEST_EXCLUDES = {"preflight.py", "nest_spawn_init.py",
                     "relocation_init.py", "relocation_continuation.py",
-                    "moved_ground.py", "case_store.py", "ranked_spawn.py"}
+                    "moved_ground.py", "case_store.py", "ranked_spawn.py",
+                    "tiled_spawn.py"}
 #: `woof/obs/sources.py` is the seam between the ingest lane and the scoring
 #: lane: it builds the scorer's dataclasses and reaches
 #: `woof.verify.obs.contracts` to do it.  RW-WPS ships no verification

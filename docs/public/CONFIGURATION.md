@@ -454,7 +454,7 @@ mass and its transported number concentration. The default is `false`.
 At 320 m the effect varied by storm. In the second trial both 1 km
 reflectivity power scores moved farther from the WRF values.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 530,
+**Which keys a `[[domain]]` table may override.** Exactly these 533,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -492,7 +492,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     eps_deng_w_factor  rhs_ph_specified_x_fourth  afwa_ptype_cloud_top_intent
     rrtm_lw_cold_cloud_ice  diff_6th_rate_per_second  wdm7_rain_fall_conserves_water
     nest_keeps_parent_ice  gf_thin_layer_downdraft  temf_calm_exchange_floor
-    morrison_aero_vapour_limit  kf_convective_snow_ratio  shinhong_bep_rural_drag  woof_quirk_corrections  mynn_sfclay_psih_zolzt
+    morrison_aero_vapour_limit  kf_convective_snow_ratio  woof_quirk_corrections  mynn_sfclay_psih_zolzt
     urban_param_file  obstacle_opt  obstacle_file  obstacle_solid_fraction
     obstacle_relax_factor  obstacle_drag_coefficient  obstacle_wall_z0
     obstacle_heat_opt  obstacle_wall_temperature  obstacle_roof_temperature
@@ -1501,7 +1501,7 @@ conduction to indoor air at `obstacle_indoor_temperature` K (150 to 400,
 required). The two surface temperatures above are the slabs' start.
 `obstacle_wall_material` and `obstacle_roof_material` name the facades' and
 roofs' material (`concrete`, the default, `brick`, `stone`, `asphalt` or
-`wood`). These three keys are refused without option 2. The facets absorb
+`wood`). All three keys are refused without option 2. The facets absorb
 the radiation driver's direct and diffuse shortwave (SWDDIR, SWDDIF), with
 obstacle shadows and sky view factors, and longwave from the sky (GLW) and
 the ground (TSK, EMISS). See

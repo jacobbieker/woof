@@ -97,7 +97,7 @@ geog = ["rasterio>=1.3", "pyproj>=3.6"]
 obs = ["pyarrow>=15", "pandas>=2.2"]
 dealias = []
 # ruff==0.13.3: the lint job (tests/test_no_undefined_names.py) is held to one ruff release so new rules cannot redden it.
-dev = ["pytest>=8.0", "pytest-xdist>=3.5", "pyyaml>=6.0", "setuptools>=77", "ruff==0.13.3"]
+dev = ["pytest>=8.0", "pytest-xdist>=3.5", "pyyaml>=6.0", "setuptools>=77", "ruff==0.13.3", "build>=1.2"]
 publish = ["huggingface_hub>=0.23", "h5py>=3.10"]
 # Opt-in neural-network column physics on CUDA (woof.nn, docs/nn-physics.md):
 # PyTorch in woof's own interpreter, so a column model shares the forecast's

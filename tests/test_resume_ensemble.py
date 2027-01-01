@@ -26,6 +26,14 @@ def _run(root, statuses, *, config, prepared=True, when=1000):
     return root / "ensemble-restart.json"
 
 
+@pytest.fixture(autouse=True)
+def _no_card_preflight(monkeypatch):
+    """The resume door's roster logic, not its CuPy/card preflight: the hosted CPU legs have no CuPy, and the
+    forecast these tests stop short of is stubbed (tests/test_cli.py does the same)."""
+    from woof import capabilities
+    monkeypatch.setattr(capabilities, "require_for_command", lambda *a, **k: None)
+
+
 @pytest.fixture
 def config(tmp_path):
     path = tmp_path / "case.toml"

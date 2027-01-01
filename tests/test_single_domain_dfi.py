@@ -443,7 +443,10 @@ def test_a_filter_phase_keeps_the_seeded_leaf_area(monkeypatch, rdlai2d):
     factory = dfi_model.DfiPhysicsInitialization(state, {"cumulus": None})
     fresh = SimpleNamespace(fields={"lai": np.full((2, 3), np.nan, dtype=np.float32)})
     monkeypatch.setattr("woof.core.physics.initialize_physics", lambda state, cfg, **kw: fresh)
-    monkeypatch.setattr("woof.core.dycore.update_diagnostics", lambda state, opt: None)
+    # dycore binds update_diagnostics only where CuPy imports; the CPU runner
+    # has none, and restore_base reads it from there.
+    monkeypatch.setattr("woof.core.dycore.update_diagnostics", lambda state, opt: None,
+                        raising=False)
     cfg = SimpleNamespace(rdlai2d=rdlai2d, hypsometric_opt=2)
     driver = factory.reinitialize(cfg, epoch=0)
     assert driver is fresh

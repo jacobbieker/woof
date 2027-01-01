@@ -643,7 +643,8 @@ def test_the_tree_heats_every_domain_from_its_own_windows(tmp_path):
 def test_a_heated_tree_is_not_rolled_back_automatically(tmp_path):
     from woof.stability_recovery import NestedHealthRecovery, RecoveryRefused
 
-    recovery = NestedHealthRecovery(model=SimpleNamespace(), experiment=SimpleNamespace(),
+    # The recovery reads each declared domain's run when it is built.
+    recovery = NestedHealthRecovery(model=SimpleNamespace(), experiment=SimpleNamespace(domains=()),
                                     output_directory=tmp_path,
                                     refusal=lambda: "heating clocks are not restored")
     with pytest.raises(RecoveryRefused, match="heating clocks"):

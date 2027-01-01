@@ -294,7 +294,7 @@ def _bind_rank_thread(cp: Any, device: int, rank: int | None = None) -> str | No
                   "this process may use", file=sys.stderr, flush=True)
             return None
         os.sched_setaffinity(0, chosen)
-        held = _cpu_words(os.sched_getaffinity(0))
+        held = _cpu_words(affinity_cpu_set() or ())
     except (OSError, ValueError, AttributeError) as error:
         print(f"woof hex: {who} is not bound to its card's CPUs: {type(error).__name__}: {error}", file=sys.stderr,
               flush=True)

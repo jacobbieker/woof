@@ -480,7 +480,11 @@ HANDED_ON = (("--waves", "waves", "off"), ("--waves-options", "waves_options", "
              ("--view-label", "view_label", None), ("--lagged", "lagged", None), ("--stochastic", "stochastic", None),
              ("--stochastic-seed", "stochastic_seed", None), ("--cards-per-member", "cards_per_member", "auto"),
              ("--ensemble-percentiles", "ensemble_percentiles", False), ("--prepare-ahead", "prepare_ahead", None),
-             ("--points", "points", None), ("--sounding-every-hours", "sounding_every_hours", None), ("--sea", "sea", None))
+             ("--points", "points", None), ("--sounding-every-hours", "sounding_every_hours", None), ("--sea", "sea", None),
+             # a branched ensemble (woof.hex.branch_ensemble): each cycle branches its members off its own control
+             ("--branch-at-hours", "branch_at_hours", None), ("--branch-fanout", "branch_fanout", None),
+             ("--branch-perturbation", "branch_perturbation", "reseed"), ("--branch-amplitude", "branch_amplitude", None),
+             ("--branch-length-km", "branch_length_km", 500.0), ("--branch-inflation", "branch_inflation", 1.0))
 #: Flags of ``global`` that cannot hold for every cycle of a store: refused by name, with what to use.
 NOT_PER_CYCLE = (("--work-dir", "work_dir", None, "each cycle's run folder is made under --store"),
                  ("--lead-hours", "lead_hours", 0, "each run here starts at its own cycle; use woof hex global"),

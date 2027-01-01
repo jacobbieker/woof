@@ -6419,7 +6419,7 @@
    },
    {
     "file": "woof/ad/regional/warm.py",
-    "sha256": "caf44d31de0220f0406abb32a5a34aa9dbb87e0268f34818bc4b7847886b2454"
+    "sha256": "88435823961598f8fdc30d39604100025a61947d1b2b92a85ffc52ed35aa5055"
    },
    {
     "file": "woof/ad/samf_host_probe.py",
@@ -6867,7 +6867,7 @@
    },
    {
     "file": "woof/core/physics.py",
-    "sha256": "650dacc5c7532f039ce7132fb999a38ef112e4190d8045711efd48994a2e3911"
+    "sha256": "59a958e0da1787590f74900a3d0ad3109b2bdc1b29fd4f788980b1dd95cff56a"
    },
    {
     "file": "woof/core/physics_fast.py",
@@ -7123,7 +7123,7 @@
    },
    {
     "file": "woof/doctor.py",
-    "sha256": "7b610c261cdd402b1f220be0820308ff877ee71e38e5be60b8a2d9e24d902bef"
+    "sha256": "c07ea4df4f51bdb1573d4c51b4c92318a2530ba1cf0f4bf63cec8869fec6f47d"
    },
    {
     "file": "woof/ensemble/batch_acoustic_fusion.py",

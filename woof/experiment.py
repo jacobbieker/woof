@@ -413,7 +413,7 @@ _DOMAIN_RUN_OVERRIDES = (
     "obstacle_relax_factor", "obstacle_drag_coefficient", "obstacle_wall_z0",
     "obstacle_heat_opt", "obstacle_wall_temperature",
     "obstacle_roof_temperature", "obstacle_diffusion_opt",
-    "obstacle_roof_temperature", "nest_loglaw_fill", "nest_loglaw_z0",
+    "nest_loglaw_fill", "nest_loglaw_z0",
     # Which scheme carries a domain's buildings depends on its own spacing.
     "urban_scale_opt", "urban_scale_dx_m",
     "obstacle_indoor_temperature", "obstacle_wall_material",

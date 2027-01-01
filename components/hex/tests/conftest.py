@@ -223,7 +223,18 @@ def _process_run_state_restored():
     from woof.hex import compile_memory
     compile_state = [(held, dict(held)) for held in (compile_memory._held_for_run, compile_memory._shared_by)]
     numerics_state = _numerics_state()
+    # The engine's selected array backend (woof.backend._selected) is the same kind of state: a test that stood a
+    # CuPy stub in sys.modules and reached get_backend() left that stub as every later test's array module (CPU
+    # leg, 31 Dec 2026: the refine-epoch tests failed on "SimpleNamespace has no attribute asarray" instead of
+    # skipping for want of CuPy). WOOF_BACKEND, which the selection writes, is restored with the knobs above.
+    try:
+        import woof.backend as engine_backend
+    except ModuleNotFoundError:
+        engine_backend = None
+    selected_backend = getattr(engine_backend, "_selected", None)
     yield
+    if engine_backend is not None and getattr(engine_backend, "_selected", None) is not selected_backend:
+        engine_backend._selected = selected_backend
     for held, before in compile_state:
         held.update(before)
     for name in set(_run_knobs()) - set(knobs):

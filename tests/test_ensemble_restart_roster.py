@@ -679,6 +679,10 @@ def test_checkpointed_members_share_card_without_losing_durable_roster(tmp_path,
     def member_scope(**kwargs):
         yield SimpleNamespace(receipt=lambda: {"member_id": kwargs["member_id"], "device_id": kwargs["device_id"]})
     monkeypatch.setattr(member_stream, "member_cuda_scope", member_scope)
+    # Two members share the card under the GIL build's measured cap; a
+    # free-threaded Python sizes the batch from free memory instead
+    # (woof.ensemble.packing_policy), which is not what this checks.
+    monkeypatch.setattr("woof.free_threading.gil_enabled", lambda: True)
     collector = HeldCollector(tmp_path)
     run = session(tmp_path, collector)
     run.array_module = SimpleNamespace(cuda=SimpleNamespace(Stream=lambda: None,

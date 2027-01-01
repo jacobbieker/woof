@@ -4172,6 +4172,9 @@ CHEM_FORK_RUN_DEFAULTS = {"simple_dir_fdb": 0, "enh_vermix": False,
                           # The UoC dust model at WRF's default (every run
                           # before the key).
                           "dust_schme": 2,
+                          # The photolysis cadence at its default (every run
+                          # before the key; read only under phot_opt).
+                          "photdt": 0.0,
                           # MOSAIC's N2O5 uptake off, WRF's default (every
                           # run before the key).
                           "n2o5_hetchem": 0}
@@ -4190,6 +4193,13 @@ def _drop_inert_fire_block(values: dict) -> None:
         values.pop(key, None)
 
 
+#: Fire keys added after fire checkpoints were written, at the value every
+#: earlier fire run had: crown fire off (#1780), no suppression lines (#1286),
+#: the fire-nest check's default.
+FIRE_LATE_RUN_DEFAULTS = {"fire_crown": 0, "fire_crown_cbh": 0.0, "fire_suppression": "",
+                          "fire_nest_check": "warn", "fire_nest_check_wind": 0.0}
+
+
 def _configuration_digest_values(config: Mapping) -> dict:
     """A RunConfig echo as the configuration digest reads it.
 
@@ -4204,6 +4214,15 @@ def _configuration_digest_values(config: Mapping) -> dict:
         values.pop("use_theta_m", None)
     # New default-off options must not move existing checkpoint digests.
     _drop_default_off_run_keys(values)
+    # A fire run echoes its whole block, but the keys added to it after fire
+    # checkpoints existed leave the DIGEST at their defaults, as the chem
+    # block's late keys do (CHEM_FORK_RUN_DEFAULTS): absent and default are
+    # one run, so a fire checkpoint written before them keeps its digest
+    # (named breakage: the 2.8.7 sfire-ideal header,
+    # tests/test_restart_287_header.py).  A stated value binds.
+    for key, default in FIRE_LATE_RUN_DEFAULTS.items():
+        if key in values and values[key] == default:
+            values.pop(key)
     from woof.core.rrtmg_smoke_identity import bind_smoke_source_identity
     bind_smoke_source_identity(values)
     for key in CONFIG_DIAGNOSTIC_FIELDS - _DIGEST_DROPPED_DIAGNOSTIC_FIELDS:
@@ -7171,6 +7190,11 @@ def _require_config_match(stored_config: dict, cfg, path, *,
             live = list(live)
         if isinstance(stored, tuple):
             stored = list(stored)      # a header not yet through JSON
+        if (stored is absent and key in FIRE_LATE_RUN_DEFAULTS
+                and live == FIRE_LATE_RUN_DEFAULTS[key]):
+            # A fire key added after the checkpoint, at the value every
+            # earlier fire run had (FIRE_LATE_RUN_DEFAULTS).
+            continue
         if (stored is absent and key in CHEM_RUN_FIELDS
                 and live == _json_default(key)):
             # The chem block (woof/config.py after adaptive_nest_lattice):

@@ -217,7 +217,7 @@ def _launch(name: str, n: int, args: tuple) -> None:
             ((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,), args)
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=None)   # a few constant sets a run, on each card: bounded, it thrashes on many cards
 def _words_on(device: int, words: tuple[float, ...]):
     import cupy as cp
     return cp.asarray(np.array(words, np.float64))

@@ -2138,6 +2138,9 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
     "pbl3d_opt": "woof/core/pbl3d.py, the 3-D turbulence terms before each MYNN call",
     "cloud_shadow_3d": "woof/core/cloud_shadow3d.py, the shadow stage after each radiation call",
     "p3_wet_ice_refl": "woof/core/p3_wet_ice.py, P3's reflectivity output",
+    # MEGAN's input file (bio_emiss_opt = 3): WRF opens wrfbiochemi_d<nn> by
+    # its fixed name, so the namelist has no key for the path.
+    "bio_emiss_input": "woof/core/chem_megan.py input_path, MEGAN's wrfbiochemi input",
 })
 
 
