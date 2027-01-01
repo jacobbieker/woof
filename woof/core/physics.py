@@ -11222,7 +11222,7 @@ def initialize_physics(
         if set(_labels) & set(_ifs_spp.NTIEDTKE):
             driver.ifs_spp_cumulus = _ifs_spp.IfsSppFactors(
                 _labels, dx=float(cfg.dx), dt=float(getattr(driver, "cudt_seconds", cfg.dt) or cfg.dt),
-                seed=int(getattr(cfg, "ifs_spp_seed", 0)))
+                seed=int(getattr(cfg, "ifs_spp_seed", 0)), scale=float(getattr(cfg, "ifs_spp_scale", 1.0)))
     # ifs_gwd = 1 (woof.core.ifs_gwd_route): the IFS gravity-wave drag's statics on the device once.
     if int(getattr(cfg, "ifs_gwd", 0) or 0):
         from woof.core.ifs_gwd_route import build_ifs_gwd
