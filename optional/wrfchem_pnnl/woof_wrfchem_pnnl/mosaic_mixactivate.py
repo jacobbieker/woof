@@ -16,6 +16,8 @@ from .activate import launch_mixactivate
 
 #: launch_mixactivate's array dimensions (maxd_acomp, maxd_asize, maxd_atype, maxd_aphase)
 KMAX = (20, 8, 2, 2)
+#: the x86 default NaN (0xFFC00000), what 0.0/0.0 gives in the Fortran
+X86_NAN = np.uint32(0xFFC00000).view(np.float32)
 
 
 def mosaic_dims(setup):
@@ -68,7 +70,9 @@ def hygro(desc, chem):
                 sumhygro = sumhygro + desc["hygro_aer"][c, n] * q / desc["dens_aer"][c, n]
                 sumvol = sumvol + q / desc["dens_aer"][c, n]
             with np.errstate(divide="ignore", invalid="ignore"):
-                out[..., s, n] = sumhygro / sumvol
+                ratio = sumhygro / sumvol
+            # an empty section: WRF's 0/0, whose NaN is the x86 default (sign set) the oracle's gfortran gives
+            out[..., s, n] = np.where(sumvol == 0, X86_NAN, ratio)
     return out
 
 
