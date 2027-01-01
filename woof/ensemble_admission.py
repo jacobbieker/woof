@@ -36,8 +36,8 @@ IMPLEMENTED_RANDOM_SELECTORS = frozenset({
     # validated by woof.config.multi_perturb_refusal.
     "multi_perturb", "pert_farms", "pert_deng", "pert_thom", "pert_cld3",
     "pert_mynn", "pert_noah",
-    # IFS SPP (woof.ensemble.ifs_spp): a RunConfig field; the ensemble doors refuse it by name
-    # (woof.ensemble.recipe_door.member_configuration) until its spread is calibrated.
+    # IFS SPP (woof.ensemble.ifs_spp): a RunConfig field; ensemble member m takes ifs_spp_seed + m
+    # (woof.ensemble.ifs_spp_members); its spread is uncalibrated until the campaign's policy lands.
     "ifs_spp"})
 #: The factors of the implemented pert_* switches, RunConfig fields too.
 IMPLEMENTED_PERT_PREFIXES = ("pert_farms_", "pert_deng_", "pert_thom_", "pert_cld3_",
