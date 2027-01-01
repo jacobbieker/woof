@@ -27,9 +27,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SET = "cbmz_mosaic_4bin"
+#: chem_opt 9, CBMZ_MOSAIC_4BIN_AQ (registry.chem:3950): the same 97 species and MOSAIC's cloud-borne aerosol
+SET_AQ = "cbmz_mosaic_4bin_aq"
+BOTH = [SET, SET_AQ]
+#: the aqueous package's own processes (cloud chemistry, wet scavenging), gated to it
+AQ_OWN = ("cloudchem.mosaic", "wetdep.mosaic")
 SHARED_OK = ("mixing.vertmx", "photolysis.ftuv", "drydep.wesely")
 #: The set's own processes on a shared gas row, gated to the set
 OWN = ("emission.cbmz", "chem.cbmz")
+ALL_OWN = OWN + AQ_OWN
 CHECK = "--check" in sys.argv[1:]
 REGISTRY = Path([a for a in sys.argv[1:] if a != "--check"][0])
 SPECIES = ROOT / "woof/data/chem/species"
@@ -53,6 +59,8 @@ PAR_WESELY = {"hstar": 0.00113, "dhr": 0.0, "f0": 0.0, "dratio": 2.1124525070190
               "arm": "general",
               "from": f"hstar {DEP}:2215; dhr {DEP}:2492; f0 {DEP}:2704; dvj {DEP}:2921; dratio and scpr23 "
                       f"{DEP}:3482-3488 (the CBM-Z Wesely oracle, tests/data/oracles/chem/wesely_cbmz)"}
+PROVENANCE_AQ = ("registry.chem:3950 package cbmz_mosaic_4bin_aq (chem_opt 9), WRF v4.8.1; floor = WRF epsilc "
+                 "1.E-16; default_inflow = epsilc; tools/chem_cbmz/make_cbmz_rows.py")
 PROVENANCE = ("registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc "
               "1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled "
               "boundary source); tools/chem_cbmz/make_cbmz_rows.py")
@@ -71,6 +79,10 @@ def dump(path, document):
 registry = REGISTRY.read_text(errors="replace")
 package = next(line for line in registry.splitlines() if line.split()[:2] == ["package", SET])
 species = package.split()[4].split(":", 1)[1].split(",")
+package_aq = next(line for line in registry.splitlines() if line.split()[:2] == ["package", SET_AQ])
+species_aq = package_aq.split()[4].split(":", 1)[1].split(",")
+assert species_aq[:len(species)] == species, "CBMZ_MOSAIC_4BIN_AQ is CBMZ_MOSAIC_4BIN plus its cloud-borne rows"
+cloud_borne = species_aq[len(species):]
 gases = species[:species.index("so4_a01")]
 aerosols = species[species.index("so4_a01"):]
 state = {}
@@ -96,18 +108,20 @@ for path in sorted(SPECIES.glob("*.json")):
         if row["name"] not in gases:
             continue
         # idempotent: take the row back to its other sets' form first
-        old = [s for s in row["sets"] if s != SET]
-        gates = {k: [s for s in v if s != SET] for k, v in (row.get("process_sets") or {}).items()
-                 if k not in OWN}
-        processes = [p for p in row["processes"] if p not in OWN]
+        old = [s for s in row["sets"] if s not in BOTH]
+        gates = {k: [s for s in v if s not in BOTH] for k, v in (row.get("process_sets") or {}).items()
+                 if k not in ALL_OWN}
+        processes = [p for p in row["processes"] if p not in ALL_OWN]
         for p in processes:
             if p in SHARED_OK:
                 if p in gates:
-                    gates[p] = gates[p] + [SET]
+                    gates[p] = gates[p] + BOTH
             elif p not in gates:
                 gates[p] = old
         for p in OWN:
-            gates[p] = [SET]
+            gates[p] = list(BOTH)
+        for p in AQ_OWN:
+            gates[p] = [SET_AQ]
         wesely = (row.get("drydep") or {}).get("wesely")
         if wesely is not None:
             wesely.pop("by_set", None)
@@ -116,15 +130,15 @@ for path in sorted(SPECIES.glob("*.json")):
             copied = {k: v for k, v in wesely_blocks[source].items() if k != "by_set"}
             copied["from"] = (f"{source}'s numbers on {source}'s arm: wesely_driver's CBM-Z branch copies "
                               f"ddvel(p_{row['name']}) = ddvel(p_{source}) ({DEP}:290-291)")
-            wesely["by_set"] = {SET: copied}
+            wesely["by_set"] = {name: copied for name in BOTH}
         elif wesely is not None and wesely["arm"] == "zero_surface":
             own = {k: v for k, v in wesely.items() if k != "by_set"}
             own["arm"] = "general"
             own["from"] = (f"the row's own numbers on rc's arm: in CBM-Z it is not one of the package's last two "
                            f"gases, whose surface resistance wesely_driver zeroes ({DEP}:242-247)")
-            wesely["by_set"] = {SET: own}
-        row["sets"] = old + [SET]
-        row["processes"] = processes + list(OWN)
+            wesely["by_set"] = {name: own for name in BOTH}
+        row["sets"] = old + BOTH
+        row["processes"] = processes + list(ALL_OWN)
         row["process_sets"] = gates
         shared[row["name"]] = path.name
         touched = True
@@ -134,22 +148,33 @@ for path in sorted(SPECIES.glob("*.json")):
 template = next(r for r in json.loads((SPECIES / "radm2.json").read_text(encoding="utf-8"))["rows"]
                 if r["name"] == "corn")
 rows = []
-for name in gases + aerosols:
+for name in gases + aerosols + cloud_borne:
     if name in shared:
         continue
-    aerosol = name in aerosols
-    base = name.rsplit("_a0", 1)[0]
+    cw = name in cloud_borne
+    aerosol = name in aerosols or cw
+    base = name.rsplit("_cw0" if cw else "_a0", 1)[0]
     row = {key: template[key] for key in template}
     row.update(name=name, output_name=name, long_name=state.get(name, name),
                units=("kg-1" if base == "num" else "ug kg-1") if aerosol else "ppmv",
                phase="aerosol" if aerosol else "gas",
                family=FAMILY[base] if aerosol else ("radical" if name in RADICALS else "voc"),
-               sets=[SET], transported=True, floor=1e-16, default_inflow=1e-16,
+               sets=[SET_AQ] if cw else list(BOTH), transported=True, floor=1e-16, default_inflow=1e-16,
                molar_mass_g_mol=None if aerosol else MOLAR_MASS[name],
-               processes=(["emission.cbmz", "drydep.mosaic", "mixing.vertmx", "aerosol.mosaic"] if aerosol
-                          else ["emission.cbmz", "mixing.vertmx", "chem.cbmz"]),
+               # chem_opt 9: mixactivate mixes the aerosol (interstitial and cloud-borne) and vertmx only the gases
+               # (dry_dep_driver.F:776-790); cloud-borne rows exist only there
+               processes=(["emission.cbmz", "drydep.mosaic", "activation.mosaic", "aerosol.mosaic"] + list(AQ_OWN)
+                          if cw else
+                          ["emission.cbmz", "drydep.mosaic", "mixing.vertmx", "activation.mosaic",
+                           "aerosol.mosaic"] + list(AQ_OWN) if aerosol
+                          else ["emission.cbmz", "mixing.vertmx", "chem.cbmz"] + list(AQ_OWN)),
                emissions=[], boundary=[], drydep=None, settling=None, wetdep_ls_alpha=0.0, aging=None,
-               optics=None, mp_coupling=None, exclusive_group=None, process_sets=None, provenance=PROVENANCE)
+               optics=None, mp_coupling=None, exclusive_group=None,
+               process_sets=(None if cw else
+                             {"mixing.vertmx": [SET], "activation.mosaic": [SET_AQ],
+                              **{p: [SET_AQ] for p in AQ_OWN}} if aerosol else
+                             {p: [SET_AQ] for p in AQ_OWN}),
+               provenance=PROVENANCE if not cw else PROVENANCE_AQ)
     wesely = None
     if name == "par":
         wesely = dict(PAR_WESELY)
@@ -164,8 +189,9 @@ for name in gases + aerosols:
     rows.append(row)
 dump(SPECIES / "cbmz_mosaic.json", {
     "schema": "gpuwm.chem.species.v1", "owner": "pnnl-cbmz-mosaic",
-    "description": ("WRF-Chem's CBMZ_MOSAIC_4BIN package (chem_opt 7): the CBM-Z gases no other set carries and "
-                    "MOSAIC's 4-section aerosol (11 rows per section), one row per species (registry.chem:3948, "
+    "description": ("WRF-Chem's CBMZ_MOSAIC_4BIN and CBMZ_MOSAIC_4BIN_AQ packages (chem_opt 7 and 9): the CBM-Z gases "
+                    "no other set carries, MOSAIC's 4-section aerosol (11 rows per section) and, for chem_opt 9, its "
+                    "cloud-borne aerosol (9 rows per section), one row per species (registry.chem:3948, 3950, "
                     "WRF v4.8.1; tools/chem_cbmz/make_cbmz_rows.py). The CBM-Z gas phase (chem.cbmz) and MOSAIC "
                     "(aerosol.mosaic) run only in the Battelle/PNNL opt-in (optional/wrfchem_pnnl, "
                     "WOOF_ENABLE_WRFCHEM_PNNL=1)."),
@@ -177,6 +203,15 @@ dump(ROOT / "woof/data/chem/sets" / f"{SET}.json", {
                     "regridding, nucleation and coagulation, Fast-TUV photolysis, vertical mixing. Runs only in "
                     "the Battelle/PNNL opt-in (optional/wrfchem_pnnl, WOOF_ENABLE_WRFCHEM_PNNL=1)."),
     "wrf_chem_opt": 7, "wrf_tracer_opt": None, "provenance": "registry.chem:3948 package cbmz_mosaic_4bin chem_opt==7"})
+dump(ROOT / "woof/data/chem/sets" / f"{SET_AQ}.json", {
+    "schema": "gpuwm.chem.set.v1", "name": SET_AQ,
+    "description": ("WRF-Chem's CBMZ_MOSAIC_4BIN_AQ package, CBMZ_MOSAIC_4BIN's 97 species and MOSAIC's cloud-borne "
+                    "aerosol, 133 species (registry.chem:3950, WRF v4.8.1): chem_opt 7's processes, with MOSAIC's "
+                    "droplet activation and aerosol mixing (mixactivate), cloud chemistry (the CMU bulk aqueous "
+                    "chemistry) and wet scavenging (for Lin and Morrison-aerosol microphysics). Runs only in the "
+                    "Battelle/PNNL opt-in (optional/wrfchem_pnnl, WOOF_ENABLE_WRFCHEM_PNNL=1)."),
+    "wrf_chem_opt": 9, "wrf_tracer_opt": None,
+    "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq chem_opt==9"})
 if CHECK and changed:
     raise SystemExit(f"would change: {changed}")
 print(f"{len(shared)} shared rows, {len(rows)} new rows; changed: {changed}")

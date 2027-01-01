@@ -1577,12 +1577,12 @@ class NewTiedtke:
         self._driver = None
         return int(freed)
 
-    def _ones(self, shape):
+    @staticmethod
+    def _ones(shape):
+        """Unperturbed IFS SPP factors: made per call, never held on the adapter, whose attributes the restart
+        manifest classifies (an array held here stopped every New Tiedtke forecast at its first step)."""
         import cupy as cp
-        held = getattr(self, "_spp_ones", None)
-        if held is None or held.shape != tuple(shape):
-            held = self._spp_ones = cp.ones(tuple(shape), dtype=DTYPE)
-        return held
+        return cp.ones(tuple(shape), dtype=DTYPE)
 
     def _lane(self, name, nz, ny, nx):
         import cupy as cp

@@ -54,7 +54,7 @@ def step(ctx, dt, ktau):
     from woof.core import chem_cbmz as cz
     from woof.core.chem_mosaic import _setup
 
-    names = cz.package()
+    names = cz.package(cz.aqueous(ctx.cfg))
     chem = cz.stack(ctx, names, len(names) + 1)
     def col(name):
         return cp.asnumpy(cz.columns(ctx.met(name)))
