@@ -140,7 +140,7 @@ def test_ifs_spp_refuses_by_name():
     with pytest.raises(ConfigurationRefused, match="no IFS SPP parameter"):
         validate_ifs_gwd_config(_cfg(ifs_gwd=1, ifs_spp="NOPE"))
     with pytest.raises(ConfigurationRefused, match="no WOOF scheme takes"):
-        validate_ifs_gwd_config(_cfg(ifs_gwd=1, ifs_spp="ENTRORG"))
+        validate_ifs_gwd_config(_cfg(ifs_gwd=1, ifs_spp="RKAP"))
     with pytest.raises(ConfigurationRefused, match="64-bit"):
         validate_ifs_gwd_config(_cfg(ifs_gwd=1, ifs_spp="HSDT", ifs_spp_seed=-1))
 
