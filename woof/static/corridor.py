@@ -798,11 +798,11 @@ def _terrain_drag_names() -> tuple[str, ...]:
     """
     from woof.static.orographic import (GSL_LS_FIELDS, GSL_SS_FIELDS,
                                          GWDO_480_EXTRA_FIELDS, GWDO_FIELDS,
-                                         SURFACE_FORM_DRAG_FIELDS,
+                                         IFS_SSO_FIELDS, SURFACE_FORM_DRAG_FIELDS,
                                          TOPO_WIND_FIELDS)
     names = [name for fields in TOPO_WIND_FIELDS.values() for name in fields]
     names += [*GWDO_FIELDS, *GSL_LS_FIELDS, *GSL_SS_FIELDS,
-              *GWDO_480_EXTRA_FIELDS, *SURFACE_FORM_DRAG_FIELDS]
+              *GWDO_480_EXTRA_FIELDS, *SURFACE_FORM_DRAG_FIELDS, *IFS_SSO_FIELDS]
     return tuple(dict.fromkeys(names))
 
 

@@ -104,6 +104,11 @@ def cpp(text, defined=()):
             stack.append(m.group(1) in defs)
             out.append("")
             continue
+        m = re.match(r"#\s*if\s+([01])\s*$", st)
+        if m:
+            stack.append(m.group(1) == "1")
+            out.append("")
+            continue
         if st.startswith("#endif"):
             stack.pop()
             out.append("")

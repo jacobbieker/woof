@@ -1,0 +1,7 @@
+runtime i4 2 1281 28
+chem_in f4 3 21 134 28
+cols f4 3 21 12 28
+gas_aqfrac f4 3 21 54 28
+dt_ktau f4 2 3 28
+chem_out f4 3 21 134 28
+qsrflx f4 2 134 28

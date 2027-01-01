@@ -2623,6 +2623,8 @@ class PhysicsDriver:
         # WRF's topo_wind / gwd_opt; initialize_physics attaches it where
         # either is on (restart: rebuilt from the prepared statics).
         self.terrain_drag = None
+        #: ifs_gwd = 1 (woof.core.ifs_gwd_route): None otherwise.
+        self.ifs_gwd = None
         # WRF v4.8.0 kim_tofd: the VAR plane SFCLAYREV's form drag reads;
         # initialize_physics attaches it (restart: rebuilt from the statics).
         self.sfclay_varf = None
@@ -5642,6 +5644,9 @@ class PhysicsDriver:
         drag = self.terrain_drag
         if drag is not None and drag.gwd_opt:
             self._apply_gwd(drag, cfg, rates, atmosphere)
+        # ifs_gwd = 1 (woof.core.ifs_gwd_route): the IFS orographic and non-orographic drag, same seam.
+        if self.ifs_gwd is not None:
+            self._apply_ifs_gwd(cfg, rates, atmosphere)
         # WRF's grav_settling (woof.core.fog_settling): bl_fogdes adds the
         # fog settling flux to RQCBLTEN after the PBL scheme and its drag
         # (module_pbl_driver.F:2195-2205), under every PBL scheme, with the
@@ -5754,6 +5759,18 @@ class PhysicsDriver:
             cosa=self.state.cosa, xland=f["xland"], br=f["br"],
             pblh=pblh, kpbl=kpbl, dx=drag_dx(cfg, self, pblh.shape),
             dt=float(self.bldt_seconds), rstoch=rstoch)
+
+    def _apply_ifs_gwd(self, cfg: RunConfig, rates: Mapping[str, cp.ndarray],
+                       atmosphere: Mapping[str, cp.ndarray] | None) -> None:
+        """Add ifs_gwd's drag to the PBL slot's A-grid momentum rates."""
+        if atmosphere is None:
+            raise RuntimeError("ifs_gwd = 1 reached the PBL coupling seam without the step's phy_prep atmosphere; "
+                               "the PBL scheme's caller must hand it over")
+        targets = _pbl_momentum_targets(rates, "ifs_gwd")
+        from woof.core.physics_cell_dx import drag_dx
+        self.ifs_gwd.apply(atmosphere, targets[0], targets[1], sina=self.state.sina, cosa=self.state.cosa,
+                           dx=drag_dx(cfg, self, self.fields["pblh"].shape), dt=float(self.bldt_seconds),
+                           elapsed=float(self.state.elapsed_seconds), model_dt=float(cfg.dt))
 
     def _run_myj_pbl(self, atmosphere: Mapping[str, cp.ndarray],
                      cfg: RunConfig) -> None:
@@ -11193,6 +11210,15 @@ def initialize_physics(
     if int(getattr(cfg, "topo_wind", 0) or 0)             or int(getattr(cfg, "gwd_opt", 0) or 0):
         driver.terrain_drag = _attach_terrain_drag(
             state, cfg, f, terrain_drag_static)
+    # ifs_gwd = 1 (woof.core.ifs_gwd_route): the IFS gravity-wave drag's statics on the device once.
+    if int(getattr(cfg, "ifs_gwd", 0) or 0):
+        from woof.core.ifs_gwd_route import build_ifs_gwd
+        if terrain_drag_static is None:
+            raise ValueError(
+                f"ifs_gwd = 1 on grid_id = {cfg.grid_id}: this initialization route hands the physics no static "
+                "field set, so the IFS subgrid-orography statics have nowhere to come from.  The prepared "
+                "forecast carries them (woof prep with ifs_gwd = 1, then woof sim prep).")
+        driver.ifs_gwd = build_ifs_gwd(state, cfg, terrain_drag_static, radiation_latitude)
     # WRF v4.8.0 kim_tofd (revised MM5 only): SFCLAYREV reads var2d, the
     # prepared VAR statistic, on every call.  Off, nothing is attached and
     # the surface layer runs the unchanged sfclay units.

@@ -1,0 +1,6 @@
+# WRF v4.8.1 files this oracle (and tools/transcribe_mosaic_cloudchem.py) adds to oracle/mosaic_driver/SOURCES.sha256
+6e255da9df4a7dbfe76e57a6853bf7a85eff362f2f2d63c10877e57e7d27a855  chem/module_data_cmu_bulkaqchem.F
+999b70f46a6a906a6e1542d72d0fd98d9e8d44aa822f6efc98fc12b63c988f63  chem/module_cmu_dvode_solver.F
+0a99f1c42a4422a123f6ec9ab0fab44d86a8abf24eb8bd9f3046457b15e1d2c9  chem/module_cmu_bulkaqchem.F
+23e4a1d1c0c7762c5b435ea60b0a39fbf9606e0c9cbebb6becc75e07e0c5ebc1  chem/module_mosaic_cloudchem.F
+2c282ea20c257af788abb3a3bb1521c161b735c0de5b52c51253c466579a5cbb  chem/module_mosaic_wetscav.F
