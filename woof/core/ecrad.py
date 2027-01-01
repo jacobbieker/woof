@@ -4,6 +4,9 @@ A transcription of ecRad 1.8.0 (github.com/ecmwf-ifs/ecrad, Apache-2.0, (C) ECMW
 licenses/LICENSE-ecRad-Apache-2.0.txt, licenses/NOTICE-ECMWF-ecRad.txt), graded word for word against the
 standalone ecRad driver (``tools/ecrad_oracle``, ``tests/test_ecrad_port.py``).  This module holds:
 
+* :func:`mcica_lw` and :func:`mcica_sw` -- the McICA solvers (``kernels/ecrad_mcica.cu``): the IFS cloud
+  generator (lagged-Fibonacci random stream, exponential-random overlap, gamma PDF sampled from ecRad's
+  ``mcica_gamma.nc``, :mod:`woof.core.ecrad_data`) draws a cloudy or clear subcolumn per g-point.
 * :func:`tripleclouds_lw` and :func:`tripleclouds_sw` -- the Tripleclouds solvers
   (``kernels/ecrad_tripleclouds.cu``): three regions per layer (clear, and the thin and thick halves of a
   gamma-distributed cloud), exponential-random (alpha) overlap between layers, a two-stream solution per
@@ -194,4 +197,140 @@ def tripleclouds_sw(cloud_fraction, fractional_std, overlap_param, cos_sza, od, 
         for k, a in zip(names, res):
             out[k][s] = a
     out["cloud_cover"] = cover
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------------
+# McICA (kernels/ecrad_mcica.cu, composed after ecrad_tripleclouds.cu)
+
+MCICA_KERNEL = KERNEL.parent / "ecrad_mcica.cu"
+_MCICA_LW_SLOTS = 14
+_MCICA_SW_SLOTS = 18
+#: ecRad's McICA solvers seed the longwave generator with the column's seed + 997, the shortwave one with it.
+LW_SEED_OFFSET = 997
+
+
+def mcica_kernel_source() -> str:
+    return kernel_source() + "\n" + MCICA_KERNEL.read_text()
+
+
+def _mfn(name):
+    return _module(mcica_kernel_source()).get_function(name)
+
+
+def _generator(xp, cf, op, fsd, seeds, ng, seed_offset, threshold, decorr, pdf):
+    ncol, nlev = cf.shape
+    ods = xp.zeros((ncol, ng, nlev), xp.float64)
+    cover = xp.zeros(ncol, xp.float64)
+    gws = xp.zeros(ncol * (7 * nlev + ng + 999), xp.float64)
+    table = _f64(xp, pdf["val"])
+    _mfn("ecrad_mcica_generator")(*_grid(ncol, 64), (
+        np.int32(ncol), np.int32(nlev), np.int32(ng), np.int32(seed_offset), np.float64(threshold),
+        np.float64(decorr), cf, op, fsd, seeds, table, np.int32(pdf["ncdf"]), np.int32(pdf["nfsd"]),
+        np.float64(pdf["fsd1"]), np.float64(pdf["inv_fsd_interval"]), ods, cover, gws))
+    return ods, cover
+
+
+def _seeds(xp, iseed, ncol):
+    s = np.asarray(iseed)
+    if s.shape != (ncol,):
+        raise ValueError(f"iseed must be ({ncol},), got {s.shape}")
+    return xp.asarray(s.astype(np.int32))
+
+
+def mcica_lw(cloud_fraction, fractional_std, overlap_param, iseed, od, od_cloud, ssa_cloud, g_cloud, planck_hl,
+             emission, albedo, *, pdf=None, band_of_g=RRTMG_LW_BAND_OF_G, decorr_scaling=DECORR_SCALING,
+             cloud_fraction_threshold=CLOUD_FRACTION_THRESHOLD, xp=None, chunk=CHUNK):
+    """ecRad's ``solver_mcica_lw`` (layouts as :func:`tripleclouds_lw`; ``iseed`` the columns' integer seeds,
+    ``pdf`` the PDF sampler table, default :func:`woof.core.ecrad_data.pdf_sampler`).  Returns the same
+    keys as :func:`tripleclouds_lw`; ``cloud_cover`` is the generator's total cloud cover."""
+    import cupy as cp
+    xp = xp or cp
+    from woof.core import ecrad_data
+    pdf = pdf or ecrad_data.pdf_sampler()
+    cf, fsd, op, ncol, nlev = _cloud_inputs(xp, cloud_fraction, fractional_std, overlap_param)
+    band = xp.asarray(np.asarray(band_of_g, np.int32))
+    ng = int(band.shape[0])
+    nband = int(np.max(np.asarray(band_of_g))) + 1
+    od = _f64(xp, od)
+    _check("od", od, (ncol, nlev, ng))
+    clouds = [_f64(xp, a) for a in (od_cloud, ssa_cloud, g_cloud)]
+    for name, a in zip(("od_cloud", "ssa_cloud", "g_cloud"), clouds):
+        _check(name, a, (ncol, nlev, nband))
+    planck = _f64(xp, planck_hl)
+    _check("planck_hl", planck, (ncol, nlev + 1, ng))
+    em, al = _f64(xp, emission), _f64(xp, albedo)
+    _check("emission", em, (ncol, ng))
+    _check("albedo", al, (ncol, ng))
+    ods, cover = _generator(xp, cf, op, fsd, _seeds(xp, iseed, ncol), ng, LW_SEED_OFFSET, cloud_fraction_threshold,
+                            decorr_scaling, pdf)
+    thr = np.float64(cloud_fraction_threshold)
+    names = ("flux_up", "flux_dn", "flux_up_clear", "flux_dn_clear")
+    out = {k: xp.zeros((ncol, nlev + 1), xp.float64) for k in (*names, "lw_derivative")}
+    for c0 in range(0, ncol, chunk):
+        c1 = min(ncol, c0 + chunk)
+        n = c1 - c0
+        s = slice(c0, c1)
+        ws = xp.zeros(_MCICA_LW_SLOTS * (nlev + 1) * n * ng, xp.float64)
+        _mfn("ecrad_mcica_lw_gpoint")(*_grid(n * ng), (
+            np.int32(n), np.int32(nlev), np.int32(ng), np.int32(nband), thr, band, cf[s], ods[s], cover[s], od[s],
+            clouds[0][s], clouds[1][s], clouds[2][s], planck[s], em[s], al[s], ws))
+        res = [xp.zeros((n, nlev + 1), xp.float64) for _ in names]
+        sums = xp.zeros(2 * n, xp.float64)
+        _mfn("ecrad_mcica_lw_reduce")(*_grid(n * (nlev + 1)), (
+            np.int32(n), np.int32(nlev), np.int32(ng), thr, cover[s], ws, *res, sums))
+        _mfn("ecrad_mcica_lw_deriv_gpoint")(*_grid(n * ng), (
+            np.int32(n), np.int32(nlev), np.int32(ng), thr, cover[s], sums, ws))
+        deriv = xp.zeros((n, nlev + 1), xp.float64)
+        _mfn("ecrad_mcica_lw_deriv_reduce")(*_grid(n * (nlev + 1)), (
+            np.int32(n), np.int32(nlev), np.int32(ng), thr, cover[s], ws, deriv))
+        for k, a in zip((*names, "lw_derivative"), (*res, deriv)):
+            out[k][s] = a
+    out["cloud_cover"] = cover
+    return out
+
+
+def mcica_sw(cloud_fraction, fractional_std, overlap_param, iseed, cos_sza, od, ssa, asymmetry, od_cloud, ssa_cloud,
+             g_cloud, albedo_direct, albedo_diffuse, incoming, *, pdf=None, band_of_g=RRTMG_SW_BAND_OF_G,
+             decorr_scaling=DECORR_SCALING, cloud_fraction_threshold=CLOUD_FRACTION_THRESHOLD, xp=None, chunk=CHUNK):
+    """ecRad's ``solver_mcica_sw`` (layouts as :func:`tripleclouds_sw`).  Returns the same keys; columns with
+    ``cos_sza <= 0`` get zero fluxes and, as ecRad leaves them, a cloud cover of -1."""
+    import cupy as cp
+    xp = xp or cp
+    from woof.core import ecrad_data
+    pdf = pdf or ecrad_data.pdf_sampler()
+    cf, fsd, op, ncol, nlev = _cloud_inputs(xp, cloud_fraction, fractional_std, overlap_param)
+    band = xp.asarray(np.asarray(band_of_g, np.int32))
+    ng = int(band.shape[0])
+    nband = int(np.max(np.asarray(band_of_g))) + 1
+    mu0 = _f64(xp, cos_sza)
+    _check("cos_sza", mu0, (ncol,))
+    gas = [_f64(xp, a) for a in (od, ssa, asymmetry)]
+    for name, a in zip(("od", "ssa", "asymmetry"), gas):
+        _check(name, a, (ncol, nlev, ng))
+    clouds = [_f64(xp, a) for a in (od_cloud, ssa_cloud, g_cloud)]
+    for name, a in zip(("od_cloud", "ssa_cloud", "g_cloud"), clouds):
+        _check(name, a, (ncol, nlev, nband))
+    surf = [_f64(xp, a) for a in (albedo_direct, albedo_diffuse, incoming)]
+    for name, a in zip(("albedo_direct", "albedo_diffuse", "incoming"), surf):
+        _check(name, a, (ncol, ng))
+    ods, cover = _generator(xp, cf, op, fsd, _seeds(xp, iseed, ncol), ng, 0, cloud_fraction_threshold,
+                            decorr_scaling, pdf)
+    thr = np.float64(cloud_fraction_threshold)
+    names = ("flux_up", "flux_dn", "flux_dn_direct", "flux_up_clear", "flux_dn_clear", "flux_dn_direct_clear")
+    out = {k: xp.zeros((ncol, nlev + 1), xp.float64) for k in names}
+    for c0 in range(0, ncol, chunk):
+        c1 = min(ncol, c0 + chunk)
+        n = c1 - c0
+        s = slice(c0, c1)
+        ws = xp.zeros(_MCICA_SW_SLOTS * (nlev + 1) * n * ng, xp.float64)
+        _mfn("ecrad_mcica_sw_gpoint")(*_grid(n * ng), (
+            np.int32(n), np.int32(nlev), np.int32(ng), np.int32(nband), thr, band, mu0[s], cf[s], ods[s], cover[s],
+            *[a[s] for a in gas], *[a[s] for a in clouds], *[a[s] for a in surf], ws))
+        res = [xp.zeros((n, nlev + 1), xp.float64) for _ in names]
+        _mfn("ecrad_mcica_sw_reduce")(*_grid(n * (nlev + 1)), (
+            np.int32(n), np.int32(nlev), np.int32(ng), thr, mu0[s], cover[s], ws, *res))
+        for k, a in zip(names, res):
+            out[k][s] = a
+    out["cloud_cover"] = xp.where(mu0 > 0.0, cover, -1.0)
     return out

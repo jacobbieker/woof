@@ -1,0 +1,15 @@
+{
+ "cases": {
+  "BOMEX, TWPICE, DYCOMS": "ECMWF 48r1 SCM package (TWPICE fluxes set to -20/-120 W m-2)",
+  "STABLE, DRYCBL, MOISTCBL, WINDY, NIGHT": "constructed by tools/ifs_vdf_oracle/cases.py"
+ },
+ "keys": "<stage>.<Fortran name>: in = VDFMAIN's INTENT(IN/INOUT) arguments at entry; setup = NJKT1-6, RVDIFTS, RLAM, REPQMI, LWDS, LLSFCFLX, ZEXTSHF/ZEXTLHF; sfc = SURFEXCDRIVER's outputs (the surface seam); flx, dpbl, plume, pbltype, excu, tofd, dif, incr, pp = the fields after each VDFMAIN section; out = INTENT(OUT/INOUT) arguments at exit; grid.vah/vbh = the level set's half-level A (Pa) and B, top to surface; meta.case/call = source",
+ "layout": "Fortran dims with KLON dropped and the column axis last: level arrays (nlev, ncol), half-level arrays declared 0:KLEV as (nlev+1, ncol) from index 0, tile arrays (ntiles, ncol), scalars (ncol,); logicals as int32 0/1",
+ "oracle": "OpenIFS CY48R1.1 VDFMAIN (ecmwf-ifs/openifs 91bac08f, Apache-2.0) as called by the SCM's VDFOUTER in MASTER_scm.DP of tools/openifs_scm_oracle/build.sh, recorded by an instrumented copy (tools/ifs_vdf_oracle: instrument.py, vdfdump.F90, build.sh; same compile flags, SCM output byte-identical with and without it); every case with the IFS flux boundary condition (NAM1C LSFCFLX), 450 s step",
+ "selection": "per case the first call of each KPBLTYPE reached after the first and the last call (at most four)",
+ "sha256": {
+  "L137.npz": "1e2ace4e3a2e3b4a28b0b4d2525f54dee11ae5dafdb06e358c20c2fcd3de6d6f",
+  "L91.npz": "ae1bb3eed7ac88a4da39b9b25981a90050dbdef42fe512982811134c6ead384d"
+ },
+ "unset": "VDFMAIN never sets the lowest level of ZCFH (snan) or of PKM (recorded as NaN here) nor PEVAPMU at entry (snan); TKE fields are not kept"
+}

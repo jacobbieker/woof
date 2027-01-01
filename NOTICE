@@ -2023,7 +2023,10 @@ tools/ifs_gwd_oracle) are output words of the OpenIFS CY48R1.1
 single-column model and of its gravity-wave drag routines (github.com/ecmwf-ifs/openifs, tag
 openifs-48r1.1_20261116), built and run outside this tree; no OpenIFS
 source is copied, and the Meteo-France-owned DDH and FULLPOS parts are
-not used. woof/core/kernels/ifs_gwd.cu (with woof/core/ifs_gwd.py)
+not used. tests/data/ifs_vdf_oracle holds words of its vertical
+diffusion VDFMAIN, recorded in the SCM by tools/ifs_vdf_oracle through a
+copy of vdfmain.F90 instrumented at build time (the copy is not kept
+in this tree). woof/core/kernels/ifs_gwd.cu (with woof/core/ifs_gwd.py)
 transcribes OpenIFS's GWDRAG, GWSETUP, GWPROFIL and GWDRAG_WMS
 (arpifs/phys_ec, (C) ECMWF); woof/ensemble/ifs_spp.py transcribes its
 SPP table and law (spp_def_mod, spp_gen_mod; tests/data/ifs_spp_oracle
@@ -2039,7 +2042,13 @@ built and run outside this tree. woof/core/kernels/ecrad_tripleclouds.cu
 (with woof/core/ecrad.py) transcribes ecRad's Tripleclouds solvers and
 the routines they call (radiation_regions, radiation_overlap,
 radiation_two_stream, radiation_adding_ica_lw, radiation_lw_derivatives,
-radiation_tripleclouds_lw/_sw; (C) ECMWF). ecRad's gas
+radiation_tripleclouds_lw/_sw; (C) ECMWF), and
+woof/core/kernels/ecrad_mcica.cu its McICA solvers, cloud generator and
+the IFS random-number stream (radiation_mcica_lw/_sw,
+radiation_cloud_generator, radiation_cloud_cover, radiation_pdf_sampler,
+radiation_adding_ica_sw, radiation_random_numbers_mix; (C) ECMWF). The
+opt-in ecRad option fetches ecRad's data files (woof/core/ecrad_data.py)
+on first use; WOOF does not ship them. ecRad's gas
 optics (ifsrrtm, data/RADRRTM and data/RADSRTM) are a modified RRTMG
 from Atmospheric & Environmental Research, Inc. (AER), 3-clause BSD.
 ecRad's licence and NOTICE are retained in

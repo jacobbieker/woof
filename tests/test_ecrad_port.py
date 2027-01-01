@@ -9,12 +9,15 @@ correction (cloud-free longwave derivatives from the surface spectrum) changes o
 """
 from __future__ import annotations
 
+import os
+
 import numpy as np
 import pytest
 
 from conftest import requires_gpu
 
 from woof.core import ecrad
+from woof.core.ecrad_data import is_cached as ecrad_data_cached
 
 DATA = ecrad.KERNEL.parents[3] / "tests" / "data" / "ecrad_oracle"
 LW_OUT = ("flux_up", "flux_dn", "flux_up_clear", "flux_dn_clear", "lw_derivative")
@@ -133,3 +136,50 @@ def test_shapes_are_refused_by_name():
         ecrad.tripleclouds_lw(i["cloud_fraction"], i["fractional_std"], i["overlap_param"], o["od_lw"],
                               o["od_lw_cloud"], o["ssa_lw_cloud"], o["asymmetry_lw_cloud"], o["planck_hl"][:, 1:],
                               o["lw_emission"], albedo)
+
+
+_TABLES = pytest.mark.skipif(not ecrad_data_cached("mcica_gamma.nc") and os.environ.get("WOOF_NETWORK_TESTS") != "1",
+                             reason="needs ecRad's mcica_gamma.nc (fetched once; set WOOF_NETWORK_TESTS=1)")
+
+
+@requires_gpu
+@pytest.mark.network
+@_TABLES
+def test_mcica_lw_word_for_word_against_ecrad():
+    i, o, albedo = _cases()
+    ref = _load("mcica.npz")
+    cols = _load("optics.npz")["columns"]
+    got = ecrad.mcica_lw(o.get("cloud_fraction", i["cloud_fraction"]), i["fractional_std"], i["overlap_param"],
+                         i["iseed"].astype(np.int32), o["od_lw"], o["od_lw_cloud"], o["ssa_lw_cloud"],
+                         o["asymmetry_lw_cloud"], o["planck_hl"], o["lw_emission"], albedo)
+    bad = {k: n for k in LW_OUT if (n := _words(got[k], _ref_lw(ref, k)[cols]))}
+    if n := _words(got["cloud_cover"], ref["out_cloud_cover_lw"][cols]):
+        bad["cloud_cover"] = n
+    assert not bad, bad
+
+
+@requires_gpu
+@pytest.mark.network
+@_TABLES
+def test_mcica_sw_word_for_word_against_ecrad():
+    i, o, _ = _cases()
+    ref = _load("mcica.npz")
+    cols = _load("optics.npz")["columns"]
+    got = ecrad.mcica_sw(o.get("cloud_fraction", i["cloud_fraction"]), i["fractional_std"], i["overlap_param"],
+                         i["iseed"].astype(np.int32), i["cos_solar_zenith_angle"], o["od_sw"], o["ssa_sw"],
+                         o["asymmetry_sw"], o["od_sw_cloud"], o["ssa_sw_cloud"], o["asymmetry_sw_cloud"],
+                         o["sw_albedo_direct"], o["sw_albedo"], o["incoming_sw"])
+    bad = {k: n for k in SW_OUT if (n := _words(got[k], _ref_sw(ref, k)[cols]))}
+    if n := _words(got["cloud_cover"], ref["out_cloud_cover_sw"][cols]):
+        bad["cloud_cover"] = n
+    assert not bad, bad
+
+
+def test_a_data_file_that_is_not_the_pinned_one_is_refused(tmp_path, monkeypatch):
+    from woof.core import ecrad_data
+    monkeypatch.setenv(ecrad_data.ENV, str(tmp_path))
+    (tmp_path / "mcica_gamma.nc").write_bytes(b"x" * 10)
+    with pytest.raises(ValueError, match="refusing a different file"):
+        ecrad_data.path("mcica_gamma.nc")
+    with pytest.raises(KeyError):
+        ecrad_data.path("not_an_ecrad_file.nc")
