@@ -4541,11 +4541,11 @@
    },
    {
     "file": "woof/core/kernels/lin_support.cuh",
-    "sha256": "b75aa705f7598bc7131e3891c2f6ff6c81e5b99e5ce06c6303fb7924cdbb395c"
+    "sha256": "dbaaf555a934bc57cddae09c6806d765d40d258bec51faa6766ca90fb13e5d81"
    },
    {
     "file": "woof/core/kernels/lin_wrf.cuh",
-    "sha256": "3954ddbef0420d1f88f0eba3ae81e5db9df3918a58f60779d1b5055e9ee8c2d0"
+    "sha256": "c45336d9032f9f4512fa8621a6ea746b1d874c21c1d5bbea00e34cd63e1ebbc3"
    },
    {
     "file": "woof/core/kernels/log10_flt32.cuh",
@@ -20389,7 +20389,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "d72289dc8b15c39fac0ed2765ea651c68bb034fefad4a9ccc78cab66afe8d250"
+   "source_sha256": "fc4b22d8b0d0582fe38b38f831cfa77045514da8d88eda4aabd5cc23aa6b1471"
   },
   "kernels:lin_refl": {
    "assessment": "static_diagnostic_only",
