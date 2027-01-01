@@ -11082,11 +11082,11 @@ def initialize_physics(
             # (module_surface_driver.F:1365-1368); 0.5 for every LSM but
             # RUC, whose parameters resolved it from fractional_seaice.
             xice_threshold=lake_xice_threshold)
-        if lake_initial_state is not None:
-            # The lake columns hold the analysis's ice.  A fraction at or below
-            # lakeini's threshold stayed in XICE, so SEAICE showed ice on cells
-            # the sea-ice branch never runs.
-            f["xice"] = cp.where(f["lakemask"] == 1, DTYPE(0), f["xice"])
+        # XICE on the lake cells is what lakeini left, bound source or not:
+        # WRF 4.8.1 module_sf_lake.F:5040-5047 zeroes it only where it hands
+        # the cell to the lake columns (xice > xice_threshold); a fraction at
+        # or below the threshold stays in XICE, where no sea-ice branch reads
+        # it, and SEAICE shows it as in WRF.
     if int(getattr(cfg, "sf_urban_physics", 0)) > 0:
         # urban_param_init + urban_var_init, after the LSM's own init and
         # on its initialized TSK/TSLB/TMN/SMOIS, exactly where

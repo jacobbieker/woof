@@ -173,6 +173,10 @@ BASELINE_PINNED: dict[str, str] = {
     # IFS CY48R1.1 turbulent diffusion core (VDFMAIN less updraft and surface; opt-in): word for word
     # against OpenIFS VDFMAIN on the tools/ifs_vdf_oracle columns (tests/test_ifs_vdf_port.py).
     "ifs_vdf": "cf8935c1db207e0b5dec2dc5499c855245b5d14759ad958bf9810d828c1c35dc",
+    # ecRad 1.8.0 Tripleclouds solvers (opt-in): word for word against the standalone ecRad driver on the
+    # tools/ecrad_oracle columns (tests/test_ecrad_port.py).
+    "ecrad_tripleclouds": "239739761f58f922f43b082c6f2f2ca03b0d53ebbdd8ed3d076d1234bd55d6ad",
+    "ecrad_mcica": "f85a846fd6f0d6b311d1b50734d217a5f801d008aaff6124123018dc8b3649c4",
     # The GFS v17 group's translation units (experimental, opt-in suite gfs_v17; 3.0.8): each graded
     # against NOAA's Fortran, built unchanged, by the gfs_v17 end-to-end harness and its own tests.
     "gfs_mp_post": '1c4fca6c237414865680ebba1e369c4f07cc55ec7e70169954056babaca93cdc',
