@@ -2513,7 +2513,7 @@
     "call_sha256": "d2172f4ff8fa9ea312e9e48e3f1191d8c7bd0acf154be240c5b44d826881c925",
     "constructor": "RawModule",
     "factory": "_module",
-    "factory_sha256": "1c25912a8fad49068a2a46245b2307647a55562711402d6222dd7d882d3966e7",
+    "factory_sha256": "71ea70c0939fa751ad0e47850d64b411a7a435195691740e3f883904586d3e7c",
     "file": "woof/core/ifs_gwd.py",
     "status": "unresolved"
    },
@@ -6695,7 +6695,7 @@
    },
    {
     "file": "woof/core/ifs_gwd.py",
-    "sha256": "2000f33be32e15efc9b6db4f065b103c8c09ec6aafee2467956beb5731a955f0"
+    "sha256": "5e543678adcb7fc8afaee88d66e85bb889732ef3f987f7f4c0e88327a5db83fa"
    },
    {
     "file": "woof/core/keps.py",
