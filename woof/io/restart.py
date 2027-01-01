@@ -4181,15 +4181,6 @@ def _drop_inert_fire_block(values: dict) -> None:
     from woof.config import inert_fire_fields
     for key in inert_fire_fields(values):
         values.pop(key, None)
-    # A fire run echoes the block, but the keys added to it after fire
-    # checkpoints existed are left out at their defaults, as the chem block's
-    # late keys are (CHEM_FORK_RUN_DEFAULTS): absent and default are one run,
-    # so a fire checkpoint written before them keeps its configuration digest
-    # (named breakage: the 2.8.7 sfire-ideal header,
-    # tests/test_restart_287_header.py).  A stated value binds.
-    for key, default in FIRE_LATE_RUN_DEFAULTS.items():
-        if key in values and values[key] == default:
-            values.pop(key)
 
 
 #: Fire keys added after fire checkpoints were written, at the value every
@@ -4213,6 +4204,15 @@ def _configuration_digest_values(config: Mapping) -> dict:
         values.pop("use_theta_m", None)
     # New default-off options must not move existing checkpoint digests.
     _drop_default_off_run_keys(values)
+    # A fire run echoes its whole block, but the keys added to it after fire
+    # checkpoints existed leave the DIGEST at their defaults, as the chem
+    # block's late keys do (CHEM_FORK_RUN_DEFAULTS): absent and default are
+    # one run, so a fire checkpoint written before them keeps its digest
+    # (named breakage: the 2.8.7 sfire-ideal header,
+    # tests/test_restart_287_header.py).  A stated value binds.
+    for key, default in FIRE_LATE_RUN_DEFAULTS.items():
+        if key in values and values[key] == default:
+            values.pop(key)
     from woof.core.rrtmg_smoke_identity import bind_smoke_source_identity
     bind_smoke_source_identity(values)
     for key in CONFIG_DIAGNOSTIC_FIELDS - _DIGEST_DROPPED_DIAGNOSTIC_FIELDS:
@@ -7170,6 +7170,11 @@ def _require_config_match(stored_config: dict, cfg, path, *,
             # A header read back without JSON (an in-memory or npz echo)
             # keeps the tuple (box_perturbation_layers); same spelling.
             stored = list(stored)
+        if (stored is absent and key in FIRE_LATE_RUN_DEFAULTS
+                and live == FIRE_LATE_RUN_DEFAULTS[key]):
+            # A fire key added after the checkpoint, at the value every
+            # earlier fire run had (FIRE_LATE_RUN_DEFAULTS).
+            continue
         if (stored is absent and key in CHEM_RUN_FIELDS
                 and live == _json_default(key)):
             # The chem block (woof/config.py after adaptive_nest_lattice):
