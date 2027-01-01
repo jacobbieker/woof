@@ -594,8 +594,21 @@ compressible RunConfig, and exact mode refuses it by name. Its checks are in
 - w stays mirror-symmetric to 2e-7.
 - A 0.2 K m/s surface flux adds its heat to 2e-7.
 
-A Taylor-Green check with restart and CBL statistics against the
-compressible leaf follow.
+**Taylor-Green check** (`tests/test_anelastic_taylor_green.py`). The 2-D
+Taylor-Green vortex on every level, 32 points per wavelength, with a
+constant viscosity of 50 m2/s (the leaf's `viscosity`, a verification
+setting that replaces Smagorinsky-Lilly):
+
+- After 100 s it keeps its shape to 4e-7 of its amplitude.
+- It decays at the discrete rate `exp(-nu k_d^2 t)` to 2e-6.
+- Inviscid, it keeps its kinetic energy to 2e-6.
+
+**Restart.** `AnelasticLeaf.save` / `load` carry the fields, the pressure
+and the clock, with the settings they ran under. A checkpoint written half
+way continues to the words of the unbroken run, and other settings refuse
+by name.
+
+CBL statistics against the compressible leaf follow.
 
 ## 5. Open: what is NOT claimed
 
