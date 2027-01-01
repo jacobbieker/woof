@@ -28,7 +28,10 @@ modal and a sectional tile over two calls
 `mixactivate` for chem_opt 9 (MOSAIC's description, the sections' bulk hygroscopicity) is bitwise against
 `oracle/mosaic_mixactivate` on 14 columns. MOSAIC's cloud chemistry (`mosaic_cloudchem_driver` with the CMU bulk aqueous chemistry and
 its DVODE integrator, `mosaic_cloudchem.cu`, `Setup(runtime, kernel=CLOUDCHEM_KERNEL).cloudchem`) is bitwise against
-`oracle/mosaic_cloudchem` on 28 columns, and so is its wet scavenging (`wetscav_cbmz_mosaic`, `Setup.wetscav`).
+`oracle/mosaic_cloudchem` on 28 columns, and so is its wet scavenging (`wetscav_cbmz_mosaic`, `Setup.wetscav`).  The sectional
+aerosol optics of aer_op_opt 3-5 (`optical_averaging` with `optical_prep_sectional` and the core/shell Mie of
+`mieaer_sc`, `DMIESS` and `PFCNPARTICLE`; `mosaic_optics.cu`, `Setup(runtime, kernel=OPTICS_KERNEL).optics`) is
+bitwise against `oracle/mosaic_optics` on 20 columns for each option (kernel only: no forecast process binds it yet).
 
 MOSAIC (roadmap P11, WRF v4.8.1): MOSAIC v1's box `mosaic` (`chem/module_mosaic_therm.F`, the whole call tree:
 MESA phase state, ASTEM gas-particle transfer, SOA partitioning, n2o5_hetchem's uptake) runs one thread per
