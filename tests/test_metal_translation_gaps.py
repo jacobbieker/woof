@@ -1146,14 +1146,19 @@ extern "C" __global__ void plain_acc(Box* b, double* out) {
     assert "__woof_slot_init" not in unit.msl
 
 
-@pytest.mark.parametrize("unit, macro, levels, out_of_line", [
-    ("wsm5", "WSM5_KMAX", 128, False), ("wsm5", "WSM5_KMAX", 256, True),
-    ("wdm7", "WDM6_KMAX", 64, True), ("wdm7", "WDM6_KMAX", 80, True)])
-def test_the_wsm5_and_wdm7_tiers_that_crash_metals_compiler_are_out_of_line(unit, macro, levels, out_of_line):
-    """Fully inlined, these tiers end Metal's compiler service, and the run with it; WDM7 rains wrongly at every depth."""
+@pytest.mark.parametrize("unit, macro, levels, default, out_of_line", [
+    ("wsm5", "WSM5_KMAX", 128, False, False), ("wsm5", "WSM5_KMAX", 256, False, True),
+    ("wdm7", "WDM6_KMAX", 64, False, False), ("wdm7", "WDM6_KMAX", 80, False, True),
+    ("wdm7", "WDM6_KMAX", 64, True, True), ("wdm7", "WDM6_KMAX", 80, True, True)])
+def test_the_wsm5_and_wdm7_tiers_that_crash_metals_compiler_are_out_of_line(unit, macro, levels, default, out_of_line):
+    """Fully inlined, these tiers end Metal's compiler service, and the run with it.  WDM7's default unit (its
+    corrections on, the falling layers looked for up to the lid) refused every call fully inlined, so it is out of
+    line at every depth; the strict unit builds fully inlined below the 80 tier, as before."""
     from woof.backend.translate import translate
-    from woof.core.kernels import module_source_int_defines
+    from woof.core.kernels import _FAST_FIX_DEFINES, module_source_int_defines
     defines = ((macro, levels),) + ((("WDM_HAIL", 1),) if unit == "wdm7" else ())
+    if default:     # the battery runs strict, which leaves the corrections out: name the default unit's own
+        defines += tuple((name, 1) for name in _FAST_FIX_DEFINES[unit])
     msl = translate(module_source_int_defines(unit, defines), unit=f"{unit}[{levels}]").msl
     assert ("__attribute__((noinline))" in msl.split("// ---- translated unit:", 1)[1]) == out_of_line
 
