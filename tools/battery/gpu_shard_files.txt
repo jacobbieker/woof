@@ -2907,6 +2907,7 @@ tests/test_hex_var_window.py
 tests/test_hex_wrf_hydro_r2.py
 tests/test_ifs_gwd_port.py
 tests/test_ifs_gwd_route.py
+tests/test_ecrad_port.py
 tests/test_ifs_spp_ntiedtke.py
 tests/test_kernel_pack_other_nvrtc.py
 tests/test_kf_convective_snow_ratio.py
