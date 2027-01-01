@@ -37,7 +37,8 @@ def test_gocart_simple_loads_now_its_sulfur_is_ported(tmp_path):
 
 @pytest.mark.parametrize("block,match", [
     ({"chem_sets": "smoke", "fire_emission_mode": 3}, "must be a string"),
-    ({"chem_opt": 7}, "PNNL"),
+    # chem_opt 7 is the WOOF cbmz_mosaic_4bin set (PNNL, opt-in); the hex route does not carry chem.cbmz.
+    ({"chem_opt": 7}, "cbmz_mosaic_4bin.*hex route does not carry"),
     ({"chem_opt": 401, "biomass_burn_opt": True}, "integer"),
     ({"chem_opt": 401, "emiss_opt": 1}, "set 'dust' answers none"),
     ({"chem_opt": 401, "dust_opt": 1.5}, "integer"),
