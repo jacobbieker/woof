@@ -26,7 +26,8 @@ CHUNK = 2048
 
 
 #: the driver layer's sea salt and dust code takes binary32 log10 too (glibc's log10f words)
-_DEPS_EXTRA = {"mosaic_driver.cu": ("log10_flt32.cuh",), "cbmz.cu": ("log10_flt32.cuh",)}
+_DEPS_EXTRA = {"mosaic_driver.cu": ("log10_flt32.cuh",), "cbmz.cu": ("log10_flt32.cuh",),
+               "mosaic_cloudchem.cu": ("log10_flt32.cuh",)}
 
 
 def _source(kernel: Path = KERNEL) -> str:
@@ -225,15 +226,19 @@ def launch_column(setup_i, setup_f, rsub, clm, dtchem: float, *, vbs_nbin: int =
 #: the driver layer (set-up, chem <-> rsub, the aerosol step, dry deposition, emissions):
 #: tools/transcribe_mosaic_driver.py
 DRIVER_KERNEL = Path(__file__).resolve().parent / "mosaic_driver.cu"
+#: the driver layer plus MOSAIC's cloud chemistry (chem_opt 9): tools/transcribe_mosaic_cloudchem.py
+CLOUDCHEM_KERNEL = Path(__file__).resolve().parent / "mosaic_cloudchem.cu"
 #: per-thread workspace of mosaic_driver.cu (MO_WS_F, MO_WS_D, MO_WS_I)
 _WS = (65536, 8192, 8192)
 DRIVER_CHUNK = 128
 
 
-def runtime_names() -> list[str]:
+def runtime_names(kernel: Path = DRIVER_KERNEL) -> list[str]:
     """The names ``setup`` takes values for, in order: the Registry's species indices (``p_*``) and counts and the
-    namelist keys MOSAIC reads (``cfg_*``) -- oracle/mosaic_driver/runtime_names.txt."""
-    path = Path(__file__).resolve().parents[1] / "oracle" / "mosaic_driver" / "runtime_names.txt"
+    namelist keys MOSAIC reads (``cfg_*``) -- oracle/mosaic_driver/runtime_names.txt, or
+    oracle/mosaic_cloudchem/runtime_names.txt for the cloud-chemistry unit."""
+    oracle = "mosaic_cloudchem" if kernel.name == CLOUDCHEM_KERNEL.name else "mosaic_driver"
+    path = Path(__file__).resolve().parents[1] / "oracle" / oracle / "runtime_names.txt"
     return path.read_text().split()
 
 
@@ -247,14 +252,15 @@ class Setup:
     ``runtime_names()`` entry.  ``template`` is the module state every column starts from; ``is_aerosol`` the
     chem species MOSAIC carries."""
 
-    def __init__(self, runtime, *, vbs_nbin: int = 0):
+    def __init__(self, runtime, *, vbs_nbin: int = 0, kernel: Path = DRIVER_KERNEL):
         import cupy as cp
         rt = np.ascontiguousarray(runtime, np.int32).ravel()
         self._runtime = rt
-        if rt.size != len(runtime_names()):
-            raise ValueError(f"setup takes {len(runtime_names())} runtime values, given {rt.size}")
+        self.kernel = kernel
+        if rt.size != len(runtime_names(kernel)):
+            raise ValueError(f"setup takes {len(runtime_names(kernel))} runtime values, given {rt.size}")
         from woof import backend
-        self.bytes = module_bytes(DRIVER_KERNEL) + 256
+        self.bytes = module_bytes(kernel) + 256
         # On Metal the set-up runs on the host compiler (the same CUDA source, woof's host facade): Metal's compiler
         # service drops the pipeline of init_data_mosaic_ptr's one 4,000-line routine (XPC_ERROR_CONNECTION_
         # INTERRUPTED).  The template it leaves is plain data, copied to the device as it is.
@@ -265,14 +271,14 @@ class Setup:
         flags = xp.zeros(256, xp.int32)
         status = xp.zeros(1, xp.int32)
         wf, wd, wi = (xp.zeros(n, t) for n, t in zip(_WS, (xp.float32, xp.float64, xp.int32)))
-        unit = _module(DRIVER_KERNEL) if xp is cp else xp.RawModule(code=_source(DRIVER_KERNEL), options=OPTIONS[:1])
+        unit = _module(kernel) if xp is cp else xp.RawModule(code=_source(kernel), options=OPTIONS[:1])
         unit.get_function("wrfchem_pnnl_mosaic_init")(
             (1,), (1,), (template, xp.asarray(rt), np.int32(vbs_nbin), flags, wf, wd, wi, status))
         if int(status.get()[0]):
             raise RuntimeError(f"MOSAIC set-up: fatal at line {int(status.get()[0])}")
         self.template = template if xp is cp else cp.asarray(template.get())
         flags = flags.get()
-        names = runtime_names()
+        names = runtime_names(kernel)
         self.num_chem = int(rt[names.index("num_chem")])
         self.num_moist = int(rt[names.index("num_moist")])
         self.vbs_nbin = vbs_nbin
@@ -284,7 +290,7 @@ class Setup:
         mods = cp.zeros(chunk * self.bytes // 4, cp.int32)
         wf, wd, wi = _workspace(chunk)
         status = cp.zeros(max(ncol, 1), cp.int32)
-        fn = _module(DRIVER_KERNEL).get_function(name)
+        fn = _module(self.kernel).get_function(name)
         for offset in range(0, ncol, chunk):
             n = min(chunk, ncol - offset)
             fn(((n + block - 1) // block,), (block,), args_of(offset, mods, wf, wd, wi, status))
@@ -350,12 +356,34 @@ class Setup:
         self._run("wrfchem_pnnl_mosaic_addemiss", ncol, args)
         return cp.asnumpy(d[0]).reshape(ncol, nc, nk), cp.asnumpy(flux)
 
+    def cloudchem(self, chem, moist, p_phy, t_phy, rho_phy, alt, cldfra, ph_no2, dtstepc, *, ktau=1, ktauc=1,
+                  numgas_aqfrac):
+        """``mosaic_cloudchem_driver`` on each column (the cloud-chemistry unit's Setup only): chem (ncol, num_chem,
+        nk), moist (ncol, num_moist, nk), the rest (ncol, nk).  Returns (chem after, ph_cw (ncol, nk), gas_aqfrac
+        (ncol, numgas_aqfrac, nk))."""
+        import cupy as cp
+        if self.kernel.name != CLOUDCHEM_KERNEL.name:
+            raise ValueError("cloudchem runs on the cloud-chemistry unit: Setup(runtime, kernel=CLOUDCHEM_KERNEL)")
+        chem = np.ascontiguousarray(chem, np.float32)
+        ncol, nc, nk = chem.shape
+        d = [cp.asarray(np.ascontiguousarray(a, np.float32).ravel())
+             for a in (chem, moist, p_phy, t_phy, rho_phy, alt, cldfra, ph_no2)]
+        ph_cw = cp.full(ncol * nk, -7.0, cp.float32)
+        aqfrac = cp.full(ncol * numgas_aqfrac * nk, -7.0, cp.float32)
+        fpar = cp.asarray(np.array([dtstepc], np.float32))
+        args = lambda off, mods, wf, wd, wi, st: (
+            mods, self.template, d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7], ph_cw, aqfrac, wf, wd, wi,
+            cp.asarray(np.array([nk, ncol, off, ktau, ktauc, numgas_aqfrac], np.int32)), fpar, st)
+        self._run("wrfchem_pnnl_mosaic_cloudchem", ncol, args)
+        return (cp.asnumpy(d[0]).reshape(ncol, nc, nk), cp.asnumpy(ph_cw).reshape(ncol, nk),
+                cp.asnumpy(aqfrac).reshape(ncol, numgas_aqfrac, nk))
+
     def member(self, name):
         """The set-up's module member ``name`` (host NumPy, flat, Fortran order), read from ``template``."""
         import cupy as cp
-        offset, dtype, count = module_members(DRIVER_KERNEL)[name]
+        offset, dtype, count = module_members(self.kernel)[name]
         raw = cp.asnumpy(self.template).view(np.uint8)
         return raw[offset:offset + np.dtype(dtype).itemsize * count].view(dtype).copy()
 
     def _runtime_value(self, name):
-        return self._runtime[runtime_names().index(name)]
+        return self._runtime[runtime_names(self.kernel).index(name)]

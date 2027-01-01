@@ -1,0 +1,8 @@
+runtime i4 2 1280 28
+chem_in f4 3 20 134 28
+moist f4 3 20 3 28
+cols f4 3 20 6 28
+dt_ktau f4 2 2 28
+chem_out f4 3 20 134 28
+ph_cw f4 2 20 28
+gas_aqfrac f4 3 20 54 28

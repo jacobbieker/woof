@@ -25,7 +25,7 @@ module module_configure
   type grid_config_rec_type
     integer :: chem_opt = 0, n2o5_hetchem = 0, mosaic_aerchem_optaa = 1, aerchem_onoff = 1
     integer :: mozart_ph_diag = 0, emiss_opt = 0, emiss_inpt_opt = 1, kemit = 9, num_soil_layers = 5
-    integer :: start_month = 3, biomass_burn_opt = 0
+    integer :: start_month = 3, biomass_burn_opt = 0, gaschem_onoff = 1, phot_opt = 0
   end type grid_config_rec_type
 end module module_configure
 

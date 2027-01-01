@@ -190,6 +190,20 @@ def _kw(src):
 
 
 td._kw = _kw
+_base_pins = td.check_pins
+
+
+def _check_pins(src):
+    import hashlib
+    _base_pins(src)
+    for line in (td.ORACLE / "SOURCES.sha256").read_text().splitlines():
+        if line.strip() and not line.startswith("#"):
+            digest, rel = line.split()
+            if hashlib.sha256((src / rel).read_bytes()).hexdigest() != digest:
+                raise SystemExit(f"{rel}: not the pinned file")
+
+
+td.check_pins = _check_pins
 
 
 if __name__ == "__main__":
