@@ -765,7 +765,8 @@ def test_hex_lake_initial_state_is_wrf_lakeini_from_the_same_source(monkeypatch,
         return cp.asarray(np.asarray(values).reshape(GRID))
 
     # WRF: the WRF route's own initialize_surface on a (2, 4) grid of the
-    # same cells, then lakeini from the initial state it returns.
+    # same cells, with the lake model on as the hex run has it, then lakeini
+    # from the initial state it returns.
     host = kwargs["surface"]
     wrf = {"tsk": grid(np.asarray(host["tsk"], np.float32)),
            "sst": grid(np.asarray(host["tsk"], np.float32)),
@@ -775,7 +776,8 @@ def test_hex_lake_initial_state_is_wrf_lakeini_from_the_same_source(monkeypatch,
            "xland": grid(np.asarray(host["xland"], np.float32)),
            "lakemask": grid(host["lakemask"])}
     initial_state, *_ = lake_state.initialize_surface(
-        wrf, SimpleNamespace(lake_state_source="era5"), valid_time=kwargs["start_time"],
+        wrf, SimpleNamespace(lake_state_source="era5", sf_lake_physics=1),
+        valid_time=kwargs["start_time"],
         latitude=grid(kwargs["latitude_deg"]), longitude=grid(kwargs["longitude_deg"]))
     np.testing.assert_array_equal(asked[1][2], forcing_ice)
     initialize_lake(
