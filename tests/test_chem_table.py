@@ -189,7 +189,7 @@ def test_the_packaged_so2_row_is_oxidized_only_by_the_gocart_sulfur_sets():
     assert [r.name for r in lite.prescribed] == ["backg_oh", "backg_h2o2", "backg_no3"]
     assert [r.name for r in lite.rows_for("drydep.wesely")] == ["so2"]
     assert chem_table.catalog().species["so2"].sets == (
-        "gocart_simple", "gocart_lite", "cams_aq", "radm2", "radm2sorg", "cbmz_mosaic_4bin")
+        "gocart_simple", "gocart_lite", "cams_aq", "radm2", "radm2sorg", "cbmz_mosaic_4bin", "cbmz_mosaic_4bin_aq")
     radm2 = chem_table.load_sets(["radm2"])
     assert "chem.sulfur" not in radm2.processes
     assert "emission.inventory" not in radm2.processes
