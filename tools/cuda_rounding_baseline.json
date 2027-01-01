@@ -6707,7 +6707,7 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "71bf344c7d098cac88e80d8e059a2b5fb4f45fd49e69f8efc433274d8cdb8a87"
+    "sha256": "63ca884bcee35cd24fa5ba3a00a82e9f5381e543cc7934856a8833c2fb863bf3"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -8414,6 +8414,10 @@
    {
     "file": "woof/core/kernels/__init__.py",
     "sha256": "248fea357abb75a07239d39ee7ff7fc7814b9b77682ad5185b7ffabae959da1a"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "3bbb58bbee6de2d84bd5c929fd743d75eb9b467f20ce26dda60b6e6252363585"
    },
    {
     "file": "woof/core/kernels/__init__.py",
