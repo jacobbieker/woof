@@ -549,6 +549,32 @@ checkpoint crosses the change.
 
 ---
 
+### The anelastic leaf (research tier, in progress)
+
+An opt-in anelastic LES leaf is being built in stages. Anelastic means the
+flow keeps `div(rho0 u) = 0`, with `rho0(z)` the base state's density. It is
+woof's own equation set, not WRF's, and exact mode will refuse it by name.
+The first stage is the pressure solver, `woof.core.anelastic.poisson`:
+
+- It solves the C-grid operator `div(rho0 grad pi)` on a domain periodic
+  in x and y, with stretched layers and no flux through the bottom or top.
+  It uses a discrete Fourier transform in x and y, with the stencil's own
+  eigenvalues, and one tridiagonal solve in z per mode.
+- The projection leaves `div(rho0 u)` at rounding.
+- Every step is an array expression (dense DFT products and a Thomas sweep
+  vectorised across the modes), so CUDA and Metal run the same device code.
+
+**Checks** (`tests/test_anelastic_poisson.py`):
+
+- On a stretched grid with a decaying density, the solver inverts its own
+  operator to 2e-4.
+- A projection takes the divergence of random winds down by more than 1e5.
+- Against `cos cos cos`, the error falls by 3.85 and then 3.96 per halving
+  of the spacing (second order).
+
+No run option selects the leaf yet. The dynamics, a Taylor-Green check and
+CBL statistics against the compressible leaf follow.
+
 ## 5. Open: what is NOT claimed
 
 - **The WRF `em_les` comparison is measurement, not a maturity
