@@ -1232,7 +1232,8 @@ def module_source(name: str, *, kernel_dir: Path = _KDIR, fast_libm: bool | None
     from woof.core.noah_ice_snow import density_kept
     from woof.core.noah_precip_heat import counted_once
     from woof.core.noah_rain import limited
-    return limited(name, density_kept(name, counted_once(name, source)))
+    # Lin in a GPUWM_WRF_EXACT=1 process: WRF's signed-zero clamps (lin_wetscav_text, unchanged otherwise)
+    return lin_wetscav_text(name, limited(name, density_kept(name, counted_once(name, source))), ())
 
 
 #: Units graded word for word against a WRF column oracle, which needs NVRTC
@@ -2821,25 +2822,42 @@ __device__ float lin_maxc(float variable, float constant) {
 
 
 def lin_wetscav_text(name: str, text: str, defines) -> str:
-    """The Lin unit's text for the LIN_WETSCAV variant (:data:`LIN_WETSCAV_DEFINE`), else ``text`` unchanged."""
-    if name != "lin" or LIN_WETSCAV_DEFINE not in {str(k) for k, _ in defines}:
+    """The Lin unit's text for the LIN_WETSCAV variant (:data:`LIN_WETSCAV_DEFINE`) and, in a GPUWM_WRF_EXACT=1
+    process, with WRF's signed-zero clamps (:func:`_lin_clamps`); else ``text`` unchanged."""
+    if name != "lin":
         return text
-    import re
+    from woof.wrf_exact import ENABLED
+    wet = LIN_WETSCAV_DEFINE in {str(k) for k, _ in defines}
+    if not (wet or ENABLED):
+        return text
+    text = _lin_clamps(text)
+    if not wet:
+        return text
 
     def once(text, old, new):
         if text.count(old) != 1:
             raise ValueError(f"{LIN_WETSCAV_DEFINE}: expected one {old!r} in the Lin unit, found {text.count(old)}")
         return text.replace(old, new)
+    text = once(text, 'extern "C" __global__ void lin_column(', 'extern "C" __global__ void lin_column_wet(')
+    text = once(text, "    float dt, int nz, int ncol", "    float dt, int nz, int ncol, float* wet")
+    return once(text, "    for (int k=1; k<=nz; ++k) {\n        int at=(k-1)*ncol+col;\n        th[at]=thz[k];",
+                _LIN_WET_BLOCK + "    for (int k=1; k<=nz; ++k) {\n        int at=(k-1)*ncol+col;\n        th[at]=thz[k];")
+
+
+def _lin_clamps(text: str) -> str:
+    """The Lin unit with its eight plain species clamps amax1(0.0, q) (module_mp_lin.F:615-620 and the
+    sedimentation's qi, qs, qg) keeping a -0.0 q, as gfortran -O0 does: WRF's words, zero signs included.  Fast and
+    default numerics keep the unit's own text."""
+    import re
+
     # the eight plain species clamps (module_mp_lin.F:615-620 and the sedimentation's qi, qs, qg)
     text, n = re.subn(r"((M_\d+) = 0\.0f;\n\s*(D_\d+) = q(?:l|i|s|r|g)z\[\(long long\) k\];\n\s*\2 = )lin_max\(\3, \2\);",
                       r"\1lin_maxc(\3, \2);", text)
     if n != 8:
         raise ValueError(f"{LIN_WETSCAV_DEFINE}: expected the eight plain species clamps, found {n}")
-    text = once(text, "__device__ float lin_ggamma(", _LIN_MAXC + "__device__ float lin_ggamma(")
-    text = once(text, 'extern "C" __global__ void lin_column(', 'extern "C" __global__ void lin_column_wet(')
-    text = once(text, "    float dt, int nz, int ncol", "    float dt, int nz, int ncol, float* wet")
-    return once(text, "    for (int k=1; k<=nz; ++k) {\n        int at=(k-1)*ncol+col;\n        th[at]=thz[k];",
-                _LIN_WET_BLOCK + "    for (int k=1; k<=nz; ++k) {\n        int at=(k-1)*ncol+col;\n        th[at]=thz[k];")
+    if text.count("__device__ float lin_ggamma(") != 1:
+        raise ValueError("the Lin unit's lin_ggamma is not where the clamps' helper goes")
+    return text.replace("__device__ float lin_ggamma(", _LIN_MAXC + "__device__ float lin_ggamma(")
 
 
 def band_text(name: str, text: str, defines) -> str:

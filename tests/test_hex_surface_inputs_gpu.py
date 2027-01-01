@@ -765,7 +765,8 @@ def test_hex_lake_initial_state_is_wrf_lakeini_from_the_same_source(monkeypatch,
         return cp.asarray(np.asarray(values).reshape(GRID))
 
     # WRF: the WRF route's own initialize_surface on a (2, 4) grid of the
-    # same cells, then lakeini from the initial state it returns.
+    # same cells, with the lake model on as the hex run has it, then lakeini
+    # from the initial state it returns.
     host = kwargs["surface"]
     wrf = {"tsk": grid(np.asarray(host["tsk"], np.float32)),
            "sst": grid(np.asarray(host["tsk"], np.float32)),
@@ -775,7 +776,8 @@ def test_hex_lake_initial_state_is_wrf_lakeini_from_the_same_source(monkeypatch,
            "xland": grid(np.asarray(host["xland"], np.float32)),
            "lakemask": grid(host["lakemask"])}
     initial_state, *_ = lake_state.initialize_surface(
-        wrf, SimpleNamespace(lake_state_source="era5"), valid_time=kwargs["start_time"],
+        wrf, SimpleNamespace(lake_state_source="era5", sf_lake_physics=1),
+        valid_time=kwargs["start_time"],
         latitude=grid(kwargs["latitude_deg"]), longitude=grid(kwargs["longitude_deg"]))
     np.testing.assert_array_equal(asked[1][2], forcing_ice)
     initialize_lake(
@@ -783,6 +785,13 @@ def test_hex_lake_initial_state_is_wrf_lakeini_from_the_same_source(monkeypatch,
         lake_depth=grid(host["lake_depth"]), lake_depth_flag=1,
         use_lakedepth=1, lakedepth_default=50.0, iswater=17, xice_threshold=0.5,
         initial_state=initial_state)
+    # WRF 4.8.1 lakeini (module_sf_lake.F:5040-5047) zeroes XICE only where
+    # it hands the cell to the lake columns (xice > xice_threshold): the
+    # icy cell's 0.3 stays in XICE, as do the open cells' zeros.
+    expected_xice = np.zeros(targets, np.float32)
+    expected_xice[icy] = np.float32(0.3)
+    np.testing.assert_array_equal(
+        _host(driver.fields["xice"]).reshape(-1)[LAKES], expected_xice)
     for name in ("tsk", "xice"):
         np.testing.assert_array_equal(
             _host(wrf[name]).reshape(-1)[LAKES].view(np.uint32),

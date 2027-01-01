@@ -6707,7 +6707,7 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "71bf344c7d098cac88e80d8e059a2b5fb4f45fd49e69f8efc433274d8cdb8a87"
+    "sha256": "63ca884bcee35cd24fa5ba3a00a82e9f5381e543cc7934856a8833c2fb863bf3"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -6843,7 +6843,7 @@
    },
    {
     "file": "woof/core/ntiedtke.py",
-    "sha256": "d50ec3ce3fc8275de640181f36c7fb71fff5301478a2d38e8a79bab7f26aa66d"
+    "sha256": "623715e9e2b2df269ff876f5acaa2e0d7685eda5551a093fe100e9ce80bf7dbd"
    },
    {
     "file": "woof/core/ntiedtke_fused.py",
@@ -6867,7 +6867,7 @@
    },
    {
     "file": "woof/core/physics.py",
-    "sha256": "8e7ec0d86ac1f258c90c34447aba16be53a53b7a965fe5a96bcafc1d533fdd2a"
+    "sha256": "da1773e21e9d915c6936887c78017da693e0ac2e24b914294006b2116594c792"
    },
    {
     "file": "woof/core/physics_fast.py",
@@ -8414,6 +8414,10 @@
    {
     "file": "woof/core/kernels/__init__.py",
     "sha256": "248fea357abb75a07239d39ee7ff7fc7814b9b77682ad5185b7ffabae959da1a"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "3bbb58bbee6de2d84bd5c929fd743d75eb9b467f20ce26dda60b6e6252363585"
    },
    {
     "file": "woof/core/kernels/__init__.py",

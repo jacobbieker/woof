@@ -1477,6 +1477,17 @@ def _dispatch_argv(argv: list[str] | None = None) -> int:
         print("")
 
     args = parser.parse_args(_join_negative_coordinates(tokens))
+    if (args.command == "run" and getattr(args, "config", None) is not None
+            and Path(args.config).suffix == ".toml"):
+        # A config with an [anelastic] table runs on the anelastic LES leaf
+        # (woof.core.anelastic.door), not the compressible dycore.
+        from woof.core.anelastic import door as anelastic_door
+        if anelastic_door.configured(args.config):
+            receipt = anelastic_door.run(args.config)
+            import json
+            print(json.dumps({"anelastic": {k: receipt[k] for k in
+                                            ("leaf", "steps", "time", "finite")}}))
+            return 0 if receipt["finite"] else 1
     if args.command == "var":
         # the command line itself: on Metal `woof var --4dvar` reruns it in a host-backend child
         args._argv = list(tokens)
