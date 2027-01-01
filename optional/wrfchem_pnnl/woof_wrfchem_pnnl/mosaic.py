@@ -27,7 +27,7 @@ CHUNK = 2048
 
 #: the driver layer's sea salt and dust code takes binary32 log10 too (glibc's log10f words)
 _DEPS_EXTRA = {"mosaic_driver.cu": ("log10_flt32.cuh",), "cbmz.cu": ("log10_flt32.cuh",),
-               "mosaic_cloudchem.cu": ("log10_flt32.cuh",)}
+               "mosaic_cloudchem.cu": ("log10_flt32.cuh",), "mosaic_optics.cu": ("log10_flt32.cuh",)}
 
 
 def _source(kernel: Path = KERNEL) -> str:
@@ -228,8 +228,14 @@ def launch_column(setup_i, setup_f, rsub, clm, dtchem: float, *, vbs_nbin: int =
 DRIVER_KERNEL = Path(__file__).resolve().parent / "mosaic_driver.cu"
 #: the driver layer plus MOSAIC's cloud chemistry (chem_opt 9): tools/transcribe_mosaic_cloudchem.py
 CLOUDCHEM_KERNEL = Path(__file__).resolve().parent / "mosaic_cloudchem.cu"
+#: the driver layer plus the sectional aerosol optics (aer_op_opt 3-5): tools/transcribe_mosaic_optics.py
+OPTICS_KERNEL = Path(__file__).resolve().parent / "mosaic_optics.cu"
 #: per-thread workspace of mosaic_driver.cu (MO_WS_F, MO_WS_D, MO_WS_I)
 _WS = (65536, 8192, 8192)
+#: ... and of the units whose own differs (PFCNPARTICLE's ACAP(500000) and DMIESS' W(3,9000), COMPLEX*16: 8.5 MB a
+#: thread, so that unit runs fewer columns per launch)
+_WS_OF = {"mosaic_optics.cu": (65536, 1064960, 8192)}
+_CHUNK_OF = {"mosaic_optics.cu": 32}
 DRIVER_CHUNK = 128
 
 
@@ -237,14 +243,16 @@ def runtime_names(kernel: Path = DRIVER_KERNEL) -> list[str]:
     """The names ``setup`` takes values for, in order: the Registry's species indices (``p_*``) and counts and the
     namelist keys MOSAIC reads (``cfg_*``) -- oracle/mosaic_driver/runtime_names.txt, or
     oracle/mosaic_cloudchem/runtime_names.txt for the cloud-chemistry unit."""
-    oracle = "mosaic_cloudchem" if kernel.name == CLOUDCHEM_KERNEL.name else "mosaic_driver"
+    oracle = {CLOUDCHEM_KERNEL.name: "mosaic_cloudchem", OPTICS_KERNEL.name: "mosaic_optics"}.get(kernel.name,
+                                                                                                "mosaic_driver")
     path = Path(__file__).resolve().parents[1] / "oracle" / oracle / "runtime_names.txt"
     return path.read_text().split()
 
 
-def _workspace(n):
+def _workspace(n, kernel: Path = DRIVER_KERNEL):
     import cupy as cp
-    return (cp.zeros(n * _WS[0], cp.float32), cp.zeros(n * _WS[1], cp.float64), cp.zeros(n * _WS[2], cp.int32))
+    ws = _WS_OF.get(kernel.name, _WS)
+    return (cp.zeros(n * ws[0], cp.float32), cp.zeros(n * ws[1], cp.float64), cp.zeros(n * ws[2], cp.int32))
 
 
 class Setup:
@@ -270,7 +278,8 @@ class Setup:
         template = xp.zeros(self.bytes // 4, xp.int32)
         flags = xp.zeros(256, xp.int32)
         status = xp.zeros(1, xp.int32)
-        wf, wd, wi = (xp.zeros(n, t) for n, t in zip(_WS, (xp.float32, xp.float64, xp.int32)))
+        wf, wd, wi = (xp.zeros(n, t) for n, t in zip(_WS_OF.get(kernel.name, _WS),
+                                                     (xp.float32, xp.float64, xp.int32)))
         unit = _module(kernel) if xp is cp else xp.RawModule(code=_source(kernel), options=OPTIONS[:1])
         unit.get_function("wrfchem_pnnl_mosaic_init")(
             (1,), (1,), (template, xp.asarray(rt), np.int32(vbs_nbin), flags, wf, wd, wi, status))
@@ -286,9 +295,9 @@ class Setup:
 
     def _run(self, name, ncol, args_of, block=32):
         import cupy as cp
-        chunk = min(DRIVER_CHUNK, ncol)
+        chunk = min(_CHUNK_OF.get(self.kernel.name, DRIVER_CHUNK), ncol)
         mods = cp.zeros(chunk * self.bytes // 4, cp.int32)
-        wf, wd, wi = _workspace(chunk)
+        wf, wd, wi = _workspace(chunk, self.kernel)
         status = cp.zeros(max(ncol, 1), cp.int32)
         fn = _module(self.kernel).get_function(name)
         for offset in range(0, ncol, chunk):
@@ -401,6 +410,36 @@ class Setup:
             cp.asarray(np.array([nw - 1, ncol, off, ktau, ktauc, ngas], np.int32)), fpar, st)
         self._run("wrfchem_pnnl_mosaic_wetscav", ncol, args)
         return cp.asnumpy(d[0]).reshape(ncol, nc, nw), cp.asnumpy(qsrflx).reshape(ncol, nc)
+
+    #: aer_op_opt -> optical_driver's (option_method, option_mie): the "exact" Mie options
+    OPTICS_OPTIONS = {3: (1, 2), 4: (2, 2), 5: (3, 2)}
+    #: the optics' shortwave outputs, in the kernel's order (each (ncol, 4, nk))
+    OPTICS_SW = ("tauaersw", "extaersw", "gaersw", "waersw", "bscoefsw", "l2aer", "l3aer", "l4aer", "l5aer", "l6aer",
+                 "l7aer")
+
+    def optics(self, chem, alt, dz8w, aer_op_opt):
+        """``optical_averaging`` on each column as optical_driver calls it for aer_op_opt 3-5 (the optics unit's Setup
+        only): chem (ncol, num_chem, nk), alt and dz8w (ncol, nk).  Returns {OPTICS_SW name: (ncol, 4, nk),
+        "tauaerlw"/"extaerlw": (ncol, 16, nk)}, WRF's (band, k) words."""
+        import cupy as cp
+        if self.kernel.name != OPTICS_KERNEL.name:
+            raise ValueError("optics runs on the optics unit: Setup(runtime, kernel=OPTICS_KERNEL)")
+        method, mie = self.OPTICS_OPTIONS[int(aer_op_opt)]
+        chem = np.ascontiguousarray(chem, np.float32)
+        ncol, nc, nk = chem.shape
+        d = [cp.asarray(np.ascontiguousarray(a, np.float32).ravel()) for a in (chem, alt, dz8w)]
+        zeros = cp.zeros(nk, cp.float32)
+        out = cp.full(ncol * 11 * 4 * nk, -7.0, cp.float32)
+        outlw = cp.full(ncol * 2 * 16 * nk, -7.0, cp.float32)
+        args = lambda off, mods, wf, wd, wi, st: (
+            mods, self.template, d[0], d[1], d[2], zeros, out, outlw, wf, wd, wi,
+            cp.asarray(np.array([nk, ncol, off, method, mie], np.int32)), st)
+        self._run("wrfchem_pnnl_mosaic_optics", ncol, args)
+        sw = cp.asnumpy(out).reshape(ncol, 11, 4, nk)
+        lw = cp.asnumpy(outlw).reshape(ncol, 2, 16, nk)
+        res = {n: sw[:, k] for k, n in enumerate(self.OPTICS_SW)}
+        res.update(tauaerlw=lw[:, 0], extaerlw=lw[:, 1])
+        return res
 
     def member(self, name):
         """The set-up's module member ``name`` (host NumPy, flat, Fortran order), read from ``template``."""
