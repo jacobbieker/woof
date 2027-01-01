@@ -783,6 +783,13 @@ def test_hex_lake_initial_state_is_wrf_lakeini_from_the_same_source(monkeypatch,
         lake_depth=grid(host["lake_depth"]), lake_depth_flag=1,
         use_lakedepth=1, lakedepth_default=50.0, iswater=17, xice_threshold=0.5,
         initial_state=initial_state)
+    # WRF 4.8.1 lakeini (module_sf_lake.F:5040-5047) zeroes XICE only where
+    # it hands the cell to the lake columns (xice > xice_threshold): the
+    # icy cell's 0.3 stays in XICE, as do the open cells' zeros.
+    expected_xice = np.zeros(targets, np.float32)
+    expected_xice[icy] = np.float32(0.3)
+    np.testing.assert_array_equal(
+        _host(driver.fields["xice"]).reshape(-1)[LAKES], expected_xice)
     for name in ("tsk", "xice"):
         np.testing.assert_array_equal(
             _host(wrf[name]).reshape(-1)[LAKES].view(np.uint32),
