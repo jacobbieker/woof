@@ -2025,7 +2025,9 @@ openifs-48r1.1_20261116), built and run outside this tree; no OpenIFS
 source is copied, and the Meteo-France-owned DDH and FULLPOS parts are
 not used. woof/core/kernels/ifs_gwd.cu (with woof/core/ifs_gwd.py)
 transcribes OpenIFS's GWDRAG, GWSETUP, GWPROFIL and GWDRAG_WMS
-(arpifs/phys_ec, (C) ECMWF). OpenIFS's Apache-2.0 licence and NOTICE are
+(arpifs/phys_ec, (C) ECMWF); woof/ensemble/ifs_spp.py transcribes its
+SPP table and law (spp_def_mod, spp_gen_mod; tests/data/ifs_spp_oracle
+with tools/ifs_spp_oracle). OpenIFS's Apache-2.0 licence and NOTICE are
 retained in licenses/LICENSE-OpenIFS-Apache-2.0.txt and
 licenses/NOTICE-ECMWF-OpenIFS.txt for these ports.
 Independently written snow optics and layered snow/ice transfer

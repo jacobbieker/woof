@@ -64,6 +64,11 @@ def required_static_fields(topo_wind: int, gwd_opt: int) -> tuple[str, ...]:
 #: WRF v4.8.0 kim_tofd: the revised MM5 surface layer reads var2d (VAR).
 SURFACE_FORM_DRAG_FIELDS = ("VAR",)
 
+#: ifs_gwd = 1 (woof.core.ifs_gwd): the IFS subgrid-orography fields (woof.static.ifs_sso) -- standard deviation
+#: (m), anisotropy, orientation from east (rad) and slope -- from the 30" terrain in each grid box.  Not GEOGRID.TBL
+#: rows: the static build's ``ifs_sso`` flag computes them (:func:`woof.static.ifs_sso.build_ifs_sso_fields`).
+IFS_SSO_FIELDS = ("IFS_HSTD", "IFS_GAMMA", "IFS_THETA", "IFS_SIG")
+
 
 def required_static_fields_for(cfg) -> tuple[str, ...]:
     """The orographic static fields a configuration reads.
@@ -77,6 +82,8 @@ def required_static_fields_for(cfg) -> tuple[str, ...]:
     if (getattr(cfg, "kim_tofd", False)
             and int(getattr(cfg, "sf_sfclay_physics", 0) or 0) == 1):
         names += [n for n in SURFACE_FORM_DRAG_FIELDS if n not in names]
+    if int(getattr(cfg, "ifs_gwd", 0) or 0):
+        names += [n for n in IFS_SSO_FIELDS if n not in names]
     return tuple(names)
 
 
@@ -139,12 +146,15 @@ def with_terrain_drag_statics(selection, cfg):
     # flag below builds it from the 30" terrain, so the row request names
     # the table's fields only (orographic_request refuses any other name).
     names = tuple(name for name in required_static_fields_for(cfg)
-                  if name not in GWDO_480_EXTRA_FIELDS)
+                  if name not in GWDO_480_EXTRA_FIELDS and name not in IFS_SSO_FIELDS)
     from .lake import with_lake_statics
     selected = selection.with_orographic(names) if names else selection
     if int(getattr(cfg, "gwd_opt", 0) or 0) == 1 and gwdo_version_of(cfg) != "wrf_471":
         from dataclasses import replace
         selected = replace(selected, gwdo_480=True)
+    if int(getattr(cfg, "ifs_gwd", 0) or 0):
+        from dataclasses import replace
+        selected = replace(selected, ifs_sso=True)
     return with_lake_statics(selected, cfg)
 
 
@@ -156,7 +166,7 @@ def child_static_options(cfg) -> dict:
     The nest initializers asked for the lake alone, so a nest with terrain
     drag had no statistics to drag with and the loader refused every one."""
     reads = any(int(getattr(cfg, name, 0) or 0)
-                for name in ("sf_lake_physics", "topo_wind", "gwd_opt"))
+                for name in ("sf_lake_physics", "topo_wind", "gwd_opt", "ifs_gwd"))
     return {"cfg": cfg} if reads else static_build_kwargs(cfg)
 
 
@@ -260,11 +270,12 @@ def orographic_request(names: Iterable[str]) -> tuple[str, ...]:
     """``names`` validated against :data:`OROGRAPHIC_ROWS`, in table order.
 
     ELVMAX is left out: no dataset holds it, the 4.8.0 step makes it from the
-    terrain (:func:`build_gwdo_480_fields`).  Refused as an unknown row it
+    terrain (:func:`build_gwdo_480_fields`); so are ifs_gwd's IFS_* fields
+    (:func:`woof.static.ifs_sso.build_ifs_sso_fields`).  Refused as an unknown row it
     stopped every configuration with ``gwd_opt = 1`` under ``wrf_480``, which
     is what an imported WRF namelist carries.
     """
-    wanted = set(names) - set(GWDO_480_EXTRA_FIELDS)
+    wanted = set(names) - set(GWDO_480_EXTRA_FIELDS) - set(IFS_SSO_FIELDS)
     unknown = sorted(wanted - set(OROGRAPHIC_ROWS))
     if unknown:
         raise ValueError(

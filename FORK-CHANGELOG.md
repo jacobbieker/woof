@@ -7,6 +7,29 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- hex: the `--obstacle-heat-opt 2` facets take shortwave and longwave on the WOOF-physics route.
+  - Rays are marched over the Voronoi cells for obstacle shadows and for the sky and ground view factors.
+  - The sun is WRF's solar geometry per column. SWDDIR, SWDDIF, ALBEDO, GLW, TSK and EMISS come from the physics
+    seam's driver.
+  - The kernel's rays match a float64 host march everywhere on the test sphere.
+  - CUDA and Metal.
+- hex: `--obstacle-heat-opt 2` runs the facet energy balance on the Voronoi mesh (both routes; correct mode, exact
+  mode refuses it by name). Each heated surface gets a slab with a live temperature, the Louis wall function and
+  conduction to indoor air (`--obstacle-indoor-temperature`, `--obstacle-wall-material`, `--obstacle-roof-material`).
+  Facet records ride the checkpoints keyed by face. The air gains what the facets give up. Radiation on hex facets
+  follows. CUDA and Metal (`obstacle_facet_heat_mesh`).
+- IFS gravity-wave drag: new opt-in `ifs_gwd = 1` (default 0, WRF route) runs OpenIFS CY48R1.1's Lott-Miller
+  subgrid-orography drag and Warner-McIntyre-Scinocca non-orographic drag (woof.core.ifs_gwd, word for word against
+  OpenIFS) after the PBL scheme. Preparation adds the four IFS subgrid-orography fields from the 30" terrain. Not
+  with `gwd_opt`; no checkpoints with it on; the hex routes do not offer it yet. Off (the default) is byte-identical.
+- Resolved obstacles, `obstacle_heat_opt = 2`: the facet energy balance runs on split grids (`[devices]` slabs and
+  streamed tiles), no longer refused. Each window keys its facets as the domain does and marches their rays over the
+  whole domain's solid mask and heights. Split checkpoints gather the owned records by face and a split resume hands
+  them back. The sun is now evaluated per column. Split equals one card word for word, including across a split
+  checkpoint and resume. CUDA and Metal.
+- Resolved obstacles, `obstacle_heat_opt = 2`: the facets exchange longwave with the sky (GLW) and the ground (TSK,
+  EMISS) through their view factors, the emission linearised implicitly; the walls a facet sees are taken at its
+  own temperature. An insulated slab settles at the radiative equilibrium to 1e-5 K. CUDA and Metal.
 - Resolved obstacles, `obstacle_heat_opt = 2`: the facets absorb shortwave. That is the radiation driver's direct
   beam (SWDDIR, WRF's sun at the domain centre) on facets lit by a ray marched over the obstacle mask, plus the diffuse
   SWDDIF times each facet's sky view factor and the ground's reflection times its ground view factor (512

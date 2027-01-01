@@ -622,7 +622,8 @@ def test_default_authority_and_fingerprint_base_golden(name, authority, fingerpr
                             gf_closed_column=False, tiedtke_closed_budget=False,
                             kf_closed_heat=False, sas_closed_budget=False,
                             nscv_closed_budget=False, shallow_dry_mass_coupling=False,
-                            uwshcu_surface_rain=False))
+                            uwshcu_surface_rain=False,
+                            kf_convective_snow_ratio=False))
         for domain in exp.domains))
     historical = replace(old_sun, domains=tuple(replace(
         domain, run=replace(domain.run, terrain_clock="measured"))

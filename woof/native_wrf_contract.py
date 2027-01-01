@@ -514,12 +514,13 @@ def validate_native_static_fields(
     missing = sorted(NATIVE_STATIC_REQUIRED - set(fields))
     if missing:
         raise KeyError(f"native static fields are missing {missing}")
-    from woof.static.orographic import GWDO_480_EXTRA_FIELDS, OROGRAPHIC_ROWS
+    from woof.static.orographic import GWDO_480_EXTRA_FIELDS, IFS_SSO_FIELDS, OROGRAPHIC_ROWS
     # ELVMAX (WRF v4.8.0's gwd_opt = 1) is not a GEOGRID-table row, so it is
     # retained beside OROGRAPHIC_ROWS: without it the cache dropped the field
     # the static build had just made, and the forecast refused the prepared
     # tree (prepared_terrain_drag_missing) on every gwd_opt = 1 run.
-    orographic = tuple(OROGRAPHIC_ROWS) + tuple(GWDO_480_EXTRA_FIELDS)
+    # ifs_gwd's IFS_* fields (woof.static.ifs_sso) are kept on the same argument.
+    orographic = tuple(OROGRAPHIC_ROWS) + tuple(GWDO_480_EXTRA_FIELDS) + tuple(IFS_SSO_FIELDS)
     chem_fields = set(NATIVE_CHEM_STATIC_PLANES) & set(fields)
     if chem_fields and chem_fields != set(NATIVE_CHEM_STATIC_PLANES):
         raise ValueError(

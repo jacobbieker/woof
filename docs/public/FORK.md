@@ -2560,10 +2560,17 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   Metal and on CUDA. In the default numerics its words through the
   production radiation object are within 0.015 W/m2 and 0.015 K/day of
   CUDA's words without multiply-add contraction (0.08 W/m2 with it).
-  Strict numerics stays refused on Metal by name: where liquid and ice
-  clouds share a column, its shortwave takes 40 to 65 W/m2 more at the
-  surface there than on CUDA, from the same cloud fraction and optical
-  depths (either cloud alone gives CUDA's words exactly).
+  Strict numerics runs on Metal too, with CUDA's words: where liquid and
+  ice clouds shared a column, Apple's shader compiler read the out-of-line
+  `cldovrlap_`'s `logical cld_layer__[36] = {}` as its zero initializer
+  after the loop that filled it, so the column kept one maximum-overlap
+  region instead of two and its shortwave put 40 to 65 W/m2 more on the
+  ground than CUDA's. The translator now follows every function-local
+  array of more than 32 elements declared with an initializer with
+  `__woof_forget(name);` (one byte stored back at an index the compiler
+  cannot know; no word changes), and the overcast sweep of
+  `tests/test_cam_resonant_layer_gpu.py` (1 x 256 columns) gives CUDA's
+  strict words on Metal exactly.
   SLUCM stops at the first step on both backends with
   WRF's own canopy error (see below). Slab and Pleim-Xiu, run on inits
   with their own soil levels (`option-matrix-summer-soil.json`), run
@@ -5993,8 +6000,9 @@ get log-law stress. One fused CUDA/Metal kernel acts on the RK-stage
 momentum tendencies. A street-canyon benchmark gives the H/W = 1 vortex,
 and a cube benchmark gives the wake and horseshoe. Off, or with no
 buildings, nothing launches and runs are bit-identical. Regional grid
-only; a grid split over `[devices] count > 1` refuses it by name (run it
-resident). With `obstacle_heat_opt = 1` (WRF route) the facades and roofs
+only; split grids (`[devices] count > 1`, streamed tiles) run it, each
+window cropping the domain's masks, `obstacle_heat_opt = 2`'s facets
+included. With `obstacle_heat_opt = 1` (WRF route) the facades and roofs
 exchange sensible heat at fixed temperatures through WRF BEP+BEM's
 `flux_wall` and `flux_flat`, word for word against a gfortran oracle. A
 canyon wall heated 10 K gives about 58 W/m2, a closed heat budget, and the
@@ -6005,14 +6013,16 @@ zero, so theta, moisture, TKE and chem no longer diffuse through walls. With
 facets with live temperatures: a four-layer slab per surface from a
 materials table, the Louis wall function, conduction to indoor air,
 direct and diffuse shortwave with ray-marched obstacle shadows and sky
-view factors, and checkpoint records keyed by face. The hex (MPAS) dycore takes the same option
+view factors, longwave to sky and ground through the same view factors,
+and checkpoint records keyed by face. The hex (MPAS) dycore takes the same option
 on both hex routes, WOOF-physics and the default MPAS suite (`woof hex
 forecast --obstacle-opt 1`, product
 from `woof buildings --hex-mesh`, global or limited-area), with the heat
 too (`--obstacle-heat-opt 1`: a hex canyon wall heated 10 K gives about
 60 W/m2 and a closed budget; the vortex response is in BUILDINGS.md; the suite route refuses a native-file
 restart, the fast dycore, a moving region, `--samehost-devices` and
-`--hosts`), on the Voronoi
+`--hosts`; `--obstacle-heat-opt 2` runs the facet energy balance there, slabs keyed by face),
+on the Voronoi
 edges and w faces: a cube on a test sphere at 15 cells per H reattaches
 at 1.80 H. A real-data check over Manhattan places the model's
 buildings at their footprint heights (r = 0.99 at 25 m). In lower and

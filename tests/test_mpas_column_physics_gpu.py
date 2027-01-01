@@ -149,10 +149,6 @@ def test_the_slot_table_family_is_bit_identical_through_the_generic_entry():
     {"mp_physics": 10, "cu_physics": 16}, {"ra_physics": 0, "ra_lw_physics": 3, "ra_sw_physics": 3},
     {"mp_physics": 29}, {"mp_physics": 38}, {"mp_physics": 28}], ids=["morrison-tiedtke", "cam-radiation", "rcon", "thompson-hail", "thompson-aero"])
 def test_restart_round_trip_continues_bit_identically(options):
-    if options.get("ra_lw_physics") == 3:
-        from woof.core.cam3 import metal_refusal
-        if metal_refusal() is not None:
-            pytest.skip("strict-numerics CAM radiation is refused on Metal by name (woof/core/cam3.py)")
     if options.get("mp_physics") == 29:
         from test_microphysics_fast_columns_gpu import _rcon_table
         from woof.core.rcon import metal_refusal

@@ -337,8 +337,7 @@ def _driver_sun():
                   albedo=cp.full((ny, nx), 0.15, cp.float32),
                   swdown=cp.full((ny, nx), 550.0, cp.float32))
     driver = SimpleNamespace(
-        obstacle_sun_geography=(datetime(2026, 6, 21, 12, 0), lat, lon,
-                                (ny // 2) * nx + nx // 2),
+        obstacle_sun_geography=(datetime(2026, 6, 21, 12, 0), lat, lon),
         ra_sw_physics=1, radt_seconds=600.0, fields=fields)
     state = SimpleNamespace(physics=driver, elapsed_seconds=4 * 3600.0 + 30.0,
                             p=np.zeros((8, ny, nx)),
@@ -377,3 +376,69 @@ def _canyon_sun():
     assert m["absorbed_sw_j"] > 0.0 and 0.0 < m["lit_fraction"] < 1.0, m
     print("SUNCANYON", m["facet_closure"], m["budget_closure"], m["absorbed_sw_j"],
           m["lit_fraction"])
+
+
+def _longwave():
+    """Radiative equilibrium of an insulated slab seeing sky and ground over
+    a share v of its hemisphere: T = (L / (sigma v))^(1/4); and each facet's
+    incoming longwave through its view factors, prescribed and from the
+    driver's GLW, TSK and EMISS."""
+    from types import SimpleNamespace
+
+    import cupy as cp
+
+    from woof.core import obstacle_facets as of
+    from woof.core.obstacle_facets import MATERIALS, slab_probe
+
+    m = MATERIALS["brick"]
+    L, v = 350.0, 0.6
+    out = slab_probe(nodes=5, steps=4000, dt=600.0, t_start=300.0,
+                     thickness=m.thickness, conductivity=m.conductivity,
+                     heat_capacity=m.heat_capacity, q_sw=0.0, emissivity=0.9,
+                     lw_in=L, lw_view=v, lw_on=True)
+    t_eq = (L / (of.SIGMA * v)) ** 0.25
+    err = np.abs(out["temperature"] - t_eq).max()
+    assert err < 1e-3, (out["temperature"], t_eq)
+    cfg, facets = _geometry([(20.0, 40.0, 0.0, 8.0, 20.0)], nx=20, ny=4,
+                            nz=20, periodic=(True, True))
+    facets.lw_override = dict(sky=320.0, ground_temperature=295.0,
+                              ground_emissivity=0.95)
+    assert of.update_longwave(None, facets)
+    got = facets.device["lw_in"].get().astype(np.float64)
+    ground = 0.95 * of.SIGMA * 295.0 ** 4 + 0.05 * 320.0
+    want = facets.f_sky * 320.0 + facets.f_ground * ground
+    assert np.allclose(got, want, rtol=2e-6), np.abs(got - want).max()
+    roof = facets.slot == 4
+    assert np.allclose(got[roof], 320.0, rtol=1e-6)
+    # The driver's fields at each facet's column.
+    ny, nx = 4, 20
+    tsk = cp.asarray(np.linspace(290.0, 300.0, ny * nx).reshape(ny, nx), cp.float32)
+    driver = SimpleNamespace(ra_lw_physics=1, fields=dict(
+        glw=cp.full((ny, nx), 330.0, cp.float32), tsk=tsk,
+        emiss=cp.full((ny, nx), 0.9, cp.float32)))
+    facets.lw_override = None
+    assert of.update_longwave(SimpleNamespace(physics=driver), facets)
+    got = facets.device["lw_in"].get().astype(np.float64)
+    tg = tsk.get().ravel()[facets.column].astype(np.float64)
+    want = facets.f_sky * 330.0 + facets.f_ground * (0.9 * of.SIGMA * tg ** 4 + 0.1 * 330.0)
+    assert np.allclose(got, want, rtol=2e-6), np.abs(got - want).max()
+    driver.ra_lw_physics = 0
+    assert not of.update_longwave(SimpleNamespace(physics=driver), facets)
+    print("LONGWAVE", f"{err:.2e}", f"{t_eq:.2f}")
+
+
+def _canyon_radiation():
+    """The canyon under sun and sky: the slabs store what their surfaces
+    take, longwave and shortwave included."""
+    from woof.verify.cases import obstacle_canyon as oc
+
+    sun = dict(direction=(-np.cos(np.deg2rad(40.0)), 0.0, np.sin(np.deg2rad(40.0))),
+               direct_horizontal=500.0, diffuse=100.0, ground_albedo=0.2)
+    lw = dict(sky=330.0, ground_temperature=305.0, ground_emissivity=0.95)
+    m = oc.run_facets(minutes=1.0, heat="leeward", delta_t=10.0, sun=sun,
+                      longwave=lw)
+    print(m)
+    assert not m["nan"]
+    assert abs(m["facet_closure"] - 1.0) < 1e-4, m
+    assert abs(m["budget_closure"] - 1.0) < 2e-2, m
+    print("RADCANYON", m["facet_closure"], m["budget_closure"])

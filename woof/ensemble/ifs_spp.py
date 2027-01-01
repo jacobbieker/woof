@@ -1,0 +1,99 @@
+"""IFS stochastically perturbed parametrizations (SPP), OpenIFS CY48R1.1: the perturbation table and law.
+
+Transcribed from OpenIFS CY48R1.1 (Apache-2.0, ECMWF; licenses/LICENSE-OpenIFS-Apache-2.0.txt) ``spp_def_mod``
+``DEFINE_SPP_IFS`` and ``spp_gen_mod`` ``UPDATE_MU_SPP_PERTN``.  Each perturbed parameter ``p`` is multiplied, column
+by column, by ``exp(mu + xmag * psi)`` (callpar.F90's HSDT: ``PHSTD * EXP(MU + XMAG * PGP2DSPP)``), where ``psi``
+is a random pattern of standard deviation ``sdev`` (1), decorrelation time ``tau`` (72 h) and correlation length
+``xlcor`` (1000 km), independent per perturbation (its seed offset) unless it ``shares`` another's field; ``xmag``
+is per surface type where two are given (land, ocean).  ``ln1`` (log-normal, ``idistr`` 1) sets
+``mu = -(xmag sdev)^2 / 2``, so the factor's mean is 1; otherwise ``mu = 0`` (median 1).  ``idistr`` 0 rows
+(CUDUDV, CUDUDVS) perturb additively in the IFS and are refused here by name until a consumer defines them.
+
+This module is the law and the table only: which WOOF parameters take which row, the pattern generator and the
+spread calibration the ensemble doors ask for are separate steps (docs in the module that consumes them).
+``tests/test_ifs_spp_table.py`` holds the table and every ``mu`` to OpenIFS's own words
+(tools/ifs_spp_oracle, tests/data/ifs_spp_oracle/define_spp_ifs.txt).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+#: DEFINE_SPP_IFS's pattern characteristics: decorrelation time (s), standard deviation, correlation length (m).
+TAU_S = 259.2e3
+SDEV = 1.0
+XLCOR_M = 1000.0e3
+
+
+@dataclass(frozen=True)
+class SppParameter:
+    label: str
+    xmag: tuple[float, ...]
+    ln1: bool = True
+    idistr: int = 1
+    seed_offsets: tuple[int, ...] = (0,)
+    nrf: int = 1
+    radgrid: bool = False
+    shares: str | None = None
+
+    @property
+    def mu(self) -> tuple[float, ...]:
+        """UPDATE_MU_SPP_PERTN: the Gaussian mean that makes a log-normal factor's mean 1 (``ln1``), else 0."""
+        if self.ln1 and self.idistr == 1:
+            return tuple(-0.5 * (x * SDEV) ** 2 for x in self.xmag)
+        return tuple(0.0 for _ in self.xmag)
+
+
+#: DEFINE_SPP_IFS, in its order.
+IFS_SPP_PARAMETERS = (
+    SppParameter('CFM', (0.78, 0.33), ln1=True, idistr=1, seed_offsets=(0,), nrf=1, radgrid=False, shares=None),
+    SppParameter('CFM1', (0.65, 0.26), ln1=True, idistr=1, seed_offsets=(0,), nrf=0, radgrid=False, shares='CFM'),
+    SppParameter('CFM2', (0.78, 0.33), ln1=False, idistr=1, seed_offsets=(0,), nrf=0, radgrid=False, shares='CFM'),
+    SppParameter('CFM3', (0.78, 0.33), ln1=False, idistr=1, seed_offsets=(0,), nrf=0, radgrid=False, shares='CFM'),
+    SppParameter('RKAP', (0.26,), ln1=False, idistr=1, seed_offsets=(1073774592,), nrf=1, radgrid=False, shares=None),
+    SppParameter('RKAP1', (0.065,), ln1=True, idistr=1, seed_offsets=(0,), nrf=0, radgrid=False, shares='RKAP'),
+    SppParameter('RKAP2', (0.26,), ln1=False, idistr=1, seed_offsets=(0,), nrf=0, radgrid=False, shares='RKAP'),
+    SppParameter('RKAP3', (0.26,), ln1=False, idistr=1, seed_offsets=(0,), nrf=0, radgrid=False, shares='RKAP'),
+    SppParameter('TOFDC', (0.78,), ln1=True, idistr=1, seed_offsets=(256,), nrf=1, radgrid=False, shares=None),
+    SppParameter('HSDT', (0.52,), ln1=True, idistr=1, seed_offsets=(512,), nrf=1, radgrid=False, shares=None),
+    SppParameter('VDEXC', (1.04,), ln1=True, idistr=1, seed_offsets=(1024,), nrf=1, radgrid=False, shares=None),
+    SppParameter('ENTRORG', (0.39,), ln1=True, idistr=1, seed_offsets=(2048,), nrf=1, radgrid=False, shares=None),
+    SppParameter('ENTSHALP', (0.39,), ln1=True, idistr=1, seed_offsets=(4096,), nrf=1, radgrid=False, shares=None),
+    SppParameter('ENTSTPC1', (0.39,), ln1=True, idistr=1, seed_offsets=(1073745920,), nrf=1, radgrid=False, shares=None),
+    SppParameter('DETRPEN', (0.39,), ln1=True, idistr=1, seed_offsets=(8192,), nrf=1, radgrid=False, shares=None),
+    SppParameter('RPRCON', (0.52,), ln1=True, idistr=1, seed_offsets=(16384,), nrf=1, radgrid=False, shares=None),
+    SppParameter('RTAU', (0.78,), ln1=True, idistr=1, seed_offsets=(32768,), nrf=1, radgrid=False, shares=None),
+    SppParameter('CUDUDV', (0.122, 0.122), ln1=True, idistr=0, seed_offsets=(8388608,), nrf=1, radgrid=False, shares=None),
+    SppParameter('CUDUDVS', (0.133, 0.133), ln1=True, idistr=0, seed_offsets=(16777216,), nrf=1, radgrid=False, shares=None),
+    SppParameter('RAMID', (0.13,), ln1=True, idistr=1, seed_offsets=(65536,), nrf=1, radgrid=False, shares=None),
+    SppParameter('RCLDIFF', (1.04,), ln1=True, idistr=1, seed_offsets=(131072,), nrf=1, radgrid=False, shares=None),
+    SppParameter('RCLCRIT', (1.04, 1.04), ln1=True, idistr=1, seed_offsets=(262144,), nrf=1, radgrid=False, shares=None),
+    SppParameter('RLCRITSNOW', (0.78,), ln1=True, idistr=1, seed_offsets=(524288,), nrf=1, radgrid=False, shares=None),
+    SppParameter('RAINEVAP', (0.65,), ln1=True, idistr=1, seed_offsets=(1073741824,), nrf=1, radgrid=False, shares=None),
+    SppParameter('SNOWSUBLIM', (0.65,), ln1=True, idistr=1, seed_offsets=(1073742080,), nrf=1, radgrid=False, shares=None),
+    SppParameter('CLOUDINHOM', (0.3, 0.3), ln1=True, idistr=1, seed_offsets=(1073742848, 1073743872), nrf=2, radgrid=False, shares=None),
+    SppParameter('QSATVERVEL', (0.39,), ln1=True, idistr=1, seed_offsets=(1073742336,), nrf=1, radgrid=False, shares=None),
+    SppParameter('ZDECORR', (0.78,), ln1=True, idistr=1, seed_offsets=(1048576,), nrf=1, radgrid=True, shares=None),
+    SppParameter('ZSIGQCW', (0.52,), ln1=True, idistr=1, seed_offsets=(2097152,), nrf=1, radgrid=True, shares=None),
+    SppParameter('ZRADEFFL', (0.78,), ln1=True, idistr=1, seed_offsets=(4194304,), nrf=1, radgrid=True, shares=None),
+    SppParameter('ZRADEFFI', (0.78,), ln1=True, idistr=1, seed_offsets=(0,), nrf=0, radgrid=True, shares='ZRADEFFL'),
+    SppParameter('PHR', (0.044, 0.064, 0.064, 0.034), ln1=False, idistr=1, seed_offsets=(268435456, 536870912), nrf=2, radgrid=False, shares=None),
+    SppParameter('ZHS_VDAERO', (1.04,), ln1=True, idistr=1, seed_offsets=(33554432,), nrf=1, radgrid=True, shares=None),
+    SppParameter('DELTA_AERO', (0.78,), ln1=True, idistr=1, seed_offsets=(67108864,), nrf=1, radgrid=True, shares=None),
+)
+BY_LABEL = {p.label: p for p in IFS_SPP_PARAMETERS}
+
+
+def factor(label: str, pattern, *, magnitude: int = 0, xp=np):
+    """The multiplicative perturbation ``exp(mu + xmag * pattern)`` of parameter ``label`` (``magnitude``: which of
+    its amplitudes, e.g. 0 land, 1 ocean).  Refused for the additive (``idistr`` 0) rows."""
+    p = BY_LABEL.get(label)
+    if p is None:
+        raise ValueError(f"no IFS SPP parameter {label!r}; defined: {', '.join(BY_LABEL)}")
+    if p.idistr != 1:
+        raise ValueError(f"IFS SPP {label} is perturbed additively (idistr = {p.idistr}) in the IFS; no WOOF consumer "
+                         "defines that form yet")
+    if not 0 <= magnitude < len(p.xmag):
+        raise ValueError(f"IFS SPP {label} has {len(p.xmag)} amplitude(s); asked for {magnitude}")
+    return xp.exp(p.mu[magnitude] + p.xmag[magnitude] * pattern)
