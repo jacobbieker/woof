@@ -1,0 +1,4 @@
+# WRF v4.8.1 files this oracle (and tools/transcribe_mosaic_optics.py) adds to oracle/mosaic_driver/SOURCES.sha256
+d6a1ff82ea289f28bca2feeccd8a8b2bc76f9d75e52dee02b71fa6cd712a6bf5  chem/module_optical_averaging.F
+fe3766c67ac0761c8387affb242de48b5f97d6a7f799fe8e1eef1d1d5876cc3a  chem/module_data_rrtmgaeropt.F
+053d7032146c6d04f2f601158358ae7cbf8b3b3a6d5b110f3e37f95fe29fa279  chem/optical_driver.F

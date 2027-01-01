@@ -1,0 +1,17 @@
+runtime i4 2 1285 20
+chem_in f4 3 20 134 20
+alt f4 2 20 20
+dz8w f4 2 20 20
+tauaersw f4 3 20 4 20
+extaersw f4 3 20 4 20
+gaersw f4 3 20 4 20
+waersw f4 3 20 4 20
+bscoefsw f4 3 20 4 20
+l2aer f4 3 20 4 20
+l3aer f4 3 20 4 20
+l4aer f4 3 20 4 20
+l5aer f4 3 20 4 20
+l6aer f4 3 20 4 20
+l7aer f4 3 20 4 20
+tauaerlw f4 3 20 16 20
+extaerlw f4 3 20 16 20

@@ -254,6 +254,12 @@ class Parser:
             return ("bool", value == ".true.")
         if value == "(":
             node = self.logical()
+            if self.peek()[1] == ",":
+                # a complex literal constant (re, im)
+                self.take(",")
+                im = self.logical()
+                self.take(")")
+                return ("ref", "f2cu_clit", [node, im])
             self.take(")")
             return node
         if kind == "name":
@@ -404,9 +410,11 @@ class Var:
 
 
 _TYPE = re.compile(
-    r"^(real\s*\*\s*8|real\s*\(\s*kind\s*=\s*8\s*\)|real\s*\(\s*8\s*\)|double\s+precision|"
+    r"^(complex\s*\*\s*16|complex\s*\(\s*(?:kind\s*=\s*)?8\s*\)|double\s+complex|"
+    r"complex(?:\s*\*\s*8|\s*\(\s*(?:kind\s*=\s*)?4\s*\))?|"
+    r"real\s*\*\s*8|real\s*\(\s*kind\s*=\s*8\s*\)|real\s*\(\s*8\s*\)|double\s+precision|"
     r"real\s*\(\s*(?:kind\s*=\s*)?4\s*\)|"
-    r"real(?:\s*\*\s*4)?|integer|logical|character(?:\s*\*\s*\(?[\w*]+\)?)?)(?:\b|(?<=\)))(.*)$", re.I)
+    r"real(?:\s*\*\s*4)?|integer(?:\s*\*\s*4)?|logical|character(?:\s*\*\s*\(?[\w*]+\)?)?)(?:\b|(?<=\)))(.*)$", re.I)
 
 
 def _kind_of(word):
@@ -415,9 +423,13 @@ def _kind_of(word):
         return "char"
     if w in ("real*8", "real(kind=8)", "real(8)", "doubleprecision"):
         return "double"
+    if w in ("complex*16", "complex(kind=8)", "complex(8)", "doublecomplex"):
+        return "cdouble"
+    if w.startswith("complex"):
+        return "cfloat"
     if w.startswith("real"):
         return "float"
-    return {"integer": "int", "logical": "bool"}[w]
+    return {"integer": "int", "integer*4": "int", "logical": "bool"}[w]
 
 
 def _data_groups(text):
@@ -479,6 +491,8 @@ class Scope:
         self.vars: dict[str, Var] = {}
         self.parent = parent
         self.implicit = implicit
+        #: IMPLICIT <type> (<letters>) statements: first letter -> kind
+        self.implicit_kinds: dict[str, str] = {}
 
     def lookup(self, name):
         if name in self.vars:
@@ -490,6 +504,17 @@ class Scope:
     def declare_line(self, stmt, evaluator):
         """Handle a specification statement; return False if executable."""
         low = stmt.lower()
+        m = re.match(r"^implicit\s+(?!none\b)(.*?)\s*\(\s*([a-z\s,-]+)\)\s*$", low)
+        if m:
+            kind = _kind_of(m.group(1))
+            for part in m.group(2).split(","):
+                a, _, b = part.strip().partition("-")
+                for c in range(ord(a.strip()), ord((b or a).strip()) + 1):
+                    self.implicit_kinds[chr(c)] = kind
+            for v in self.vars.values():   # the dummies typed so far by the default rule
+                if not v.explicit and v.name[0] in self.implicit_kinds:
+                    v.kind = self.implicit_kinds[v.name[0]]
+            return True
         if re.match(r"^(use|implicit\s+none|intrinsic|save|contains|module|end\s+module)\b", low):
             if low.startswith("implicit"):
                 self.implicit = False
@@ -510,7 +535,8 @@ class Scope:
                 name = m2.group(1).lower()
                 v = self.vars.get(name)
                 if v is None:
-                    v = self.vars[name] = Var(name, "float" if name[0] not in "ijklmn" else "int")
+                    v = self.vars[name] = Var(name, self.implicit_kinds.get(
+                        name[0], "float" if name[0] not in "ijklmn" else "int"))
                 v.dims = parse_dims(m2.group(2))
             return True
         m = re.match(r"^parameter\s*\((.*)\)\s*$", stmt, re.I)
@@ -524,9 +550,10 @@ class Scope:
             for objs, values in _data_groups(m.group(1)):
                 vals = []
                 for item in split_top(values):
-                    if re.match(r"^\s*\d+\s*\*", item):
+                    if re.match(r"^\s*\w+\s*\*", item):
+                        # r*c: r an integer literal or a named (PARAMETER) constant
                         n, v = item.split("*", 1)
-                        vals += [v.strip()] * int(n)
+                        vals += [v.strip()] * int(evaluator.const(parse_expr(n), self)[0])
                     else:
                         vals.append(item.strip())
                 targets = split_top(objs)
@@ -625,7 +652,8 @@ class Scope:
         if v is None:
             if not self.implicit:
                 raise KeyError(f"undeclared {name!r} under IMPLICIT NONE")
-            v = Var(name, "int" if name[0] in "ijklmn" else "float", explicit=False)
+            v = Var(name, self.implicit_kinds.get(name[0], "int" if name[0] in "ijklmn" else "float"),
+                    explicit=False)
             self.vars[name] = v
         return v
 
@@ -830,6 +858,8 @@ class Emitter:
             raise SyntaxError(f"{tag} outside an assignment or argument list: {node}")
         if tag == "neg":
             code, kind = self.emit(node[1])
+            if kind in COMPLEX:
+                return f"f2cu_{kind}_neg({code})", kind
             return f"(-{code})", kind
         if tag == "conv":
             return self.cast(self.emit(node[2]), node[1]), node[1]
@@ -857,6 +887,13 @@ class Emitter:
         code, k = item
         if k == kind or kind == "bool":
             return code
+        if kind in COMPLEX:
+            part = COMPLEX[kind]
+            if k in COMPLEX:
+                return f"f2cu_{kind}_make(({_CTYPE[part]})({code}).re,({_CTYPE[part]})({code}).im)"
+            return f"f2cu_{kind}_make(({_CTYPE[part]})({code}),({_CTYPE[part]})0)"
+        if k in COMPLEX:
+            return f"(({_CTYPE[kind]})(({code}).re))"
         return f"(({_CTYPE[kind]})({code}))"
 
     def arith(self, op, a, b):
@@ -867,6 +904,9 @@ class Emitter:
             return f"({a[0]}{op}{b[0]})", "int"
         kind = _promote(ka, kb)
         x, y = self.cast(a, kind), self.cast(b, kind)
+        if kind in COMPLEX:
+            # gfortran's -fcx-fortran-rules lowering (cplxlower): see f2cu_c*_div in HELPERS
+            return f"f2cu_{kind}_{_OPS[op].lower()}({x},{y})", kind
         return f"{'D' if kind == 'double' else 'F'}{_OPS[op]}({x},{y})", kind
 
     def power(self, base_node, exp_node):
@@ -880,6 +920,12 @@ class Emitter:
             if base[1] == "int":
                 assert n >= 0
                 return self._chain(base, n, "int"), "int"
+            if base[1] in COMPLEX:
+                # gfortran expands z**n (constant n) into the same binary chain of products
+                code = self._chain(base, abs(n), base[1])
+                if n < 0:
+                    code = f"f2cu_{base[1]}_div(f2cu_{base[1]}_make(1,0),{code})"
+                return code, base[1]
             code = self._chain(base, abs(n), base[1])
             if n < 0:
                 one = "1.0" if base[1] == "double" else "1.0f"
@@ -903,7 +949,7 @@ class Emitter:
                 return memo[m]
             d = POWI_TABLE[m] if m < len(POWI_TABLE) else m // 2
             a, b = build(m - d), build(d)
-            memo[m] = (f"({a}*{b})" if kind == "int" else
+            memo[m] = (f"({a}*{b})" if kind == "int" else f"f2cu_{kind}_mul({a},{b})" if kind in COMPLEX else
                        f"{'D' if kind == 'double' else 'F'}MUL({a},{b})")
             return memo[m]
         return build(n)
@@ -939,6 +985,8 @@ class Emitter:
         return f"{cname}[{self.index(v, args)}]", v.kind
 
     def index(self, v, args):
+        if v.dims is None:
+            raise SyntaxError(f"{v.name}: subscripted but not an array")
         if len(args) != len(v.dims):
             raise SyntaxError(f"{v.name}: {len(args)} subscripts for {len(v.dims)} dims")
         terms, stride = [], None
@@ -972,8 +1020,43 @@ class Emitter:
             kval = self.const(kw[2] if kw[0] == "kw" else kw)[0]
             return self.cast(self.emit(args[0]), {4: "float", 8: "double"}[kval]), \
                 {4: "float", 8: "double"}[kval]
+        if name == "f2cu_clit":
+            # (re, im): COMPLEX, or COMPLEX*16 when a part is double precision (Fortran 7.4.3.3)
+            parts = [self.emit(a) for a in args]
+            kind = "cdouble" if "double" in [k for _, k in parts] else "cfloat"
+            part = COMPLEX[kind]
+            return f"f2cu_{kind}_make({self.cast(parts[0], part)},{self.cast(parts[1], part)})", kind
+        if name in ("cmplx", "dcmplx"):
+            vals = [self.emit(a) for a in args if a[0] != "kw"]
+            kind = "cdouble" if name == "dcmplx" else "cfloat"
+            kws = [a for a in args if a[0] == "kw"]
+            if kws or len(vals) == 3:
+                kval = self.const(kws[0][2] if kws else args[2])[0]
+                kind = {4: "cfloat", 8: "cdouble"}[kval]
+                vals = vals[:2]
+            part = COMPLEX[kind]
+            if len(vals) == 1 and vals[0][1] in COMPLEX:
+                return self.cast(vals[0], kind), kind
+            re_ = self.cast(vals[0], part)
+            im_ = self.cast(vals[1], part) if len(vals) > 1 else ("0.0" if part == "double" else "0.0f")
+            return f"f2cu_{kind}_make({re_},{im_})", kind
         vals = [self.emit(a) for a in args]
         kinds = [k for _, k in vals]
+        if kinds and kinds[0] in COMPLEX:
+            (code, kind), = vals[:1]
+            part = COMPLEX[kind]
+            if name in ("real", "dble", "dreal") and len(vals) == 1:
+                want = "double" if name == "dble" else part
+                return self.cast((f"({code}).re", part), want), want
+            if name in ("aimag", "dimag"):
+                return f"({code}).im", part
+            if name in ("conjg", "dconjg"):
+                return f"f2cu_{kind}_conj({code})", kind
+            if name in ("abs", "cabs", "cdabs"):
+                return f"f2cu_{kind}_abs({code})", part
+            if name in ("sqrt", "csqrt") and kind == "cfloat":
+                return f"f2cu_cfloat_sqrt({code})", kind
+            raise NotImplementedError(f"intrinsic {name} of a complex")
         if name in ("tan", "atan", "log10") and kinds[0] == "double":
             # Correctly rounded binary64 (WOOF's f64cr.cuh wcr_atan/wcr_log10;
             # tan is the kernel's own, built on f64cr's double-double).
@@ -990,6 +1073,8 @@ class Emitter:
             else:
                 fn = {"exp": "gfk_exp", "log": "gfk_log", "sqrt": "FSQRT", "log10": "gfk_log10"}[base]
             return f"{fn}({code})", kind
+        if name in ("dacos", "dcos", "dsin"):
+            name = name[1:]
         if name in ("acos", "cos", "sin"):
             (code, kind), = vals
             if kind == "double":
@@ -1047,6 +1132,7 @@ class Emitter:
 
 
 INTRINSICS = {"acos", "cos", "sin", "exp", "log", "alog", "sqrt", "log10", "alog10", "dexp", "dlog", "dsqrt",
+              "cmplx", "dcmplx", "f2cu_clit", "dacos", "dcos", "dsin", "aimag", "dimag", "conjg", "dconjg", "dreal",
               "max", "min", "amax1", "amin1", "max0", "min0", "dmax1", "dmin1",
               "abs", "dabs", "iabs", "sign", "float", "real", "sngl", "dble", "int", "ifix", "idint", "floor",
               "nint", "mod", "tan", "atan", "sum", "dot_product", "maxval", "count",
@@ -1058,10 +1144,17 @@ _KIND_CONST = {
              "double": (2 - Fraction(1, 2 ** 52)) * 2 ** 1023},
     "epsilon": {"float": Fraction(1, 2 ** 23), "double": Fraction(1, 2 ** 52)},
 }
-_CTYPE = {"float": "float", "double": "double", "int": "int", "bool": "bool"}
+_CTYPE = {"float": "float", "double": "double", "int": "int", "bool": "bool", "cfloat": "f2cu_cf",
+          "cdouble": "f2cu_cd"}
+#: the complex kinds and their real part's
+COMPLEX = {"cfloat": "float", "cdouble": "double"}
 
 
 def _promote(a, b):
+    if a in COMPLEX or b in COMPLEX:
+        # a complex operand: complex of the wider real kind (Fortran 10.1.5.2.1)
+        wide = "double" in (COMPLEX.get(a, a), COMPLEX.get(b, b))
+        return "cdouble" if wide else "cfloat"
     order = {"bool": 0, "int": 1, "float": 2, "double": 3}
     return a if order[a] >= order[b] else b
 
@@ -1385,6 +1478,17 @@ class Translator:
         if r.kind is None and m.group(2).lower() == "function":
             r.kind = scope.vars[r.name].kind
         r.body = body
+        if scope.implicit:
+            # implicitly typed locals whose first appearance is as a CALL's actual argument (they are assigned by
+            # the callee): declared with the routine's other locals
+            for _n, _label, stmt in body:
+                mc = re.match(r"(?is)^(?:if\s*\(.*\)\s*)?call\s+\w+\s*\((.*)\)\s*$", stmt.strip())
+                if not mc:
+                    continue
+                for arg in split_top(mc.group(1)):
+                    mm = re.fullmatch(r"\s*([a-z_]\w*)\s*", arg, re.I)
+                    if mm and scope.lookup(mm.group(1).lower()) is None:
+                        scope.ensure(mm.group(1).lower())
 
     def _call_sites(self, r):
         """(callee, [actual base name or None]) for every CALL and function use."""
@@ -1533,10 +1637,12 @@ class Translator:
         out = [self.prototype(r) + " {"]
         ws_lines = []
         self._restore = ""
+        declared_before = set(r.scope.vars)
+        decl_at = len(out)
         for v in r.scope.vars.values():
             if v.is_arg or v.param is not None or v.kind in ("char", "external"):
                 continue
-            init = " = 0" if self.zero_locals else ""
+            init = ((" = {}" if v.kind in COMPLEX else " = 0") if self.zero_locals else "")
             if r.kind is not None and v.name == r.name:
                 out.append(f"    {ret} f2cu_result{init};")
                 continue
@@ -1591,6 +1697,12 @@ class Translator:
                 if m:
                     self._targets |= {int(x) for x in m.group(1).split(",")}
         body = self._block(em, r, r.body, 1)
+        # implicitly typed scalars first named by the body (as the body is emitted): declared with the others
+        late = [v for n, v in r.scope.vars.items() if n not in declared_before and not v.is_arg and v.dims is None
+                and v.param is None and v.kind not in ("char", "external")]
+        if late:
+            init = lambda v: (" = {}" if v.kind in COMPLEX else " = 0") if self.zero_locals else ""
+            out[decl_at:decl_at] = [f"    {_CTYPE[v.kind]} {_cid(v.name)}{init(v)};" for v in late]
         if self._pending:
             raise NotImplementedError(f"{r.name}: GO TO {self._pending} never reaches its label")
         out += [f"    bool f2cu_go_{label} = false;" for label in self._flags]
@@ -1622,6 +1734,12 @@ class Translator:
             self.workspace_arrays.append((r.name, v.name, v.kind, v.dims))
             return (f"    bool *{_cid(v.name)} = reinterpret_cast<bool *>(mod.ws_i); "
                     f"mod.ws_i += (({code}) + 3) / 4;")
+        if v.kind in COMPLEX:
+            # COMPLEX (COMPLEX*16) arrays: two words each on the binary32 (binary64) stack
+            buf = "ws_f" if v.kind == "cfloat" else "ws_d"
+            self.workspace_arrays.append((r.name, v.name, v.kind, v.dims))
+            return (f"    {_CTYPE[v.kind]} *{_cid(v.name)} = reinterpret_cast<{_CTYPE[v.kind]} *>(mod.{buf}); "
+                    f"mod.{buf} += 2 * ({code});")
         buf = {"double": "ws_d", "int": "ws_i", "float": "ws_f"}.get(v.kind)
         if buf is None:
             raise NotImplementedError(f"{r.name}: workspace for a {v.kind} array {v.name}")
@@ -1914,7 +2032,11 @@ class Translator:
                 return 1, self._array_assign(em, r, lnode, rnode, v, n, ind)
             code, kind = em.emit(rnode)
             if v.dims is not None and lnode[2] is None:
-                size = self._size(v, r)
+                try:
+                    size = self._size(v, r)
+                except NotImplementedError:
+                    # an explicit-shape dummy or automatic array: its extents at run time
+                    size = "*".join(f"({e})" for e in em.extents(v, None))
                 return 1, [f"{ind}for (int f2cu_q = 0; f2cu_q < {size}; ++f2cu_q) "
                            f"{self.cname(v, r)}[f2cu_q] = {em.cast((code, kind), v.kind)}; // {n}"]
             target, tkind = em.emit(lnode) if not (r.kind and name == r.name) else ("f2cu_result", r.kind)
@@ -2156,6 +2278,8 @@ class Translator:
     def _assign_cast(code, kind, tkind):
         if kind == tkind:
             return code
+        if kind in COMPLEX or tkind in COMPLEX:
+            return Emitter.cast((code, kind), tkind)
         if tkind == "int" and kind in ("float", "double"):
             return f"((int)({code}))"
         return f"(({_CTYPE[tkind]})({code}))"
@@ -2253,5 +2377,57 @@ __device__ double f2cu_powi_d(double x, int m) {
     double y = (n % 2u) ? x : 1.0;
     while (n >>= 1) { x = DMUL(x, x); if (n % 2u) y = DMUL(y, x); }
     return m < 0 ? DDIV(1.0, y) : y;
+}
+"""
+
+#: the COMPLEX kinds' helpers: a unit that uses COMPLEX or COMPLEX*16 puts them before its module struct
+COMPLEX_HELPERS = r"""
+// COMPLEX and COMPLEX*16 as gfortran lowers them (-fcx-fortran-rules, cplxlower at -O0): the products and sums
+// in this order, and Smith's division with its |c| < |d| branch, no NaN recovery.
+struct f2cu_cf { float re, im; };
+struct f2cu_cd { double re, im; };
+__device__ __forceinline__ f2cu_cf f2cu_cfloat_make(float a, float b) { f2cu_cf z; z.re = a; z.im = b; return z; }
+__device__ __forceinline__ f2cu_cd f2cu_cdouble_make(double a, double b) { f2cu_cd z; z.re = a; z.im = b; return z; }
+#define F2CU_COMPLEX_OPS(K, T, P, ADD, SUB, MUL, DIV)                                                            \
+__device__ __forceinline__ T f2cu_##K##_add(T a, T b) { return f2cu_##K##_make(ADD(a.re, b.re), ADD(a.im, b.im)); } \
+__device__ __forceinline__ T f2cu_##K##_sub(T a, T b) { return f2cu_##K##_make(SUB(a.re, b.re), SUB(a.im, b.im)); } \
+__device__ __forceinline__ T f2cu_##K##_neg(T a) { return f2cu_##K##_make(-a.re, -a.im); }                         \
+__device__ __forceinline__ T f2cu_##K##_conj(T a) { return f2cu_##K##_make(a.re, -a.im); }                        \
+__device__ __forceinline__ T f2cu_##K##_mul(T a, T b) {                                                          \
+    return f2cu_##K##_make(SUB(MUL(a.re, b.re), MUL(a.im, b.im)), ADD(MUL(a.re, b.im), MUL(a.im, b.re))); }       \
+__device__ __forceinline__ T f2cu_##K##_div(T a, T b) {                                                          \
+    P br = b.re, bi = b.im;                                                                                      \
+    if ((br < (P)0 ? -br : br) < (bi < (P)0 ? -bi : bi)) {                                                       \
+        P r = DIV(br, bi), den = ADD(MUL(br, r), bi);                                                            \
+        return f2cu_##K##_make(DIV(ADD(MUL(a.re, r), a.im), den), DIV(SUB(MUL(a.im, r), a.re), den)); }           \
+    P r = DIV(bi, br), den = ADD(MUL(bi, r), br);                                                                \
+    return f2cu_##K##_make(DIV(ADD(MUL(a.im, r), a.re), den), DIV(SUB(a.im, MUL(a.re, r)), den)); }
+F2CU_COMPLEX_OPS(cfloat, f2cu_cf, float, FADD, FSUB, FMUL, FDIV)
+F2CU_COMPLEX_OPS(cdouble, f2cu_cd, double, DADD, DSUB, DMUL, DDIV)
+// ABS of a COMPLEX (libm's cabsf = hypotf: binary64 sum of squares, one rounding) and of a COMPLEX*16 (the binary64
+// sum of squares' square root: within an ulp of glibc's hypot, which DMIESS reads only in a 1e-9 convergence test).
+__device__ float f2cu_cfloat_abs(f2cu_cf z) {
+    return (float)__dsqrt_rn(DADD(DMUL((double)z.re, (double)z.re), DMUL((double)z.im, (double)z.im)));
+}
+__device__ double f2cu_cdouble_abs(f2cu_cd z) { return __dsqrt_rn(DADD(DMUL(z.re, z.re), DMUL(z.im, z.im))); }
+// COMPLEX SQRT as gfortran calls it (libm's csqrtf): Kahan's principal square root, |z| as hypotf (binary64 sum of
+// squares, one rounding to binary32), r = sqrt(|z|/2 + x/2) and s = y/(2r) (x > 0) or s = sqrt(|z|/2 - x/2) and
+// r = |y/(2s)|, in that operation order (checked word for word against glibc 2.39 and 2.44 on 4e5 random values).
+// For finite parts below FLT_MAX/4 and not both subnormal (glibc rescales those; refractive indices never are).
+__device__ f2cu_cf f2cu_cfloat_sqrt(f2cu_cf z) {
+    const float x = z.re, y = z.im;
+    if (y == 0.0f) {
+        if (x < 0.0f) return f2cu_cfloat_make(0.0f, copysignf(FSQRT(-x), y));
+        return f2cu_cfloat_make(fabsf(FSQRT(x)), copysignf(0.0f, y));
+    }
+    if (x == 0.0f) {
+        const float r = FSQRT(FMUL(0.5f, fabsf(y)));
+        return f2cu_cfloat_make(r, copysignf(r, y));
+    }
+    const float d = (float)__dsqrt_rn(DADD(DMUL((double)x, (double)x), DMUL((double)y, (double)y)));
+    float r, s;
+    if (x > 0.0f) { r = FSQRT(FADD(FMUL(0.5f, d), FMUL(0.5f, x))); s = FMUL(0.5f, FDIV(y, r)); }
+    else { s = FSQRT(FSUB(FMUL(0.5f, d), FMUL(0.5f, x))); r = fabsf(FMUL(0.5f, FDIV(y, s))); }
+    return f2cu_cfloat_make(r, copysignf(s, y));
 }
 """

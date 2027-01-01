@@ -104,6 +104,11 @@ def cpp(text, defined=()):
             stack.append(m.group(1) in defs)
             out.append("")
             continue
+        m = re.match(r"#\s*if\s+\(\s*(defined\s*\(\s*\w+\s*\)(?:\s*&&\s*defined\s*\(\s*\w+\s*\))*)\s*\)\s*$", st)
+        if m:
+            stack.append(all(n in defs for n in re.findall(r"defined\s*\(\s*(\w+)", m.group(1))))
+            out.append("")
+            continue
         m = re.match(r"#\s*if\s+([01])\s*$", st)
         if m:
             stack.append(m.group(1) == "1")
