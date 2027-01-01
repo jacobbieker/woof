@@ -15,6 +15,10 @@ rates.  The IFS levels run top to bottom, WRF's bottom to top: the columns are f
 The reference pressures (SUGWD's levels, SUGWWMS's 450 hPa launch level) are the domain's hybrid coordinate at a
 101325 Pa surface.  The schemes' dissipation heating (the IFS adds it in its vertical diffusion and as -(u du +
 v dv)/cp for the non-orographic drag) is not applied.
+GWDRAG_WMS, as in the IFS, deposits the momentum flux still left at the model top in the top layer; the IFS top is
+0.01 hPa where little is left, a WRF top (commonly 50 hPa) takes much more: on a 12 km Alps domain (GFS 2026-12-31
+12Z, 1 h) the top level's u moved by 4.9 m/s rms against the same run without the drag, the lowest levels by
+1.2-2.2 m/s with the blocking.
 """
 from __future__ import annotations
 
