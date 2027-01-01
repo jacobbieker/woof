@@ -170,6 +170,9 @@ BASELINE_PINNED: dict[str, str] = {
     # IFS CY48R1.1 gravity-wave drag (GWDRAG, GWDRAG_WMS; opt-in): word for word against the OpenIFS
     # objects on the tools/ifs_gwd_oracle columns (tests/test_ifs_gwd_port.py).
     "ifs_gwd": "c385ba907a46006d367489b592b93ef078da72dca7975c4bec6741d392e5ae7a",
+    # ecRad 1.8.0 Tripleclouds solvers (opt-in): word for word against the standalone ecRad driver on the
+    # tools/ecrad_oracle columns (tests/test_ecrad_port.py).
+    "ecrad_tripleclouds": "239739761f58f922f43b082c6f2f2ca03b0d53ebbdd8ed3d076d1234bd55d6ad",
     # The GFS v17 group's translation units (experimental, opt-in suite gfs_v17; 3.0.8): each graded
     # against NOAA's Fortran, built unchanged, by the gfs_v17 end-to-end harness and its own tests.
     "gfs_mp_post": '1c4fca6c237414865680ebba1e369c4f07cc55ec7e70169954056babaca93cdc',

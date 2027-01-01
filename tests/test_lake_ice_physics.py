@@ -519,7 +519,13 @@ def test_the_lake_model_holds_the_ice_and_the_land_model_none(monkeypatch, tmp_p
                          analysis=ANALYSIS, settings=dict(sf_lake_physics=1, use_lakedepth=0),
                          lakemask=LAKE.astype(np.float32))
     xland, xice = (cp.asnumpy(driver.fields[name]) for name in ("xland", "xice"))
-    assert (xland[LAKE] == 2).all() and (xice[LAKE] == 0).all()
+    assert (xland[LAKE] == 2).all()
+    # WRF 4.8.1 lakeini (module_sf_lake.F:5040-5047) zeroes XICE only where it
+    # hands the cell to the lake columns (above the threshold); the analysis's
+    # 0.3 stays in XICE, where no sea-ice branch reads it.
+    below = LAKE & (FRACTION > 0) & (FRACTION <= 0.5)
+    np.testing.assert_array_equal(xice[below], FRACTION.astype(np.float32)[below])
+    assert (xice[LAKE & ~below] == 0).all()
     assert (cp.asnumpy(driver.fields["ivgtyp"])[LAKE] == 17).all()
     # lakeini freezes the lakes the analysis freezes and no other; a fraction
     # alone has no thickness, so the column's own ice is lakeini's.
