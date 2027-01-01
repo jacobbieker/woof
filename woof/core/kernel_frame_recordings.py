@@ -3115,7 +3115,7 @@ RESOLVED_TOOLCHAIN_PINS: tuple[ResolvedToolchainPin, ...] = (
     # composed row), read the same day on an RTX 5090 and an RTX 5070 Ti.
     ResolvedToolchainPin(
         extra='gpu-cu13',
-        requirement='cupy-cuda13x[ctk]>=14.0',
+        requirement='cupy-cuda13x>=14.0',
         cuda_toolkit='13.4.2',
         nvrtc_distribution='nvidia-cuda-nvrtc',
         nvrtc_build='13.4.92',
@@ -3129,7 +3129,7 @@ RESOLVED_TOOLCHAIN_PINS: tuple[ResolvedToolchainPin, ...] = (
     # 2026-09-16 runs this compiler and is priced from the 13.4.59 rows.
     ResolvedToolchainPin(
         extra='gpu-cu13',
-        requirement='cupy-cuda13x[ctk]>=14.0',
+        requirement='cupy-cuda13x>=14.0',
         cuda_toolkit='13.4.1.0',
         nvrtc_distribution='nvidia-cuda-nvrtc',
         nvrtc_build='13.4.59',
@@ -3143,7 +3143,7 @@ RESOLVED_TOOLCHAIN_PINS: tuple[ResolvedToolchainPin, ...] = (
     # this compiler and is priced from the 13.3.33 rows.
     ResolvedToolchainPin(
         extra='gpu-cu13',
-        requirement='cupy-cuda13x[ctk]>=14.0',
+        requirement='cupy-cuda13x>=14.0',
         cuda_toolkit='13.3.1',
         nvrtc_distribution='nvidia-cuda-nvrtc',
         nvrtc_build='13.3.33',
@@ -4622,6 +4622,30 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
     compute_capability="86", nvrtc_build="13.4.92", platform_family="linux",
     measured="2026-12-28", complete=False,
     frames=MappingProxyType({"chem_bioemi": 0}),
+),)
+
+# MEGAN v2.04 biogenic emissions (chem_megan), production loader on an RTX 3070
+# Laptop GPU, sm_86 NVRTC 13.4.92, 2026-12-31: 144 B.  Attributes only.
+KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
+    replace(row, complete=False) if "chem_megan" not in row.frames else row
+    for row in KERNEL_LOCAL_FRAME_RECORDINGS)
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="rtx-3070-laptop-aero", device="NVIDIA GeForce RTX 3070 Laptop GPU",
+    compute_capability="86", nvrtc_build="13.4.92", platform_family="linux",
+    measured="2026-12-31", complete=False,
+    frames=MappingProxyType({"chem_megan": 144}),
+),)
+
+# IFS gravity-wave drag (ifs_gwd), the unit's own composed module (woof.core.ifs_gwd.kernel_source) on an
+# RTX 3070 Laptop GPU, sm_86 NVRTC 13.4.92, 2026-12-31: 1,712 B (ifs_gwdrag_wms_column; ifs_gwdrag_column 144 B).
+KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
+    replace(row, complete=False) if "ifs_gwd" not in row.frames else row
+    for row in KERNEL_LOCAL_FRAME_RECORDINGS)
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="rtx-3070-laptop-aero", device="NVIDIA GeForce RTX 3070 Laptop GPU",
+    compute_capability="86", nvrtc_build="13.4.92", platform_family="linux",
+    measured="2026-12-31", complete=False,
+    frames=MappingProxyType({"ifs_gwd": 1712}),
 ),)
 
 # MADE/SORGAM (chem_sorgam), production loader on the RTX A6000 workstation,
