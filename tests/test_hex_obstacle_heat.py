@@ -80,7 +80,7 @@ def test_settings_take_the_wrf_routes_refusals():
     with pytest.raises(ValueError, match="needs obstacle_wall_temperature"):
         _heat_settings(obstacle_wall_temperature=500.0)
     with pytest.raises(ValueError, match="must be 0"):
-        _heat_settings(obstacle_heat_opt=2)
+        _heat_settings(obstacle_heat_opt=3)
 
 
 def _args(**kw):

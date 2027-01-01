@@ -894,6 +894,24 @@ product, and heat on with every surface at 0 K (none) step to the words of
 the momentum-only run, in fast, strict and wrf_exact numerics. A solid
 column gets one facade per neighbour per layer and one roof.
 
+**Facets** (`--obstacle-heat-opt 2`, with `--obstacle-indoor-temperature`,
+and optionally `--obstacle-wall-material` and `--obstacle-roof-material`)
+is the facet energy balance above on the hex mesh. Every surface of option
+1 becomes a facet with a skin and a four-layer slab (the WRF route's
+`obstacle_facet_step`), keyed `(k nCells + c) nslot + slot`. The
+temperatures option 1 holds are the slabs' start. The air side is the Louis
+law: neutral on facades over half `dcEdge`, with the cell's
+kinetic-energy wind, and `flux_flat` on roofs (`obstacle_facet_heat_mesh`,
+the same tendency as `obstacle_heat_mesh`). The dycore calls the heat every
+RK stage of each dynamics subcycle. After the subcycle's last stage the
+slabs step over the subcycle's step, with that stage's flux, so the air
+gains what the facets give up. Both routes (WOOF-physics and the MPAS
+suite) carry the facet records in their checkpoints (`obstacle_facets`,
+keyed by face) and restore them by key. A checkpoint with facets refuses a
+run without them, and the reverse. Exact mode refuses the option by name.
+The hex facets take no shortwave or longwave yet: that needs rays on the
+Voronoi mesh. The partitioned executor refuses `--obstacle-opt` as a whole.
+
 The hex canyon (`woof.verify.cases.hex_obstacles.run_canyon(heat=...)`,
 H/W = 1, 2.7 m cells, neutral) against the WRF route's, minutes 10 to 30.
 Strength is the circulation, the wind's line integral around the street (up

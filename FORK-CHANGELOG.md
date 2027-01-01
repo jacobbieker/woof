@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- hex: `--obstacle-heat-opt 2` runs the facet energy balance on the Voronoi mesh (both routes; correct mode, exact
+  mode refuses it by name). Each heated surface gets a slab with a live temperature, the Louis wall function and
+  conduction to indoor air (`--obstacle-indoor-temperature`, `--obstacle-wall-material`, `--obstacle-roof-material`).
+  Facet records ride the checkpoints keyed by face. The air gains what the facets give up. Radiation on hex facets
+  follows. CUDA and Metal (`obstacle_facet_heat_mesh`).
 - IFS gravity-wave drag: new opt-in `ifs_gwd = 1` (default 0, WRF route) runs OpenIFS CY48R1.1's Lott-Miller
   subgrid-orography drag and Warner-McIntyre-Scinocca non-orographic drag (woof.core.ifs_gwd, word for word against
   OpenIFS) after the PBL scheme. Preparation adds the four IFS subgrid-orography fields from the 30" terrain. Not

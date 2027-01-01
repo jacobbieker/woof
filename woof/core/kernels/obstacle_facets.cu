@@ -282,3 +282,55 @@ extern "C" __global__ void obstacle_facet_sun(
     q_sw[f] = __fmul_rn(__fsub_rn(1.0f, albedo[f]), __fadd_rn(__fadd_rn(beam, sky), ground));
     if (lit_out) lit_out[f] = (unsigned char)lit;
 }
+
+// The facets on a hex (MPAS Voronoi) mesh, woof.hex.obstacles: one thread
+// per heated (layer, cell), flat k * ncells + c, with nslot slots (slot s <
+// max_edges the facade across the cell's s-th edge, slot max_edges the
+// roof below), as obstacle_heat_mesh.  slot_face holds each slot's facet
+// (-1 none), dist each facade's wall-normal distance (half dcEdge).  The
+// wind is the cell's horizontal speed in MPAS's kinetic-energy form; the
+// facades take the neutral Louis law over dist, the roof flux_flat over dz.
+// The coupled rho_zz theta_m tendency is obstacle_heat_mesh's; each facet's
+// real heat flux (sf times Exner, positive into the surface) goes to hflux.
+extern "C" __global__ void obstacle_facet_heat_mesh(
+    int ncell, int nslot, int ncells, int nedges, int max_edges,
+    int qv_present, int nn, float z0, float rvord, float cp,
+    const int *cell, const int *slot_face, const float *aov,
+    const float *dist, const float *dzc, const float *t_hi,
+    const float *t_lo, const int *edges_on_cell, const int *n_edges_on_cell,
+    const float *ke_weight, const float *u, const float *theta_m,
+    const float *qv, const float *exner, const float *rho_zz,
+    const float *zz, float *tend, float *hflux) {
+    int n = blockDim.x * blockIdx.x + threadIdx.x;
+    if (n >= ncell) return;
+    int idx = cell[n];
+    int k = idx / ncells;
+    int c = idx - k * ncells;
+    float moist = 1.0f;
+    if (qv_present) moist = __fadd_rn(1.0f, __fmul_rn(rvord, qv[idx]));
+    float theta = __fdiv_rn(theta_m[idx], moist);
+    float da = __fmul_rn(rho_zz[idx], zz[idx]);
+    float vsq = 0.0f;
+    for (int s = 0; s < n_edges_on_cell[c]; ++s) {
+        int e = edges_on_cell[c * max_edges + s];
+        float ue = u[k * nedges + e];
+        vsq = __fadd_rn(vsq, __fmul_rn(ke_weight[c * max_edges + s], __fmul_rn(ue, ue)));
+    }
+    float speed = __fsqrt_rn(vsq);
+    float ex = exner[idx];
+    float dz = dzc[n];
+    float total = 0.0f;
+    for (int f = 0; f < nslot; ++f) {
+        int face = slot_face[nslot * n + f];
+        if (face < 0) continue;
+        float t_s = __fadd_rn(t_hi[face * nn], t_lo[face * nn]);
+        float theta_s = __fdiv_rn(t_s, ex);
+        float s = f < max_edges
+            ? obf_flux_neutral(dist[nslot * n + f], z0, speed, theta, theta_s, da)
+            : obh_flux_flat(dz, z0, speed, 0.0f, theta, theta_s, da);
+        hflux[face] = __fmul_rn(s, ex);
+        total = __fadd_rn(total, __fmul_rn(s, aov[nslot * n + f]));
+    }
+    float rate = __fdiv_rn(__fmul_rn(moist, total), __fmul_rn(zz[idx], cp));
+    tend[idx] = __fsub_rn(tend[idx], rate);
+}
