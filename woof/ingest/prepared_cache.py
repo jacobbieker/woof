@@ -637,6 +637,8 @@ DEFAULT_TOLERANT_IDENTITY_FIELDS = frozenset({
     # defaults (off, "wrf_471") it is the build every older tree carries,
     # and the two WRF 4.8.0 KIM keys are read by the forecast's drag alone.
     "run.kim_tofd", "run.tofd_factor",
+    # ifs_gwd adds the IFS subgrid-orography statics (woof.static.ifs_sso); off, the build every older tree carries.
+    "run.ifs_gwd",
     "run.gwdo_version", "run.gwd_dx_factor", "run.gwd_if_nonhyd",
     # CLM lake off is the prescribed-water state in older prepared files.
     "run.sf_lake_physics", "run.use_lakedepth", "run.lakedepth_default", "run.lake_min_elev",

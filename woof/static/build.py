@@ -276,6 +276,9 @@ class GeogSelection:
     #: WRF v4.8.0's gwd_opt = 1 (gwdo_version "wrf_480"/"wrf_481"): ELVMAX and the VAR/CON/OA/OL statistics as WPS v4.8's
     #: util/compute_gwdo.py writes them (WPS PR #281; :func:`woof.static.orographic.build_gwdo_480_fields`).
     gwdo_480: bool = False
+    #: ifs_gwd = 1: the IFS subgrid-orography fields (:data:`woof.static.orographic.IFS_SSO_FIELDS`) from the 30"
+    #: terrain in each grid box (:func:`woof.static.ifs_sso.build_ifs_sso_fields`).
+    ifs_sso: bool = False
     #: A published static file the configuration takes its geography from
     #: (:mod:`woof.static.external_source`), or ``None`` -- every
     #: configuration that names no ``[static] source`` -- which builds
@@ -1756,6 +1759,9 @@ def build_static(
             # writes ELVMAX and rewrites VAR, CON, OA1-4 and OL1-4 from the 30" terrain.
             from .orographic import build_gwdo_480_fields
             fields.update(build_gwdo_480_fields(grid, geog_root))
+        if selection is not None and selection.ifs_sso and "IFS_HSTD" not in served:
+            from .ifs_sso import build_ifs_sso_fields
+            fields.update(build_ifs_sso_fields(grid, geog_root))
         lake = selection is not None and selection.lake_depth
         if lake and "LAKE_DEPTH" not in served:
             from .lake import build_lake_fields

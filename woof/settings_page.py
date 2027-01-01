@@ -178,6 +178,7 @@ SENTENCES = {
     "io_form_sgfdda": "Format of the surface nudging file; 2, NetCDF, is the one read.",
     "fft_filter_lat": "Latitude-longitude global grid: latitude in degrees poleward of which short waves are filtered.",
     "tofd_factor": "Size of the small-scale terrain drag that `kim_tofd` adds in the surface layer.",
+    "ifs_gwd": "1 adds the IFS orographic and non-orographic gravity-wave drag after the boundary layer (opt-in; not with `gwd_opt`).",
     "shinhong_version": "Shin-Hong boundary layer (`bl_pbl_physics = 11`): code of WRF 4.8.0 (`wrf_480`) or 4.6.1 (`wrf_461`).",
     "shinhong_nonlocal_flux": "Shin-Hong, WRF 4.8.0: `true` adds the transport by large eddies.",
     "shinhong_scu_mixing": "Shin-Hong, WRF 4.8.0: `true` adds mixing from the tops of stratocumulus.",
