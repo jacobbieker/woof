@@ -777,12 +777,13 @@ __device__ __forceinline__ void nt_ascent_step(
         const float *ptenh, const float *pqenh, const float *pgeo,
         const float *pgeoh, const float *paph, const float *pqsen,
         int *kcbot, int *kctop, bool *loflag, bool *lldcum,
-        const NtConst &c) {
+        const NtConst &c, float entrorg_factor) {
     float eta;
     if (deep) {
         const float r = __fdiv_rn(NTC(pqsen, jk), NTC(pqsen, levels));
         const float fscale = fminf(1.0f, __fmul_rn(__fmul_rn(r, r), r));
-        eta = __fmul_rn(1.75e-3f, fscale);
+        /* ENTRORG (1.75e-3) times its IFS SPP factor (woof.ensemble.ifs_spp; 1 unperturbed, exact). */
+        eta = __fmul_rn(__fmul_rn(1.75e-3f, entrorg_factor), fscale);
     } else {
         eta = __fadd_rn(__fdiv_rn(0.8f, __fmul_rn(NTC(pgeo, jk), c.zrg)),
                         2.0e-4f);
@@ -866,6 +867,7 @@ extern "C" __global__ void ntiedtke_cutypen(
         const float *__restrict__ pten,
         const float *__restrict__ hfx,     // (ncol)
         const float *__restrict__ qfx,
+        const float *__restrict__ spp_entrorg,  // (ncol) IFS SPP ENTRORG factor, 1 unperturbed
         float *__restrict__ cutu,          // (nz+2, ncol) in AND out
         float *__restrict__ cuqu,
         float *__restrict__ culu,
@@ -959,7 +961,7 @@ extern "C" __global__ void ntiedtke_cutypen(
         nt_ascent_step(jk, 0, klev, ncol, i, false,
                        ptu, pqu, plu, dh, dhen, kup, vptu, vten, zbuo,
                        abuoy, klab, ptenh, pqenh, pgeo, pgeoh, paph, pqsen,
-                       &kcbot, &kctop, &loflag, &lldcum, c);
+                       &kcbot, &kctop, &loflag, &lldcum, c, 1.0f);
     }
 
     if (__fadd_rn(NTC(paph, kcbot), -NTC(paph, kctop)) > NT_ZDNOPRC)
@@ -1059,7 +1061,7 @@ extern "C" __global__ void ntiedtke_cutypen(
             nt_ascent_step(jk, levels, klev, ncol, i, true,
                            ptu, pqu, plu, dh, dhen, kup, vptu, vten, zbuo,
                            abuoy, klab, ptenh, pqenh, pgeo, pgeoh, paph,
-                           pqsen, &kcbot, &kctop, &loflag, &lldcum, c);
+                           pqsen, &kcbot, &kctop, &loflag, &lldcum, c, spp_entrorg[i]);
         }
 
         if (__fadd_rn(NTC(paph, kcbot), -NTC(paph, kctop)) < NT_ZDNOPRC)
@@ -1469,6 +1471,7 @@ extern "C" __global__ void ntiedtke_closure(
         const float *__restrict__ zdhpbl,
         const float *__restrict__ scale_fac,
         const float *__restrict__ scale_fac2,
+        const float *__restrict__ spp_rtau,  // (ncol) IFS SPP RTAU factor, 1 unperturbed
         const float *__restrict__ pgeoh,    // (nz+2, ncol), 1-based
         const float *__restrict__ paph,
         const float *__restrict__ pap,
@@ -1600,8 +1603,9 @@ extern "C" __global__ void ntiedtke_closure(
          * (module_cu_tiedtke.F:105 parameter ztau = 2400.0), which is
          * precisely the scale-awareness deletion that separates the two
          * schemes' deep closures. */
-        const float ztau = tiedtke_closure
-            ? 2400.0f : __fmul_rn(tc, scale_fac[i]);
+        /* RTAU: the adjustment time times its IFS SPP factor (1 unperturbed, exact). */
+        const float ztau = __fmul_rn(tiedtke_closure
+            ? 2400.0f : __fmul_rn(tc, scale_fac[i]), spp_rtau[i]);
         ztau_o[i] = ztau;
         /* nonequil is .true. (cu_ntiedtke_common:49) */
         zcape2[i] = fmaxf(0.0f, zcape2[i]);
@@ -1723,6 +1727,8 @@ extern "C" __global__ void ntiedtke_cuascn(
         const int *__restrict__ lndj,
         const int *__restrict__ kdpl,
         const float *__restrict__ wbase,
+        const float *__restrict__ spp_entrorg,  // (ncol) IFS SPP factors, 1 unperturbed
+        const float *__restrict__ spp_rprcon,
         float *__restrict__ ptenh,          // in AND out (:2118-2119)
         float *__restrict__ pqenh,
         float *__restrict__ ptu,
@@ -1775,7 +1781,8 @@ extern "C" __global__ void ntiedtke_cuascn(
      * momentum rescale at :1000. */
     const float zcons2 = __fdiv_rn(3.0f, __fmul_rn(c.g, ztmst));
     const float zfacbuo = __fdiv_rn(0.5f, __fadd_rn(1.0f, 0.5f));
-    const float zprcdgw = __fmul_rn(NT_CPRCON, c.zrg);
+    /* RPRCON (NT_CPRCON) times its IFS SPP factor (1 unperturbed, exact). */
+    const float zprcdgw = __fmul_rn(__fmul_rn(NT_CPRCON, spp_rprcon[i]), c.zrg);
     const float z_cldmax = 5.0e-3f;
     const float z_cwifrac = 0.5f;
     const float z_cprc2 = 0.5f;
@@ -1881,7 +1888,7 @@ extern "C" __global__ void ntiedtke_cuascn(
                 const float r = fminf(1.0f, __fdiv_rn(NTC(pqen, jk),
                                                       NTC(pqsen, jk)));
                 zoentr = __fmul_rn(
-                    __fmul_rn(__fmul_rn(-1.75e-3f, __fadd_rn(r, -1.0f)),
+                    __fmul_rn(__fmul_rn(__fmul_rn(-1.75e-3f, spp_entrorg[i]), __fadd_rn(r, -1.0f)),
                               __fadd_rn(NTC(pgeoh, jk),
                                         -NTC(pgeoh, jk + 1))), c.zrg);
                 zoentr = __fmul_rn(fminf(0.4f, zoentr), NTC(pmfu, jk + 1));
