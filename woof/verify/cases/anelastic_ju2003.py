@@ -13,13 +13,14 @@ Setup (defaults): 64 x 64 cells at 10 m, 40 levels to 400 m, neutral
 (theta0 300 K), a 4 x 4 array of 60 m square blocks on 100 m centres with
 heights drawn once from 30-150 m (seed 2003), the wind held at 5 m/s from
 the south above 250 m by a uniform body-force drive, Smagorinsky-Lilly
-with a constant-Cd ground (0.0013), a tracer released at 1 unit/s in one
+with a constant-Cd ground (0.0013), a seeded 0.5 m/s random start (the
+same in both cases), a tracer released at 1 unit/s in one
 street-level cell 80 m south of the array, for 100 s after one minute
 of spin-up (the plume does not reach the periodic edge).
 
 :func:`run` returns, for the array and for the same case with no
 buildings, the tracer's cross-wind centroid and spread and the near-ground
-peak concentration in the arcs 150, 300 and 450 m downwind of the source,
+peak concentration in the arcs 100, 200 and 300 m downwind of the source,
 the tracer's mass against the released mass, and the walls' worst flux
 (exactly 0).  The buildings widen the plume and dilute it (the street
 channelling and wake mixing of the JU2003 analyses); the gates ask for that
@@ -73,7 +74,7 @@ def _drive(leaf, s, target=5.0, above=250.0, tau=60.0):
         leaf.projection.mask(s.u, s.v, s.w)
 
 
-def _one(cfg, solid, *, spinup_s, release_s):
+def _one(cfg, solid, *, spinup_s, release_s, seed=7):
     import cupy as cp
 
     from woof.core.anelastic.leaf import AnelasticLeaf
@@ -82,6 +83,14 @@ def _one(cfg, solid, *, spinup_s, release_s):
     leaf = AnelasticLeaf.build(quiet, solid=solid)
     s = leaf.zeros()
     s.v[...] = 5.0
+    # A seeded 0.5 m/s random start (the same in both cases), so the open
+    # case is turbulent too; the first projection removes its divergence.
+    rng = np.random.default_rng(seed)
+    for name in ("u", "v", "w"):
+        field = getattr(s, name)
+        field += cp.asarray((0.5 * rng.standard_normal(field.shape)).astype(np.float32))
+    s.w[0] = 0.0
+    s.w[-1] = 0.0
     if leaf.solid is not None:
         leaf.projection.mask(s.u, s.v, s.w)
     for _ in range(int(round(spinup_s / cfg.dt))):
@@ -101,7 +110,7 @@ def _one(cfg, solid, *, spinup_s, release_s):
     x = (np.arange(cfg.nx) + 0.5) * cfg.dx
     ys = (src[2] + 0.5) * cfg.dy
     arcs = {}
-    for d in (150.0, 300.0, 450.0):
+    for d in (100.0, 200.0, 300.0):
         j = int(round((ys + d) / cfg.dy - 0.5)) % cfg.ny
         row = qn[:3, j, :].mean(axis=0)
         total = row.sum()

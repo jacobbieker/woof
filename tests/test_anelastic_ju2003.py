@@ -40,6 +40,6 @@ def test_the_buildings_widen_and_dilute_the_plume():
     city, open_ = r["city"], r["open"]
     assert abs(city["mass_ratio"] - 1.0) < 1e-3 and abs(open_["mass_ratio"] - 1.0) < 1e-3
     assert city["wall_flux_max"] == 0.0 and city["tracer_in_buildings"] == 0.0
-    for d in ("150", "300"):
+    for d in ("100", "200"):
         c, o = city["arcs"][int(d)], open_["arcs"][int(d)]
         assert c["spread_m"] > o["spread_m"], (d, c, o)
