@@ -623,7 +623,6 @@ def test_default_authority_and_fingerprint_base_golden(name, authority, fingerpr
                             kf_closed_heat=False, sas_closed_budget=False,
                             nscv_closed_budget=False, shallow_dry_mass_coupling=False,
                             uwshcu_surface_rain=False,
-                            eclipse_dims_every_shortwave=False,
                             kf_convective_snow_ratio=False))
         for domain in exp.domains))
     historical = replace(old_sun, domains=tuple(replace(

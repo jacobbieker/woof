@@ -254,6 +254,7 @@ def build(cells, cfg, shape, window=None) -> Facets:
     facets of its interior.
     """
     present = cells.ts > 0
+    nslot = int(present.shape[1])      # 5 on the WRF route, maxEdges + 1 on hex
     n_cell, n_slot = np.nonzero(present)
     flat = cells.cell.astype(np.int64)[n_cell]
     owned = np.ones(flat.size, bool)
@@ -266,12 +267,12 @@ def build(cells, cfg, shape, window=None) -> Facets:
         flat = (k * window.ny + gj) * window.nx + gi
         owned = ((gi >= window.i0) & (gi < window.i1)
                  & (gj >= window.j0) & (gj < window.j1))
-    key = flat * SLOTS + n_slot
+    key = flat * nslot + n_slot
     order = np.argsort(key, kind="stable")
     key, n_cell, n_slot, owned = key[order], n_cell[order], n_slot[order], owned[order]
-    slot_face = np.full((cells.count, SLOTS), -1, np.int32)
+    slot_face = np.full((int(cells.cell.size), nslot), -1, np.int32)
     slot_face[n_cell, n_slot] = np.arange(key.size, dtype=np.int32)
-    roof = n_slot == SLOTS - 1
+    roof = n_slot == nslot - 1
     wall_m = material(getattr(cfg, "obstacle_wall_material", ""))
     roof_m = material(getattr(cfg, "obstacle_roof_material", ""))
     prop = lambda name: np.where(roof, getattr(roof_m, name),

@@ -562,6 +562,8 @@ def test_the_prepared_cache_identity_needs_no_scheme_entry():
              "urban_scale_opt": 0, "urban_scale_dx_m": 500.0,
              "obstacle_indoor_temperature": 0.0, "obstacle_wall_material": "",
              "obstacle_roof_material": ""}
+    from woof.config import BOX_PERTURBATION_RUN_DEFAULTS
+    later.update(BOX_PERTURBATION_RUN_DEFAULTS)
     for name, default in later.items():
         assert expected_run.pop(name) == default, name
     # 2.9.7 tc/nest: the fixed-frame archive is read only on a nested domain;

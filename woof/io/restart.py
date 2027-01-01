@@ -7183,9 +7183,7 @@ def _require_config_match(stored_config: dict, cfg, path, *,
             # spelling or a tuple-valued field could never match itself.
             live = list(live)
         if isinstance(stored, tuple):
-            # A header read back without JSON (an in-memory or npz echo)
-            # keeps the tuple (box_perturbation_layers); same spelling.
-            stored = list(stored)
+            stored = list(stored)      # a header not yet through JSON
         if (stored is absent and key in FIRE_LATE_RUN_DEFAULTS
                 and live == FIRE_LATE_RUN_DEFAULTS[key]):
             # A fire key added after the checkpoint, at the value every

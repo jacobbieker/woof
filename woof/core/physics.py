@@ -3948,9 +3948,12 @@ class PhysicsDriver:
         on this domain."""
         if int(getattr(cfg, "swint_opt", 0) or 0) == 1:
             return True
-        if int(getattr(cfg, "obstacle_heat_opt", 0) or 0) == 2:
+        if (int(getattr(cfg, "obstacle_heat_opt", 0) or 0) == 2
+                or getattr(self, "obstacle_sun_geography", None) is not None):
             # The facet energy balance's beam and sky light
-            # (woof.core.obstacle_facets.update_sun).
+            # (woof.core.obstacle_facets.update_sun; on hex
+            # woof.hex.facet_radiation sets the geography on the seam's
+            # driver).
             return True
         from woof.core import tslist
         if (tslist.enabled(cfg)

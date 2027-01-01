@@ -290,13 +290,14 @@ def _patched_source(src):
 
 
 def _translator(src, kmaxd=1, l2maxd=None, modules=(), extra=(), ignored=(), patches_extra=None, fatal=(),
-                bounds=None, workspace=None):
+                bounds=None, workspace=None, raw_goto=()):
     """``modules``: more module texts (the parts before CONTAINS); ``extra``: (source text, routines) added after
     the box; ``patches_extra``: their restatements, as PATCHES."""
     text, patches = _patched_source(src)
     tr = f2cu.Translator(_data_texts(src, kmaxd, l2maxd) + list(modules), struct_name="MosaicModule",
                          implicit=True, prefix="mo_")
     tr.zero_locals = True
+    tr.raw_goto = set(raw_goto)
     tr.workspace = workspace
     tr.ignored_calls |= IGNORED | set(ignored)
     tr.unreachable_calls |= FATAL | set(fatal)

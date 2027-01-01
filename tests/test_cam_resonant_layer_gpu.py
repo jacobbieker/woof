@@ -72,9 +72,6 @@ def _sweep(out):
 def test_no_sun_angle_hands_a_column_more_light_than_native_arithmetic_does(tmp_path):
     """Fails on 3.0.17 twice over: some of these sun angles put a layer on the zero divisor, and the
     cloud took near-infrared optics that native WRF does not give it (``_native_cloud_bands``)."""
-    from woof import backend
-    if backend.active() == "mlx":
-        pytest.skip("strict-numerics CAM radiation is refused on Metal by name (woof/core/cam3.py)")
     root = Path(os.environ.get("WOOF_CAM_TABLE_ROOT", Path.home() / ".woof/tables/cam3"))
     if not (root / "CAM_ABS_DATA").is_file():
         pytest.skip("the staged CAM tables are required")
