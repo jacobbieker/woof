@@ -2560,10 +2560,17 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   Metal and on CUDA. In the default numerics its words through the
   production radiation object are within 0.015 W/m2 and 0.015 K/day of
   CUDA's words without multiply-add contraction (0.08 W/m2 with it).
-  Strict numerics stays refused on Metal by name: where liquid and ice
-  clouds share a column, its shortwave takes 40 to 65 W/m2 more at the
-  surface there than on CUDA, from the same cloud fraction and optical
-  depths (either cloud alone gives CUDA's words exactly).
+  Strict numerics runs on Metal too, with CUDA's words: where liquid and
+  ice clouds shared a column, Apple's shader compiler read the out-of-line
+  `cldovrlap_`'s `logical cld_layer__[36] = {}` as its zero initializer
+  after the loop that filled it, so the column kept one maximum-overlap
+  region instead of two and its shortwave put 40 to 65 W/m2 more on the
+  ground than CUDA's. The translator now follows every function-local
+  array of more than 32 elements declared with an initializer with
+  `__woof_forget(name);` (one byte stored back at an index the compiler
+  cannot know; no word changes), and the overcast sweep of
+  `tests/test_cam_resonant_layer_gpu.py` (1 x 256 columns) gives CUDA's
+  strict words on Metal exactly.
   SLUCM stops at the first step on both backends with
   WRF's own canopy error (see below). Slab and Pleim-Xiu, run on inits
   with their own soil levels (`option-matrix-summer-soil.json`), run
