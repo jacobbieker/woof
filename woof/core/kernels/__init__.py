@@ -2693,8 +2693,8 @@ BAND_FALL_EDITS = {"wdm6": (
         ("    L_54:\n    ;\n\n  }\n  t_del_tv = 0.0f;\n",
          "    L_54:\n    ;\n\n  }\n" + _column_fall("=", _LIN_FALLS) + "  t_del_tv = 0.0f;\n"),
         ("  L_89:\n  ;\n\n", "  L_89:\n  ;\n\n" + _column_fall("-=", _LIN_FALLS)),
-        ("    float dt, int nz, int ncol, float* wet) {\n",
-         f"    float dt, int nz, int ncol, float* wet, {_BAND_FALL_ARGS}) {{\n"),
+        ("    float dt, int nz, int ncol) {\n",
+         f"    float dt, int nz, int ncol, {_BAND_FALL_ARGS}) {{\n"),
         ("&svp1,&svp2,&svp3,&svpt0,&kts,&kte,&i,&j);\n",
          "&svp1,&svp2,&svp3,&svpt0,&kts,&kte,&i,&j,\n"
          "        fall_level[col],fall_mass,fallout+col,ncol);\n"),
@@ -2792,8 +2792,59 @@ def band_tiers(fallout, open_top) -> tuple:
             + (((BAND_OPEN_TOP_DEFINE, 1),) if open_top else ()))
 
 
+#: The Lin unit's WRF-Chem variant (the define LIN_WETSCAV): the kernel ``lin_column_wet`` also writes the five
+#: wet-scavenging planes lin_et_al fills in a WRF-Chem build (qlsink, precr, preci, precs, precg,
+#: phys/module_mp_lin.F), and its plain species clamps amax1(0.0, q) keep a -0.0 q as gfortran -O0 does (the variable
+#: on equality), which the fluxes rho*vt*q read.  Without the define the unit's text is untouched.
+LIN_WETSCAV_DEFINE = "LIN_WETSCAV"
+_LIN_WET_BLOCK = """    if (wet) {
+        // WRF-Chem's wet-scavenging inputs (module_mp_lin.F lin_et_al, the qlsink/precr/preci/precs/precg block,
+        // before ql is updated): qlsink = -preclw/ql where ql > 1e-20, else 0; the fallout fluxes of rain, ice,
+        // snow and graupel.  Five (nz, ncol) planes.
+        const long n = (long)nz * ncol;
+        for (int k=1; k<=nz; ++k) {
+            int at=(k-1)*ncol+col;
+            float ql0=qc[at];
+            wet[at] = ql0>1.e-20f ? lin_div(-preclw[k], ql0) : 0.f;
+            wet[n+at]=precrz[k]; wet[2*n+at]=preciz[k]; wet[3*n+at]=precsz[k]; wet[4*n+at]=precgz[k];
+        }
+    }
+"""
+_LIN_MAXC = """// amax1(0.0, q) of a plain species q: gfortran -O0 returns the variable on equality (amax1(0.0, -0.0) is -0.0,
+// checked with gfortran 13.3, the oracle's compiler).
+__device__ float lin_maxc(float variable, float constant) { return constant > variable ? constant : variable; }
+"""
+
+
+def lin_wetscav_text(name: str, text: str, defines) -> str:
+    """The Lin unit's text for the LIN_WETSCAV variant (:data:`LIN_WETSCAV_DEFINE`), else ``text`` unchanged."""
+    if name != "lin" or LIN_WETSCAV_DEFINE not in {str(k) for k, _ in defines}:
+        return text
+    import re
+
+    def once(text, old, new):
+        if text.count(old) != 1:
+            raise ValueError(f"{LIN_WETSCAV_DEFINE}: expected one {old!r} in the Lin unit, found {text.count(old)}")
+        return text.replace(old, new)
+    # the eight plain species clamps (module_mp_lin.F:615-620 and the sedimentation's qi, qs, qg)
+    text, n = re.subn(r"((M_\d+) = 0\.0f;\n\s*(D_\d+) = q(?:l|i|s|r|g)z\[\(long long\) k\];\n\s*\2 = )lin_max\(\3, \2\);",
+                      r"\1lin_maxc(\3, \2);", text)
+    if n != 8:
+        raise ValueError(f"{LIN_WETSCAV_DEFINE}: expected the eight plain species clamps, found {n}")
+    text = once(text, "__device__ float lin_ggamma(", _LIN_MAXC + "__device__ float lin_ggamma(")
+    text = once(text, 'extern "C" __global__ void lin_column(', 'extern "C" __global__ void lin_column_wet(')
+    text = once(text, "    float dt, int nz, int ncol", "    float dt, int nz, int ncol, float* wet")
+    return once(text, "    for (int k=1; k<=nz; ++k) {\n        int at=(k-1)*ncol+col;\n        th[at]=thz[k];",
+                _LIN_WET_BLOCK + "    for (int k=1; k<=nz; ++k) {\n        int at=(k-1)*ncol+col;\n        th[at]=thz[k];")
+
+
 def band_text(name: str, text: str, defines) -> str:
-    """``text`` with the band tiers that ``defines`` asks for, else unchanged."""
+    """``text`` with the band tiers that ``defines`` asks for, else unchanged (and the Lin unit's LIN_WETSCAV
+    variant, :func:`lin_wetscav_text`, after them)."""
+    return lin_wetscav_text(name, _band_text(name, text, defines), defines)
+
+
+def _band_text(name: str, text: str, defines) -> str:
     asked = {str(key) for key, _ in defines} & {BAND_FALL_DEFINE, BAND_OPEN_TOP_DEFINE}
     if not asked:
         return text

@@ -5,7 +5,7 @@ extern "C" __global__ void lin_column(
     const float* dz, const float* ht,
     float* rainnc, float* rainncv, float* snownc, float* snowncv,
     float* graupelnc, float* graupelncv, float* sr,
-    float dt, int nz, int ncol, float* wet) {
+    float dt, int nz, int ncol) {
     int col = blockIdx.x * blockDim.x + threadIdx.x;
     if (col >= ncol) return;
     float qvz[LIN_KMAX+1], qlz[LIN_KMAX+1], qrz[LIN_KMAX+1];
@@ -40,18 +40,6 @@ extern "C" __global__ void lin_column(
     rainnc[col]=rainnc[col]+pptrain+pptsnow+pptgraul+pptice;
     snowncv[col]=pptsnow+pptice; snownc[col]=snownc[col]+pptsnow+pptice;
     graupelncv[col]=pptgraul; graupelnc[col]=graupelnc[col]+pptgraul;
-    if (wet) {
-        // WRF-Chem's wet-scavenging inputs (module_mp_lin.F lin_et_al, the qlsink/precr/preci/precs/precg block,
-        // before ql is updated): qlsink = -preclw/ql where ql > 1e-20, else 0; the fallout fluxes of rain, ice,
-        // snow and graupel.  Five (nz, ncol) planes; nothing else reads them.
-        const long n = (long)nz * ncol;
-        for (int k=1; k<=nz; ++k) {
-            int at=(k-1)*ncol+col;
-            float ql0=qc[at];
-            wet[at] = ql0>1.e-20f ? lin_div(-preclw[k], ql0) : 0.f;
-            wet[n+at]=precrz[k]; wet[2*n+at]=preciz[k]; wet[3*n+at]=precsz[k]; wet[4*n+at]=precgz[k];
-        }
-    }
     for (int k=1; k<=nz; ++k) {
         int at=(k-1)*ncol+col;
         th[at]=thz[k]; qv[at]=qvz[k]; qc[at]=qlz[k]; qr[at]=qrz[k];

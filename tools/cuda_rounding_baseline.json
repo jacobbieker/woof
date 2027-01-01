@@ -4533,7 +4533,7 @@
    },
    {
     "file": "woof/core/kernels/lin.cu",
-    "sha256": "6744a3184f8218da90f810789924c641a7351bb0996a24dc20983956dedd7574"
+    "sha256": "54224a77822a0bd0c5ded4a2857a03f24ecb535658aeef0be7564e79775e63ca"
    },
    {
     "file": "woof/core/kernels/lin_refl.cu",
@@ -4541,11 +4541,11 @@
    },
    {
     "file": "woof/core/kernels/lin_support.cuh",
-    "sha256": "dbaaf555a934bc57cddae09c6806d765d40d258bec51faa6766ca90fb13e5d81"
+    "sha256": "b75aa705f7598bc7131e3891c2f6ff6c81e5b99e5ce06c6303fb7924cdbb395c"
    },
    {
     "file": "woof/core/kernels/lin_wrf.cuh",
-    "sha256": "c45336d9032f9f4512fa8621a6ea746b1d874c21c1d5bbea00e34cd63e1ebbc3"
+    "sha256": "3954ddbef0420d1f88f0eba3ae81e5db9df3918a58f60779d1b5055e9ee8c2d0"
    },
    {
     "file": "woof/core/kernels/log10_flt32.cuh",
@@ -6707,7 +6707,7 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "d45f25f2e80f58b3c40a993c92acafcdf1b50713040af415367ac82f5dbc30bc"
+    "sha256": "b9a8d5030bdca104f6b46a21d9481f47228dba7864e0eaa008d214338b24b480"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -8409,11 +8409,23 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
+    "sha256": "19de4363ceff5c17334b3be1a06feefe0ae03424142bfa0e3a3192ce4fff9ab2"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
     "sha256": "248fea357abb75a07239d39ee7ff7fc7814b9b77682ad5185b7ffabae959da1a"
    },
    {
     "file": "woof/core/kernels/__init__.py",
     "sha256": "248fea357abb75a07239d39ee7ff7fc7814b9b77682ad5185b7ffabae959da1a"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "3bbb58bbee6de2d84bd5c929fd743d75eb9b467f20ce26dda60b6e6252363585"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "3bbb58bbee6de2d84bd5c929fd743d75eb9b467f20ce26dda60b6e6252363585"
    },
    {
     "file": "woof/core/kernels/__init__.py",
@@ -8422,6 +8434,10 @@
    {
     "file": "woof/core/kernels/__init__.py",
     "sha256": "5a695190445b22969ee4a5aea61680d38625f081c26ffc11f48c5e03aff628a7"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "5efdf49bfae438d2be12b62ac576b20f9951edc271e7e5295598668fd26f70f2"
    },
    {
     "file": "woof/core/kernels/__init__.py",
@@ -8486,6 +8502,10 @@
    {
     "file": "woof/core/kernels/__init__.py",
     "sha256": "fc7bf0a85dbfe666eb1342322099e959b102645a044961871cd46b12e4bcf576"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "ff35ce4266c4e5211d471542aaec92a83cd3b1e06c655eec43f7f3d214a7446f"
    },
    {
     "file": "woof/core/lbc_nest_units.py",
@@ -20365,12 +20385,16 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "sites": {}
+    "sha256": "894230f447f297371b9ba167e8b61d7554a0f5fb983f79fef317309e225bb905",
+    "sites": {
+     "100": 403
+    }
    },
    "native_differences": {
-    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "sites": {}
+    "sha256": "dbb9f68f7383f32f0ce3b1b34b86d6959464cc56fb7b254e6e89db63220ea2f7",
+    "sites": {
+     "100": 69
+    }
    },
    "native_errors": {},
    "options": {
@@ -20389,7 +20413,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "fc4b22d8b0d0582fe38b38f831cfa77045514da8d88eda4aabd5cc23aa6b1471"
+   "source_sha256": "1ac7a509c954bcb716f8b7d03962537030b595e0a6e10f153c2c1e11e8c0da08"
   },
   "kernels:lin_refl": {
    "assessment": "static_diagnostic_only",
