@@ -7128,10 +7128,12 @@ def _urban_component(registry: dict) -> None:
             }
             if value in (2, 3):
                 row["constraints"]["requires_components"]["pbl"] = [
-                    "ysu", "myj", "boulac", "keps"]
+                    "ysu", "myj", "boulac", "keps", "shinhong"]
                 row["constraints"]["requires_components_reasons"]["pbl"] = (
                     "BEP drag, heat and TKE sources enter the PBL implicit "
-                    "solve (YSU, MYJ, BouLac) or, for K-epsilon as WRF codes it, the "
+                    "solve (YSU, MYJ, BouLac, and Shin-Hong at shinhong_version "
+                    "wrf_480/wrf_481, whose WRF 4.8.0 flag_bep arm takes them; "
+                    "wrf_461 is refused by the run configuration) or, for K-epsilon as WRF codes it, the "
                     "grid-blended surface fluxes; other ported PBL schemes "
                     "would drop them.")
         else:

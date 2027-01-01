@@ -107,6 +107,8 @@ CHEM_CHANGED_VALUES = {
     "conv_tr_aqchem": 0,
     # The UoC dust model Shao (2011) (WRF's default is 2).
     "dust_schme": 3,
+    # MOSAIC's N2O5 heterogeneous uptake on (WRF's default is 0).
+    "n2o5_hetchem": 1,
 }
 
 

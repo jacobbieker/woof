@@ -277,7 +277,6 @@ _CRLF_DEBT = frozenset({
     "docs/les/attempt1/eta72-ladder.json",
     "docs/les/attempt2/eta72-raisedlid.json",
     "docs/obs-goes-cwp-bridge-design.md",
-    "docs/public/LES.md",
     # configs/
     "configs/frozen/les_nest_250m_km3.toml",
     "configs/les_nest_250m_km3.toml",
