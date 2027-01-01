@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Anelastic LES leaf: `woof run CONFIG.toml` with an `[anelastic]` table runs the leaf (grid, base state, physics,
+  obstacles from a buildings product, tracers, checkpoints, restart). The compressible tables beside it, unknown keys
+  and exact mode are refused by name. Building walls and roofs now take the compressible obstacles' log-law stress
+  (`wall_z0`) instead of slipping freely. CUDA and Metal.
 - Anelastic LES leaf, stage 5b (research tier): an idealised JU2003-style urban dispersion case
   (`woof.verify.cases.anelastic_ju2003`). It is NOT checked against the JU2003 field data, which this repository
   does not carry.
