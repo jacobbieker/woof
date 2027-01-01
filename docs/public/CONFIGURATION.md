@@ -454,7 +454,7 @@ mass and its transported number concentration. The default is `false`.
 At 320 m the effect varied by storm. In the second trial both 1 km
 reflectivity power scores moved farther from the WRF values.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 514,
+**Which keys a `[[domain]]` table may override.** Exactly these 530,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -492,10 +492,14 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     eps_deng_w_factor  rhs_ph_specified_x_fourth  afwa_ptype_cloud_top_intent
     rrtm_lw_cold_cloud_ice  diff_6th_rate_per_second  wdm7_rain_fall_conserves_water
     nest_keeps_parent_ice  gf_thin_layer_downdraft  temf_calm_exchange_floor
-    morrison_aero_vapour_limit  kf_convective_snow_ratio  woof_quirk_corrections  mynn_sfclay_psih_zolzt
+    morrison_aero_vapour_limit  kf_convective_snow_ratio  shinhong_bep_rural_drag  woof_quirk_corrections  mynn_sfclay_psih_zolzt
     urban_param_file  obstacle_opt  obstacle_file  obstacle_solid_fraction
     obstacle_relax_factor  obstacle_drag_coefficient  obstacle_wall_z0
     obstacle_heat_opt  obstacle_wall_temperature  obstacle_roof_temperature
+    obstacle_diffusion_opt
+    obstacle_indoor_temperature  obstacle_wall_material  obstacle_roof_material
+    nest_loglaw_fill  nest_loglaw_z0
+    urban_scale_opt  urban_scale_dx_m
     kf_edrates  maxiens  maxens  maxens2  maxens3  ensdim  cu_diag
     convtrans_avglen_m  sas_pgcon  nsas_dx_factor  shalconv  radt  radt_minutes
     bldt  grav_settling  ra_physics  ra_lw_physics  ra_sw_physics  ra_rrtmg_variant
@@ -520,7 +524,11 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     spdt  pert_mynn  pert_mynn_qv  pert_mynn_qc  pert_mynn_t  pert_mynn_qke
     pert_noah  pert_noah_qv  pert_noah_t  pert_noah_smois  pert_noah_tslb
     inflow_perturbation  inflow_perturbation_seed
-    inflow_perturbation_amplitude_scale  inflow_perturbation_faces  target_cfl
+    inflow_perturbation_amplitude_scale  inflow_perturbation_faces
+    box_perturbation  box_perturbation_seed  box_perturbation_faces
+    box_perturbation_layers  box_perturbation_offset  box_perturbation_box_cells
+    box_perturbation_depth  box_perturbation_richardson
+    box_perturbation_theta_ref  box_perturbation_intensity  target_cfl
     target_hcfl  max_step_increase_pct  starting_time_step  starting_time_step_den
     max_time_step  max_time_step_den  min_time_step  min_time_step_den
     min_time_step_sound  time_step_sound  slope_rad  topo_shading  pbl3d_opt
@@ -1064,9 +1072,10 @@ likewise. In correct mode, or under `"all"`, these are on:
   `gf_thin_layer_downdraft = true` (`cu_physics = 3`,
   `cu_gf_version = "gfl_873b414"`),
   `temf_calm_exchange_floor = true` (`sf_sfclay_physics = 10`),
-  `morrison_aero_vapour_limit = true` (`mp_physics = 40`) and
+  `morrison_aero_vapour_limit = true` (`mp_physics = 40`),
   `eclipse_dims_every_shortwave = true` (`ra_sw_physics = 3`, `7`, `14` or
-  `99` with `ra_sw_eclipse = 1`).
+  `99` with `ra_sw_eclipse = 1`) and `shinhong_bep_rural_drag = true`
+  (`bl_pbl_physics = 11` with `sf_urban_physics = 2` or `3`).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
   stays off on local time stepping, partial nest and the partitioned
@@ -1485,6 +1494,53 @@ tendency of the air cell beside each surface. The option needs
 `obstacle_opt = 1` or `2`, and a temperature without it is refused. Off, or with
 no buildings, no heat code runs. See [BUILDINGS.md](BUILDINGS.md).
 
+`obstacle_heat_opt = 2` (correct mode only; exact mode refuses it by name)
+gives every resolved facade and roof a live temperature: a skin and a
+four-layer slab per surface, the Louis wall function on the air side and
+conduction to indoor air at `obstacle_indoor_temperature` K (150 to 400,
+required). The two surface temperatures above are the slabs' start.
+`obstacle_wall_material` and `obstacle_roof_material` name the facades' and
+roofs' material (`concrete`, the default, `brick`, `stone`, `asphalt` or
+`wood`). These three keys are refused without option 2. The facets absorb
+the radiation driver's direct and diffuse shortwave (SWDDIR, SWDDIF), with
+obstacle shadows and sky view factors, and longwave from the sky (GLW) and
+the ground (TSK, EMISS). See
+[BUILDINGS.md](BUILDINGS.md).
+
+`obstacle_diffusion_opt` (default `0`, woof's own, per domain) closes the
+LES closure's sub-grid scalar fluxes (theta, moisture, TKE, chem) at every
+face of a solid obstacle cell, horizontal and vertical. It needs
+`obstacle_opt = 1` or `2` under `diff_opt = 2`, `km_opt = 2` or `3` and
+`bl_pbl_physics = 0`. Off, or with no solid cell, nothing changes. See
+[BUILDINGS.md](BUILDINGS.md).
+`urban_scale_opt` (default `0`, woof's own, per domain) gives each domain's
+buildings to exactly one scheme per column, so nothing is counted twice when
+`sf_urban_physics` runs on a tree with LES nests. It needs
+`sf_urban_physics = 1`, `2` or `3`. The values are:
+
+- `1` is the per-domain rule. A domain whose larger spacing is above
+  `urban_scale_dx_m` (default 500 m, at most 500, set only with option 1)
+  must name its product in `urban_param_file` and run no obstacles. A
+  domain at or below it must run `obstacle_opt = 1` or `2` with
+  `obstacle_file` and no `urban_param_file`, and the canopy scheme gets
+  `FRC_URB2D = 0` on every column where that product has a building.
+- `2` runs the two halves of one grey-zone split (`woof buildings
+  --split-resolved`): the resolved product in `obstacle_file` and the
+  sub-grid product in `urban_param_file`. Their pair id must match. Columns
+  whose buildings are all resolved get `FRC_URB2D = 0`, and the rest keep
+  their sub-grid buildings.
+
+Off, no new code runs. See [BUILDINGS.md](BUILDINGS.md).
+
+`nest_loglaw_fill` (default `0`, woof's own, set on a nest) shares the
+parent's first layer among the child's finer layers inside it by the log
+law at the child's lateral faces: the u and v the parent hands the
+boundaries keep the interpolated flux through those layers, split by each
+layer's mean of `ln(1 + z/nest_loglaw_z0)` (`nest_loglaw_z0` in m, default
+`0.1`, set only with the option). It needs a nested domain on its own
+`eta_levels` with at least two layers below the parent's first full level.
+See [LES.md](LES.md).
+
 The eleven numerics from `diff_6th_slopeopt` through `tke_budget` are
 per domain because WRF declares every one of them `max_domains` and the
 split here had drifted from that: `diff_6th_opt` and `diff_6th_factor`
@@ -1541,6 +1597,13 @@ diagnosed PBLH, so a child under a `bl_pbl_physics = 0` parent is
 refused at load, by name, with the domain to change.  That is the
 mesoscale-to-LES edge and only that edge â€” a PBL-off parent is itself
 LES, and its resolved eddies already are the child's inflow turbulence.
+The ten `box_perturbation*` keys are the other seeding, per domain for
+the same reason: random theta forcing in boxes inside the child's faces
+(`"source"` through the theta tendency, `"direct"` into theta; default
+`"off"`).  A child takes one seeding or the other, not both.  With
+`box_perturbation_depth = 0` the depth is the parent's PBLH and the same
+PBL-parent rule applies; a positive depth (m) needs no parent PBL.  See
+FORK.md, "Box perturbation of LES nest faces".
 
 Only `woof domain`'s own emission and hand-written TOML reach some of
 them, so the list is stated here rather than left to be discovered. A
@@ -1797,7 +1860,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `nest_keeps_parent_ice` | two-way Kessler nest (`mp_physics = 1`, `nested = true`) under Thompson (`mp_physics = 8`), or WSM5 nest (`mp_physics = 4`) under a parent with graupel or hail | FQ22 | the nest leaves the parent its ice, and the parent's microphysics is held on the columns the nest feeds back; off, the nest's zero ice is written over the parent's |
 | `bioemi_ket_added_once` | WRF-Chem simple Guenther biogenics (`bio_emiss_opt = 1`, RADM2 and RADM2SORG) | FQ23 | the biogenic ket flux is added once, where WRF's `add_biogenics` adds it in its common block and again in its CRIMECH block |
 | `kf_convective_snow_ratio` | Kain-Fritsch eta, KF-CuP and MSKF (`cu_physics = 1, 10, 11`) under Noah (`sf_surface_physics = 2`) | FQ27 | Noah's snow ratio is the frozen share of all of `RAINBL`: KF's own frozen share (0 where its downdraft melts it) weighted by its rain, where WRF types KF's precipitation with the microphysics' ratio; the `SR` history field is unchanged |
-| `thompson_warm_rime_to_rain` | Thompson (`mp_physics = 8, 28, 38`) | FQ26 | cloud water snow and graupel collect at or above 0 C goes to rain (WRF's `dt > 120 s` branch at every `dt`), not to frozen mass that then melts with Lf cooling it never released |
+| `thompson_warm_rime_to_rain` | Thompson (`mp_physics = 8, 28, 38`), RCON (`29`) | FQ26 | cloud water snow and graupel collect at or above 0 C goes to rain (WRF's `dt > 120 s` branch at every `dt`), not to frozen mass that then melts with Lf cooling it never released; RCON keeps its own twin repair (that rime is charged its heat of fusion), which skipping FQ26 leaves out as exact mode does |
 | `noahmp_dvic_defined_start` | Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) | FQ28 | the depth the first saturation-excess call reads starts at `MIN(I_MAX - I_0, DP)`, the sibling branch's value, where WRF reads an unassigned local (the port: a NaN, so always the third iteration) |
 | `noahmp_dvic_capacity_base_floor` | Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) | FQ29 | the third iteration's infiltration-curve base is floored at 0, the routine's own other branch, where a negative base gives the column a NaN surface runoff |
 | `noahmp_dvic_i0_moisture_floor` | Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) | FQ31 | the top-layer moisture the infiltration capacity `I_0` is computed from is floored at 0, the floor the routine sets after infiltrating, where a soil substep's negative moisture gives a negative base, a NaN `I_0` and a NaN runoff |
@@ -1805,6 +1868,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `temf_calm_exchange_floor` | TEMF surface layer (`sf_sfclay_physics = 10`) | FQ24 | the TEMF surface layer's exchange coefficients take the velocity scale with its 0.01 m/s floor, where WRF floors only the carried value and still air gives zero coefficients and NaN over land |
 | `morrison_aero_vapour_limit` | aerosol-aware Morrison (`mp_physics = 40`) | FQ25 | aerosol-aware Morrison scales ice nucleation and deposition to the vapour a cell holds where they would take more, where WRF leaves vapour negative in very cold air |
 | `eclipse_dims_every_shortwave` | CAM, Fu-Liou-Gu, RRTMG-K and GFDL Eta shortwave (`ra_sw_physics = 3, 7, 14, 99`) under an eclipse (`ra_sw_eclipse = 1`) | FQ32 | the shortwave is dimmed by `1 - obscur` after the call, as the schemes WRF hands the obscuration are, where WRF radiates the full sun under the shadow |
+| `shinhong_bep_rural_drag` | Shin-Hong under BEP or BEP+BEM (`bl_pbl_physics = 11`, `sf_urban_physics = 2, 3`) | FQ44 | the scheme removes the whole of its own first-level drag, so the drag enters once, through the BEP couple's `a_u`/`a_v` that already hold the rural share, where WRF 4.8 removes only the urban share and applies the rural drag twice on every column that is not wholly urban |
 | `diff_6th_rate_per_second` | sixth-order filter (`diff_6th_opt = 1, 2`) | FQ20 | the filter factor is the fraction removed per step at WRF's step guideline (6 s per km) and is composed over the run's `dt`, so the damping per second does not depend on `dt` (WRF's per-step fraction damps as `1/dt`) |
 
 A checkpoint resumes only under the settings it was written with; a

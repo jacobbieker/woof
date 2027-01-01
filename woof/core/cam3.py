@@ -35,13 +35,6 @@ class Cam3Radiation:
     publishes_cldfra=True
     def __init__(self,start_time,latitude_deg,longitude_deg,*,table_root=None,column_chunk=DEFAULT_WORKERS,icloud=1,longwave=True,shortwave=True):
         import cupy as cp
-        from woof import backend
-        if backend.active()=='mlx':
-            # The absorption schedule hands CAM's column kernels raw device
-            # pointers (cam3_launch descriptors, arena.data+offset), which
-            # the Metal facade's arrays do not expose.
-            from woof.config import ConfigurationRefused
-            raise ConfigurationRefused('CAM radiation (ra_lw/ra_sw_physics=3) is not ported to the Metal backend: its absorption schedule passes raw device pointers to the column kernels, which MLX arrays do not expose; run it on CUDA')
         self.start_time=start_time;self.latitude_deg=cp.ascontiguousarray(cp.asarray(latitude_deg),dtype=cp.float32);self.longitude_deg=cp.ascontiguousarray(cp.asarray(longitude_deg),dtype=cp.float32)
         if self.latitude_deg.shape!=self.longitude_deg.shape:raise ValueError('CAM radiation geography must share one grid')
         self.longwave=bool(longwave);self.shortwave=bool(shortwave);self.publishes_olr=self.longwave
@@ -156,7 +149,12 @@ class Cam3Radiation:
                 if name in inputs:
                     supplied=inputs[name];value[:,:supplied.shape[1]]=supplied
             buffers.append(value);outputs[name]=value
-        workers=worker_count(ncol,self.column_chunk)
+        limit=self.column_chunk
+        from woof import backend
+        if backend.active()=='mlx':
+            from woof.core.cam3_memory import metal_worker_limit
+            limit=metal_worker_limit(nz,limit)
+        workers=worker_count(ncol,limit)
         from woof.core.cam3_launch import launch_columns
         launch_columns(nz,self._state,buffers,workers,refresh=recompute and self.longwave,shortwave=self.shortwave,longwave=self.longwave)
         for name in ('abstot_3d','absnxt_3d','emstot_3d'):

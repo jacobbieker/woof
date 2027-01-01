@@ -3115,7 +3115,7 @@ RESOLVED_TOOLCHAIN_PINS: tuple[ResolvedToolchainPin, ...] = (
     # composed row), read the same day on an RTX 5090 and an RTX 5070 Ti.
     ResolvedToolchainPin(
         extra='gpu-cu13',
-        requirement='cupy-cuda13x[ctk]>=14.0',
+        requirement='cupy-cuda13x>=14.0',
         cuda_toolkit='13.4.2',
         nvrtc_distribution='nvidia-cuda-nvrtc',
         nvrtc_build='13.4.92',
@@ -3129,7 +3129,7 @@ RESOLVED_TOOLCHAIN_PINS: tuple[ResolvedToolchainPin, ...] = (
     # 2026-09-16 runs this compiler and is priced from the 13.4.59 rows.
     ResolvedToolchainPin(
         extra='gpu-cu13',
-        requirement='cupy-cuda13x[ctk]>=14.0',
+        requirement='cupy-cuda13x>=14.0',
         cuda_toolkit='13.4.1.0',
         nvrtc_distribution='nvidia-cuda-nvrtc',
         nvrtc_build='13.4.59',
@@ -3143,7 +3143,7 @@ RESOLVED_TOOLCHAIN_PINS: tuple[ResolvedToolchainPin, ...] = (
     # this compiler and is priced from the 13.3.33 rows.
     ResolvedToolchainPin(
         extra='gpu-cu13',
-        requirement='cupy-cuda13x[ctk]>=14.0',
+        requirement='cupy-cuda13x>=14.0',
         cuda_toolkit='13.3.1',
         nvrtc_distribution='nvidia-cuda-nvrtc',
         nvrtc_build='13.3.33',
@@ -3922,6 +3922,40 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
     frames=MappingProxyType({"obstacle_heat": 0}),
 ),)
 
+# The opt-in obstacle diffusion closure (kernels/obstacle_diffusion.cu, which
+# composes smag2d.cu), production loader, default and strict
+# (GPUWM_WRF_EXACT=1) numerics, read 2026-12-31 on aero's RTX 3070 Laptop
+# with get_kernel + kernel_local_size_bytes: obstacle_zero_faces 0 B,
+# wrf_smag_vd_s_walls 0 B.
+KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
+    replace(row, complete=False)
+    if "obstacle_diffusion" not in row.frames else row
+    for row in KERNEL_LOCAL_FRAME_RECORDINGS)
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="aero", device="NVIDIA GeForce RTX 3070 Laptop GPU",
+    compute_capability="86", nvrtc_build="13.4.92", platform_family="linux",
+    measured="2026-12-31", complete=False,
+    frames=MappingProxyType({"obstacle_diffusion": 0}),
+),)
+
+# The opt-in facet energy balance (kernels/obstacle_facets.cu, which
+# composes obstacle_heat.cu), production loader (no contraction), default
+# and strict (GPUWM_WRF_EXACT=1) numerics, read 2026-12-31 on aero's RTX
+# 3070 Laptop with get_kernel + kernel_local_size_bytes:
+# obstacle_facet_heat 0 B, obstacle_facet_step 0 B, obstacle_facet_rays 0 B,
+# obstacle_facet_sun 0 B; the hex mesh's obstacle_facet_heat_mesh,
+# obstacle_facet_rays_mesh and obstacle_facet_sun_mesh 0 B (2027-01-01).
+KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
+    replace(row, complete=False)
+    if "obstacle_facets" not in row.frames else row
+    for row in KERNEL_LOCAL_FRAME_RECORDINGS)
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="aero", device="NVIDIA GeForce RTX 3070 Laptop GPU",
+    compute_capability="86", nvrtc_build="13.4.92", platform_family="linux",
+    measured="2026-12-31", complete=False,
+    frames=MappingProxyType({"obstacle_facets": 0}),
+),)
+
 # The opt-in blowing-snow sublimation (kernels/blowing_snow.cu), production
 # loader, default and strict numerics, read 2026-12-17 on the RTX A6000 CUDA
 # host with kernel_local_size_bytes: blowing_snow_dery_yau 0 B.
@@ -4588,6 +4622,30 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
     compute_capability="86", nvrtc_build="13.4.92", platform_family="linux",
     measured="2026-12-28", complete=False,
     frames=MappingProxyType({"chem_bioemi": 0}),
+),)
+
+# MEGAN v2.04 biogenic emissions (chem_megan), production loader on an RTX 3070
+# Laptop GPU, sm_86 NVRTC 13.4.92, 2026-12-31: 144 B.  Attributes only.
+KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
+    replace(row, complete=False) if "chem_megan" not in row.frames else row
+    for row in KERNEL_LOCAL_FRAME_RECORDINGS)
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="rtx-3070-laptop-aero", device="NVIDIA GeForce RTX 3070 Laptop GPU",
+    compute_capability="86", nvrtc_build="13.4.92", platform_family="linux",
+    measured="2026-12-31", complete=False,
+    frames=MappingProxyType({"chem_megan": 144}),
+),)
+
+# IFS gravity-wave drag (ifs_gwd), the unit's own composed module (woof.core.ifs_gwd.kernel_source) on an
+# RTX 3070 Laptop GPU, sm_86 NVRTC 13.4.92, 2026-12-31: 1,712 B (ifs_gwdrag_wms_column; ifs_gwdrag_column 144 B).
+KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
+    replace(row, complete=False) if "ifs_gwd" not in row.frames else row
+    for row in KERNEL_LOCAL_FRAME_RECORDINGS)
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="rtx-3070-laptop-aero", device="NVIDIA GeForce RTX 3070 Laptop GPU",
+    compute_capability="86", nvrtc_build="13.4.92", platform_family="linux",
+    measured="2026-12-31", complete=False,
+    frames=MappingProxyType({"ifs_gwd": 1712}),
 ),)
 
 # MADE/SORGAM (chem_sorgam), production loader on the RTX A6000 workstation,

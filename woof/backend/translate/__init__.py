@@ -752,6 +752,8 @@ class _Rewriter:
         # passes it on, so a method analysed earlier returns references into it
         # (woof.ad's regional ColScalarPtr, built over a cell's own value)
         self.spaces.field_spaces.update(self._seeded_fields)
+        # ... and so is a plain struct's space-generic member read before the walk reaches its store
+        self.spaces.gfield_spaces.update(self._seeded_gfields)
         self.spaces.collect(top)
         self.spaces.run(self._kernel_cursors)
         self.eliminate_gotos()
@@ -759,6 +761,7 @@ class _Rewriter:
         self._register_globals(top)
         self.compute_implicit(top)
         self.slot_locals()
+        self.slot_arrays()
         for cursor in top:
             self.visit_top(cursor)
         self.emit_spaces()
@@ -1015,6 +1018,7 @@ class _Rewriter:
         self.generic_structs = set()
         self._reference_field_seed = {}
         self._seeded_fields = {}
+        self._seeded_gfields = {}
         # A field that names its space outright (``annotate("woof_space:...")``, _field_space) keeps it:
         # its struct is not made generic (GFL's Metal lowering moves every local a lane pointer can
         # reach into device memory, but the probe still sees the constructors' unbound parameters).
@@ -1023,9 +1027,13 @@ class _Rewriter:
         # a generic struct's field has that struct's space, one per instance (woof.ad's RevWide takes
         # the tape of a RevVar).  The probe runs again with the structs found so far generic, until
         # no new struct is found.
-        generic, probe = set(), None
+        # A plain struct's pointer field given device pointers and a function's local array (RRFS NSSL's
+        # fast-numerics `NsslArena la{scratch, ...}` beside the workspace arena): the array moves to its
+        # thread's device slot (slot_arrays), and the probe runs again.
+        generic, probe, slots, slots_ran = set(), None, set(), frozenset()
         while True:
             self.generic_structs = set(generic)
+            self._slot_arrays = frozenset(slots)
             self._probing_fields = True
             try:
                 attempt = self.spaces = SpaceAnalysis(self)
@@ -1039,19 +1047,39 @@ class _Rewriter:
             finally:
                 self._probing_fields = False
                 self.spaces = None
-            probe = attempt
-            found = {key[0] for key, spaces in probe.field_spaces.items() if len(spaces) > 1 and key not in named}
+            probe, slots_ran = attempt, frozenset(slots)
+            mixed = self._slottable_fields(probe, named)
+            found = {key[0] for key, spaces in probe.field_spaces.items()
+                     if len(spaces) > 1 and key not in named and key not in mixed}
             grown = self._generic_companions(top, generic | found)
-            if grown <= generic:
+            fresh = set().union(*mixed.values()) - slots
+            if grown <= generic and not fresh:
                 break
             generic = grown
+            slots |= fresh
+        self._slot_arrays = slots_ran
         self.generic_structs = set()
         self._seeded_fields = {key: set(spaces) for key, spaces in probe.field_spaces.items()
                                  if spaces in ({"constant"}, {"threadgroup"}, {"thread"})}
         # A reference member's binding is recorded where its constructor runs, which the real pass may
         # reach after a function that reads through the member: the probe's whole-unit record seeds it.
         self._reference_field_seed = {key: set(spaces) for key, spaces in probe.ref_field_spaces.items()}
+        self._seeded_gfields = {key: set(spaces) for key, spaces in probe.gfield_spaces.items()}
         return generic
+
+    @staticmethod
+    def _slottable_fields(probe, named) -> dict:
+        """field_key -> local arrays, for each pointer field of a struct that is not a class template (so
+        cannot carry a space parameter) given device pointers and thread pointers into function-local
+        arrays only: those arrays can live in device memory instead (slot_arrays)."""
+        from woof.backend.translate.spaces import DEVICE, THREAD
+        found = {}
+        for key, spaces in probe.field_spaces.items():
+            origins = probe.field_thread_arrays.get(key, set())
+            if spaces == {DEVICE, THREAD} and key not in named and probe._class_template(key[0]) is None \
+                    and origins and None not in origins:
+                found[key] = set(origins)
+        return found
 
     def _space_named_fields(self, top) -> set:
         """field_key of every pointer field annotated with an explicit address space."""
@@ -1159,6 +1187,9 @@ class _Rewriter:
             init = None
             if self._has_initialiser(cursor):
                 init = self._initial_words(cursor)
+                if init is None and self._null_pointer_initialiser(cursor):
+                    # `__device__ float* p = nullptr;` (RRFS NSSL's fast bindings): a zero word
+                    init = bytes(int(cursor.type.get_size()))
                 if init is None:
                     self.refuse(cursor, f"mutable program-scope variable {cursor.spelling!r} with an "
                                         "initialiser that is not a list of literals")
@@ -1206,6 +1237,15 @@ class _Rewriter:
                    and not (c.kind.name == "INTEGER_LITERAL" and cursor.type.get_canonical().kind.name ==
                             "CONSTANTARRAY")
                    for c in cursor.get_children()) and any(t.spelling == "=" for t in cursor.get_tokens())
+
+    def _null_pointer_initialiser(self, cursor) -> bool:
+        """A pointer global initialised with ``nullptr``, ``NULL`` or ``0``."""
+        from woof.backend.translate.spaces import _indirection, _null_literal
+        if _indirection(cursor.type) != "ptr":
+            return False
+        init = [c for c in cursor.get_children()
+                if c.kind.name not in ("TYPE_REF", "ANNOTATE_ATTR", "NAMESPACE_REF", "TEMPLATE_REF")]
+        return bool(init) and _null_literal(init[-1])
 
     def _initial_words(self, cursor):
         """A mutable global's initialiser as its buffer's bytes: every
@@ -2408,6 +2448,76 @@ class _Rewriter:
                                   f"{param} + {thread} * {per_thread}UL + {at}UL);"
                                   f" {d.spelling} = {init};")
 
+    def slot_arrays(self):
+        """Each function-local array a device pointer field is also given (_slottable_fields: RRFS NSSL's
+        fast `alignas(16) unsigned char scratch[N]; NsslArena la{scratch, ...}`, swapped in for the
+        column's workspace arena) lives in its thread's slot of a per-thread device buffer, one per
+        function, as slot_locals places a kernel's slotted objects: the declaration stays (unused) under
+        another name, and the name becomes a ``device`` reference to the slot's array.  The function and
+        every function reaching it take the buffer and the thread builtins.  CUDA's text is unchanged."""
+        usrs = getattr(self, "_slot_arrays", frozenset())
+        if not usrs:
+            return
+        K = self.ci.CursorKind
+        decls = {}
+        for n in self.tu.cursor.walk_preorder():
+            if n.kind == K.VAR_DECL and n.get_usr() in usrs and self.main_file(n) and n.get_usr() not in decls:
+                decls[n.get_usr()] = n
+        by_function = {}
+        for d in sorted(decls.values(), key=lambda d: d.location.offset):
+            by_function.setdefault(d.semantic_parent.get_usr(), []).append(d)
+        callers = {}
+        for caller, callees in getattr(self, "_implicit_calls", {}).items():
+            for c in callees:
+                callers.setdefault(c, set()).add(caller)
+        thread = ("((((ulong)__woof_bid.z * __woof_gdim.y + __woof_bid.y) * __woof_gdim.x + __woof_bid.x)"
+                  " * ((ulong)__woof_bdim.x * __woof_bdim.y * __woof_bdim.z)"
+                  " + ((ulong)__woof_tid.z * __woof_bdim.y + __woof_tid.y) * __woof_bdim.x + __woof_tid.x)")
+        for fusr, arrays in by_function.items():
+            offset, placed = 0, []
+            for d in arrays:
+                t = d.type.get_canonical()
+                if t.kind.name != "CONSTANTARRAY" or t.element_type.get_canonical().kind.name == "CONSTANTARRAY":
+                    self.refuse(d, f"slotted local array {d.spelling!r} is not one-dimensional")
+                if any(c.kind == K.INIT_LIST_EXPR for c in d.get_children()) or any(
+                        tok.spelling == "=" for tok in d.get_tokens()):
+                    self.refuse(d, f"slotted local array {d.spelling!r} has an initialiser")
+                size = int(t.get_size())
+                offset = (offset + self.SLOT_ALIGN - 1) // self.SLOT_ALIGN * self.SLOT_ALIGN
+                placed.append((d, offset, t))
+                offset += size
+            per_thread = (offset + self.SLOT_ALIGN - 1) // self.SLOT_ALIGN * self.SLOT_ALIGN
+            synth = f"woof-array-slots:{fusr}"
+            index = len(self.module_globals)
+            param = f"__woof_g_{index}"
+            self.module_globals[synth] = {
+                "name": f"__woof_aslots_{arrays[0].semantic_parent.spelling}_{index}", "elem": "uchar", "dims": [],
+                "space": "device", "nbytes": per_thread, "param": param, "ctype": "unsigned char", "init": None,
+                "cell": None, "per_thread": per_thread}
+            key = f"g:{index}"
+            self._global_keys[synth] = key
+            reach, work = set(), [fusr]
+            while work:
+                u = work.pop()
+                if u not in reach:
+                    reach.add(u)
+                    work.extend(callers.get(u, ()))
+            for u in reach:
+                self._implicit_needs.setdefault(u, set()).update((key, "builtins"))
+            for d, at, t in placed:
+                stmt_end = self._statement_end(d)
+                name_at = d.location.offset
+                if self.data[stmt_end - 1:stmt_end] != b";" or d.location.file is None \
+                        or d.location.file.name != "unit.cpp" \
+                        or self.data[name_at:name_at + len(d.spelling)] != d.spelling.encode():
+                    self.refuse(d, f"slotted local array {d.spelling!r}: not a plain declaration statement")
+                elem = self._spell_type(t.element_type, drop_const=False)
+                count = t.element_count
+                self.edits.replace(name_at, name_at + len(d.spelling), f"__woof_slot_unused_{d.spelling}")
+                self.edits.insert(stmt_end,
+                                  f" device {elem} (&{d.spelling})[{count}] = *reinterpret_cast<device {elem} (*)"
+                                  f"[{count}]>({param} + {thread} * {per_thread}UL + {at}UL);")
+
     def _slot_constructible(self, name):
         """A slotted object is built in thread memory and copied into its slot,
         so its struct must not keep its own address from the constructor (the
@@ -2534,6 +2644,7 @@ class _Rewriter:
                     hoisted[key] = (node, usr)
                     uses.add(key)
             own[usr], calls[usr] = uses, callees
+        self._implicit_calls = calls
         needs = {u: set(v) for u, v in own.items()}
         changed = True
         while changed:
@@ -3704,7 +3815,14 @@ class _Rewriter:
                                # the PNNL opt-in's MOSAIC box and column (about 15k lines of binary64 each):
                                # fully inlined, Metal's compiler service dropped the connection
                                # (XPC_ERROR_CONNECTION_INTERRUPTED) after over an hour
-                               "wrfchem_pnnl_mosaic_box": "size", "wrfchem_pnnl_mosaic_column": "size"}
+                               "wrfchem_pnnl_mosaic_box": "size", "wrfchem_pnnl_mosaic_column": "size",
+                               # Noah-MP's runoff split (every option column in one kernel, as the selected
+                               # water unit was before it took one column per entry point): out of line it
+                               # builds in seconds and gives CUDA's words (tests/test_noahmp_runoff_split.py);
+                               # the whole unit fully inlined dropped the compiler service's connection
+                               "k_water_split": "size",
+                               "wrfchem_pnnl_mosaic_aerchem": "size", "wrfchem_pnnl_cbmz": "size",
+                               "wrfchem_pnnl_mosaic_cloudchem": "size"}
 
     #: Units (known by a kernel they define) whose source ``__noinline__``
     #: functions are inlined too.  FAST_SBM's tile kernel, with its 23
@@ -4117,6 +4235,36 @@ class _Rewriter:
                 alias = "__woof_sref" if mark.spelling == "&" else "__woof_sptr"
                 self.edits.insert(start, f"{alias}<", rank=-30_000)
                 self.edits.replace(mark.extent.start.offset, mark.extent.end.offset, ", __WS> ")
+        # a method called on an object in device (or constant) memory -- a member of a plain struct
+        # there (RRFS NSSL's fast `s.gmoi.present()` on the parameters): a copy qualified for that space
+        held = self.spaces.this_spaces if self.spaces is not None else {}
+        methods = [c for c in cursor.get_children() if c.kind in (K.CXX_METHOD, K.FUNCTION_TEMPLATE)]
+        wanted = {c.spelling: set(held.get(("generic", cursor.spelling, c.spelling), ())) for c in methods}
+        grown = True
+        while grown:            # ... and the methods such a copy calls on its own object (size() -> extent(d))
+            grown = False
+            for c in methods:
+                if not wanted.get(c.spelling) or not c.is_definition():
+                    continue
+                for n in c.walk_preorder():
+                    callee = next(iter(n.get_children()), None) if n.kind == K.CALL_EXPR else None
+                    if callee is None or callee.kind != K.MEMBER_REF_EXPR or list(callee.get_children()) \
+                            or callee.spelling not in wanted or wanted[c.spelling] <= wanted[callee.spelling]:
+                        continue
+                    wanted[callee.spelling] |= wanted[c.spelling]
+                    grown = True
+        for c in methods:
+            if not c.is_definition():
+                continue
+            qualified = sorted(wanted.get(c.spelling, ()))
+            if not qualified:
+                continue
+            at = self._method_qualifier_at(c)
+            if at is None:
+                self.refuse(c, f"cannot place an address-space qualifier on {c.spelling!r}")
+            start, end = self.span(c)
+            self.edits.region(start, end, lambda render, at=at, qualified=qualified: "\n".join(
+                [render([])] + [render([(at, -20_000, f" {space}")]) for space in qualified]))
         # S<...> inside the class: the same space (and a companion generic
         # struct named there: its data is this one's)
         names = set(getattr(self, "generic_structs", ())) | {cursor.spelling}
@@ -4294,24 +4442,26 @@ class _Rewriter:
             return
         info = self.spaces.functions.get(fn.get_usr())
         instances = sorted(self.spaces.instances.get(fn.get_usr()) or ()) if info is not None else []
-        if len(instances) > 1:
-            return              # a factory per space: not this rule's
-        env = {}
-        if info is not None and instances:
-            env = {parm.get_usr(): space for (_, parm, _), space in zip(info.slots, instances[0])}
-            # ... and its locals' (RRFS MYNN v6.1.1's mynn_col_view builds `MynnArray<float,1> v;
-            # v.data = ...; return v;`)
-            for usr, taken in self.spaces.inst_var_spaces.get((fn.get_usr(), instances[0]), {}).items():
-                if len(taken) == 1:
-                    env.setdefault(usr, next(iter(taken)))
         spaces = set()
-        for r in fn.walk_preorder():
-            kids = list(r.get_children())
-            if r.kind == K.RETURN_STMT and kids:
-                sp = self.spaces.gspace(kids[0], env)
-                if sp is None:
-                    return
-                spaces.add(sp)
+        # every instance's returns (a factory per space is not this rule's; instances that differ only
+        # in where their struct arguments live, RRFS NSSL's nssl_array(arena, ...) over the column's
+        # arena or a point's, return data in one space)
+        for instance in instances or [None]:
+            env = {}
+            if instance is not None:
+                env = {parm.get_usr(): space for (_, parm, _), space in zip(info.slots, instance)}
+                # ... and its locals' (RRFS MYNN v6.1.1's mynn_col_view builds `MynnArray<float,1> v;
+                # v.data = ...; return v;`)
+                for usr, taken in self.spaces.inst_var_spaces.get((fn.get_usr(), instance), {}).items():
+                    if len(taken) == 1:
+                        env.setdefault(usr, next(iter(taken)))
+            for r in fn.walk_preorder():
+                kids = list(r.get_children())
+                if r.kind == K.RETURN_STMT and kids:
+                    sp = self.spaces.gspace(kids[0], env)
+                    if sp is None:
+                        return
+                    spaces.add(sp)
         if len(spaces) != 1:
             return
         space = next(iter(spaces))
@@ -4567,6 +4717,22 @@ class _Rewriter:
                     seen.add(c.extent.start.offset)
                     space = self._field_space(c)
                     self.edits.insert(c.extent.start.offset, f"{space} ", rank=-20_000)
+            elif c.kind == K.FIELD_DECL and self.spaces is not None and self.spaces.generic_field(c) is not None:
+                # a space-generic member of a plain struct (RRFS NSSL's `NsslArray<int, 1> ido{};`
+                # in NsslState): its type names the space of the data stored in it -- once for the
+                # members one declaration names (`NsslArray<float, 3> dn, t0, t7;`)
+                at = self.generic_type_close(list(c.get_tokens()), self.spaces.generic_name(c.type))
+                if at is None:
+                    self.refuse(c, f"cannot place the address space of member {c.spelling!r}")
+                space = self.spaces.generic_field_space(c)
+                placed = self.__dict__.setdefault("_generic_member_sites", {})
+                if at in placed:
+                    if placed[at] != space:
+                        self.refuse(c, f"one declaration names members holding data in {placed[at]} and "
+                                       f"{space} memory")
+                else:
+                    placed[at] = space
+                    self.edits.insert(at, f", {self.SPACE_INDEX[space]}", rank=-20_000)
             elif c.kind == K.CXX_METHOD and self.spaces is not None and self.spaces.generic_name(c.result_type) \
                     and c.is_definition():
                 # a plain struct's method making a space-generic value (MPAS Thompson's
@@ -5116,6 +5282,8 @@ class _Rewriter:
                 self.fold_init_list(node)
             if kind == K.ARRAY_SUBSCRIPT_EXPR:
                 self.opaque_constant_index(node)
+            if kind == K.COMPOUND_STMT and d > 0:
+                self.forget_initialized_private_arrays(node)
             if kind == K.UNARY_OPERATOR and not self.retain and _is_float(node.type):
                 self.flushing_negation(node)
             if kind == K.CONDITIONAL_OPERATOR and _is_float(node.type):
@@ -5220,6 +5388,19 @@ class _Rewriter:
         arguments have: it becomes ``auto`` (a generic lambda).  Overload
         resolution is unchanged -- a lambda has one call operator."""
         for parm in node.get_children():
+            if parm.kind.name == "PARM_DECL" and self.spaces is not None and self.spaces.generic_name(parm.type):
+                # a space-generic struct (RRFS NSSL's fast `[&](NsslArray<float, 3>& t)`): its type, space
+                # argument and all, is the argument's
+                toks = list(parm.get_tokens())
+                name = next((t for t in toks if t.spelling == parm.spelling), None)
+                if name is None or not toks:
+                    self.refuse(parm, f"cannot find the type of lambda parameter {parm.spelling!r}")
+                ref = _indirection_kind(parm.type) == "ref"
+                const = "const " if any(t.spelling == "const" for t in toks if t.extent.end.offset
+                                        <= name.extent.start.offset) else ""
+                self.edits.replace(toks[0].extent.start.offset, name.extent.start.offset,
+                                   f"thread {const}auto& " if ref else f"{const}auto ")
+                continue
             if parm.kind.name == "PARM_DECL" and _indirection_kind(parm.type) == "ref":
                 # `[&](int j, float& out)`: the caller's locals (EEPS's row
                 # and interface lambdas write their results through them)
@@ -5679,6 +5860,42 @@ class _Rewriter:
         if s < e:
             self.edits.wrap(s, e, "__woof_opaque_index(", ")", 0)
 
+    def forget_initialized_private_arrays(self, block):
+        """``T a[N] = {...};`` in a function body, ``a`` more than 32 elements: ``__woof_forget(a);`` after the
+        declaration.  Apple's shader compiler (macOS 26.5, M3 Max) read such an array as its initial value
+        although a loop had stored to it since: CAM shortwave's out-of-line cldovrlap_ (``logical
+        cld_layer__[36] = {}`` filled from binary64 comparisons, then read by loops of constant trip count)
+        found no clear layer between ice and liquid cloud, and the column lost its second overlap region
+        (tests/test_metal_private_array_initializer.py).  A byte read and stored back at indices the compiler
+        cannot know leaves it no initial value to read; the array's words do not change.  As in
+        opaque_constant_index, 32 elements or fewer read right."""
+        K = self.ci.CursorKind
+        for stmt in block.get_children():
+            if stmt.kind != K.DECL_STMT or not self.main_file(stmt):
+                continue
+            names = []
+            for d in stmt.get_children():
+                if d.kind != K.VAR_DECL or d.storage_class == self.ci.StorageClass.STATIC:
+                    continue
+                if any(c.kind == K.ANNOTATE_ATTR for c in d.get_children()):
+                    continue          # __shared__ (threadgroup) or another marked array
+                if not any(c.kind in (K.INIT_LIST_EXPR, K.STRING_LITERAL) for c in d.get_children()):
+                    continue
+                t, count = d.type.get_canonical(), 1
+                if t.kind.name != "CONSTANTARRAY":
+                    continue
+                while t.kind.name == "CONSTANTARRAY":
+                    count *= t.element_count
+                    t = t.element_type.get_canonical()
+                if count > self.PRIVATE_ARRAY_CONSTANT_INDEX_LIMIT and not t.is_const_qualified():
+                    names.append(self._renamed(d.spelling))
+            if not names:
+                continue
+            toks = list(stmt.get_tokens())
+            if not toks or toks[-1].spelling != ";":
+                continue
+            self.edits.insert(toks[-1].extent.end.offset, "".join(f" __woof_forget({n});" for n in names))
+
     def qualify_namespace_call(self, node):
         """An unqualified call to a namespace's function, in an f32s unit:
         ``N::f(...)``.  f32s is a class at global scope, so argument-dependent
@@ -5701,7 +5918,10 @@ class _Rewriter:
         start = toks[0].extent.start.offset
         if self.data[max(0, start - 2):start] == b"::":
             return
-        self.edits.insert(start, "::" + "::".join(reversed(scopes)) + "::", rank=-65_000)
+        # After a lone colon (the else arm of ``c ? 9 : f(s)``) a bare ``::``
+        # would lex as ``9 :: :N::f``; a space keeps the two tokens apart.
+        lead = " ::" if self.data[start - 1:start] == b":" else "::"
+        self.edits.insert(start, lead + "::".join(reversed(scopes)) + "::", rank=65_000)
 
     def fold_init_list(self, node):
         """Integer literals initialising binary64 elements or fields:
@@ -6316,6 +6536,9 @@ def flatten_inheritance(text: str, unit: str) -> str:
         return d
 
     bases = {}   # base definition usr -> base cursor
+    derived = {}  # derived definition usr -> its base's definition
+    own_fields = {}  # derived definition usr -> its own FIELD_DECLs
+    arguments = {}  # derived definition usr -> {base template parameter: argument}
     for d in tu.cursor.walk_preorder():
         if d.kind not in (K.STRUCT_DECL, K.CLASS_DECL, K.CLASS_TEMPLATE) or not main(d) or not d.is_definition():
             continue
@@ -6333,6 +6556,8 @@ def flatten_inheritance(text: str, unit: str) -> str:
             raise TranslationError(f"{unit}: line {d.location.line}: base of {d.spelling!r} is not in the unit")
         base_def = definition(base) or base
         bases[base_def.get_usr()] = base_def
+        derived[d.get_usr()] = base_def
+        own_fields[d.get_usr()] = [c for c in d.get_children() if c.kind == K.FIELD_DECL]
         # the base's members, its template parameters replaced by the arguments
         spec_tokens = [t.spelling for t in spec.get_tokens()]
         args = []
@@ -6353,6 +6578,7 @@ def flatten_inheritance(text: str, unit: str) -> str:
             args.append(" ".join(cur))
         params = [c.spelling for c in base_def.get_children()
                   if c.kind in (K.TEMPLATE_TYPE_PARAMETER, K.TEMPLATE_NON_TYPE_PARAMETER)]
+        arguments[d.get_usr()] = dict(zip(params, args))
         # members only: constructors and destructors are not inherited in C++
         # (copied, a base constructor would parse as a deduction guide)
         parts, seen_starts = [], set()
@@ -6454,6 +6680,7 @@ def flatten_inheritance(text: str, unit: str) -> str:
         edits.insert(brace.extent.end.offset, f"\n    /* members of {base_def.spelling} */ {members}\n", 0)
     if not bases:
         return text
+    _flatten_base_expressions(tu, data, edits, unit, derived, own_fields)
     # parameters bound to a base by reference become deduced template types
     counter = 0
     for fn in tu.cursor.walk_preorder():
@@ -6487,6 +6714,92 @@ def flatten_inheritance(text: str, unit: str) -> str:
             else:
                 edits.insert(fn.extent.start.offset, f"template <{head}> ", 0)
     return edits.apply()
+
+
+def _flatten_base_expressions(tu, data, edits, unit, derived, own_fields):
+    """The two expressions :func:`flatten_inheritance` leaves without a base: a
+    derived aggregate's braced base clause and a derived object copied into a
+    base (slicing).
+
+    ``D d{{}, a}`` -- the first clause initialises the base -- becomes
+    ``D d{.m = a}``, every clause designated by its member (the base's members
+    now lead D, in order), so a member the braces leave out still takes its
+    default member initialiser, which may read other members.
+    ``b = d`` and ``B b = d`` (a base's copy assignment or construction from a
+    derived lvalue) read D's leading members as the base:
+    ``*reinterpret_cast<const B*>(&(d))``, the words the derived-to-base copy
+    read.  (RRFS NSSL's ``NsslColumn column{{}, arena}`` and
+    ``*reinterpret_cast<NsslState*>(parameters) = column``.)"""
+    import clang.cindex as ci
+    K = ci.CursorKind
+
+    def src(c):
+        return data[c.extent.start.offset:c.extent.end.offset].decode()
+
+    def record(t):
+        decl = t.get_canonical().get_declaration()
+        if decl is None or decl.kind == K.NO_DECL_FOUND:
+            return None
+        return decl.get_definition() or decl
+
+    def usr(t):
+        decl = record(t)
+        return decl.get_usr() if decl is not None else None
+
+    def is_base_of(t, d_usr):
+        decl = record(t)
+        if decl is None:
+            return False
+        base = derived[d_usr]
+        template = getattr(decl, "specialized_template", None)
+        return decl.get_usr() == base.get_usr() or (template is not None and template.get_usr() == base.get_usr())
+
+    def designated(fields, given, line):
+        """``.member = clause`` for each given clause, refusing an elided brace."""
+        if len(given) > len(fields) or any(
+                f.type.get_canonical().kind.name in ("CONSTANTARRAY", "RECORD") and g.kind != K.INIT_LIST_EXPR
+                and usr(g.type) != usr(f.type) for f, g in zip(fields, given)):
+            raise TranslationError(f"{unit}: line {line}: a derived aggregate's initialiser elides braces; "
+                                   "spell each member's braces")
+        return [f".{f.spelling} = {src(g)}" for f, g in zip(fields, given)]
+
+    for il in tu.cursor.walk_preorder():
+        if il.kind != K.INIT_LIST_EXPR or il.location.file is None or il.location.file.name != "unit.cpp":
+            continue
+        d_usr = usr(il.type)
+        if d_usr not in derived:
+            continue
+        kids = list(il.get_children())
+        if not kids or not is_base_of(kids[0].type, d_usr):
+            continue                      # no clause, or the base's braces elided: positional already
+        clause = kids[0]
+        if clause.kind != K.INIT_LIST_EXPR:
+            raise TranslationError(f"{unit}: line {clause.location.line}: a derived aggregate's base is "
+                                   "initialised from an object; the translator flattens only a braced base clause")
+        line = il.location.line
+        base_fields = [m for m in derived[d_usr].get_children() if m.kind == K.FIELD_DECL]
+        clauses = (designated(base_fields, list(clause.get_children()), line)
+                   + designated(own_fields[d_usr], kids[1:], line))
+        edits.replace(il.extent.start.offset, il.extent.end.offset, "{" + ", ".join(clauses) + "}")
+
+    for call in tu.cursor.walk_preorder():
+        if call.kind != K.CALL_EXPR or call.location.file is None or call.location.file.name != "unit.cpp":
+            continue
+        for cast in call.get_children():
+            inner = list(cast.get_children())
+            if cast.kind != K.UNEXPOSED_EXPR or len(inner) != 1:
+                continue
+            inner = inner[0]
+            d_usr = usr(inner.type)
+            if (d_usr not in derived or not is_base_of(cast.type, d_usr)
+                    or (inner.extent.start.offset, inner.extent.end.offset)
+                    != (cast.extent.start.offset, cast.extent.end.offset)):
+                continue
+            name = cast.type.get_canonical().spelling.removeprefix("const ")
+            if call.spelling not in ("operator=", record(cast.type).spelling):
+                continue                  # a base reference parameter: deduced below
+            edits.replace(inner.extent.start.offset, inner.extent.end.offset,
+                          f"(*reinterpret_cast<const {name}*>(&({src(inner)})))")
 
 
 #: Environment override for the translation cache directory ("off": none).

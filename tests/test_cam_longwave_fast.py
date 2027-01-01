@@ -88,11 +88,14 @@ def test_a_plain_run_has_the_strict_runs_longwave(tmp_path):
     root = Path(os.environ.get("WOOF_CAM_TABLE_ROOT", Path.home() / ".woof/tables/cam3"))
     if not (root / "CAM_ABS_DATA").is_file():
         pytest.skip("the CAM tables are not on this machine")
+    from woof import backend
+    # A cold Metal build of the strict absorption unit alone takes about 15 minutes (Apple's compiler).
+    timeout = 3600 if backend.active() == "mlx" else 900
     seen = {}
     for mode in ("fast", "strict"):
         env = {k: v for k, v in os.environ.items() if k not in ("GPUWM_NUMERICS", "GPUWM_WRF_EXACT")}
         env.update(GPUWM_NUMERICS=mode, PYTHONPATH=os.pathsep.join([str(ROOT), env.get("PYTHONPATH", "")]))
-        done = subprocess.run([sys.executable, "-c", CHILD, str(tmp_path / f"{mode}.npz")], env=env, cwd=ROOT, capture_output=True, text=True, timeout=900)
+        done = subprocess.run([sys.executable, "-c", CHILD, str(tmp_path / f"{mode}.npz")], env=env, cwd=ROOT, capture_output=True, text=True, timeout=timeout)
         assert done.returncode == 0, done.stderr[-2000:]
         seen[mode] = np.load(tmp_path / f"{mode}.npz")
     apart = {k: float(np.abs(seen["fast"][k].astype(float) - seen["strict"][k]).max()) for k in ("glw", "clear", "olr", "heating")}

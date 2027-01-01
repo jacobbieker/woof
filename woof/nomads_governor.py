@@ -285,14 +285,33 @@ def _lock_is_stale(lock: Path) -> bool:
         return False
     if age_ms > LOCK_STALE_AFTER_MS:
         return True
+    # A recorded process that is gone frees the sentinel at once.  This
+    # asked /proc, which macOS does not have: there every sentinel read as
+    # left by a gone process and was taken from its live holder.
     if os.name != "nt":
         try:
             recorded = lock.read_text(encoding="utf-8").split()
         except OSError:
             return False
         if recorded and recorded[0].isdigit():
-            if not Path("/proc").joinpath(recorded[0]).exists():
+            if _process_is_gone(int(recorded[0])):
                 return True
+    return False
+
+
+def _process_is_gone(pid: int) -> bool:
+    """Is there no process ``pid``?  As the Rust client asks: signal 0."""
+
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except OverflowError:
+        return True                      # no process can have this pid
+    except OSError:
+        return False                     # EPERM: another account's, alive
     return False
 
 

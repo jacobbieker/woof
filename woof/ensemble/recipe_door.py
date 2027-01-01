@@ -848,6 +848,11 @@ def member_configuration(raw, config, wps, recipe, member, directory, *, origina
         from woof.companion_domains import candidate_wps_text
         namelist.write_text(candidate_wps_text(changed, original, experiment, target,
                                                original_wps=Path(wps)), encoding="utf-8")
+    for domain in getattr(experiment, "domains", ()):
+        if str(getattr(domain.run, "ifs_spp", "") or ""):
+            raise RecipeRefusal(
+                "ifs_spp in an ensemble: its members would share one pattern (ifs_spp_seed) and its spread is not "
+                "calibrated yet; run it in single forecasts, or leave it out of the ensemble")
     return target, namelist, experiment
 
 

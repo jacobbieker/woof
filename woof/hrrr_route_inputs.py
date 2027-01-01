@@ -1808,6 +1808,16 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
         "woof/core/inflow_perturbation.py build_inflow_perturbation"),
     "inflow_perturbation_faces": (
         "woof/core/inflow_perturbation.py build_inflow_perturbation"),
+    "box_perturbation": "woof/core/box_perturbation.py build_box_perturbation, per child by the NestCoupler",
+    "box_perturbation_seed": "woof/core/box_perturbation.py build_box_perturbation, per child by the NestCoupler",
+    "box_perturbation_faces": "woof/core/box_perturbation.py build_box_perturbation, per child by the NestCoupler",
+    "box_perturbation_layers": "woof/core/box_perturbation.py build_box_perturbation, per child by the NestCoupler",
+    "box_perturbation_offset": "woof/core/box_perturbation.py build_box_perturbation, per child by the NestCoupler",
+    "box_perturbation_box_cells": "woof/core/box_perturbation.py build_box_perturbation, per child by the NestCoupler",
+    "box_perturbation_depth": "woof/core/box_perturbation.py build_box_perturbation, per child by the NestCoupler",
+    "box_perturbation_richardson": "woof/core/box_perturbation.py build_box_perturbation, per child by the NestCoupler",
+    "box_perturbation_theta_ref": "woof/core/box_perturbation.py build_box_perturbation, per child by the NestCoupler",
+    "box_perturbation_intensity": "woof/core/box_perturbation.py build_box_perturbation, per child by the NestCoupler",
     "sase_moist_n2": "woof/core/sase.py, the SASE closure",
     "sase_stable_dissipation": "woof/core/sase.py, the SASE closure",
     "sase_additive_dissipation": "woof/core/sase.py, the SASE closure",
@@ -1901,6 +1911,7 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
     "bioemi_ket_added_once": "woof/core/chem_bioemi.py, the biogenic ket add",
     "thompson_warm_rime_to_rain": "woof/core/thompson.py, Thompson warm riming",
     "kf_convective_snow_ratio": "woof/core/kf.py and woof/core/physics.py, KF snow ratio for Noah",
+    "shinhong_bep_rural_drag": "woof/core/shinhong.py and woof/core/physics.py, Shin-Hong first-level drag under BEP",
     "noahmp_dvic_defined_start": "woof/core/physics.py, Noah-MP dynamic VIC runoff (opt_run = 8)",
     "noahmp_dvic_capacity_base_floor": "woof/core/physics.py, Noah-MP dynamic VIC runoff (opt_run = 8)",
     "noahmp_dvic_i0_moisture_floor": "woof/core/physics.py, Noah-MP dynamic VIC runoff (opt_run = 8)",
@@ -2053,6 +2064,23 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
         "woof/core/obstacles.py build_heat_cells, the facade temperature"),
     "obstacle_roof_temperature": (
         "woof/core/obstacles.py build_heat_cells, the roof temperature"),
+    "obstacle_diffusion_opt": (
+        "woof/core/obstacle_diffusion.py, the closed sub-grid scalar faces"),
+    "nest_loglaw_fill": (
+        "woof/core/nest_vertical.py LogLawShare, the nest-edge log-law share"),
+    "nest_loglaw_z0": (
+        "woof/core/nest_vertical.py LogLawShare, the share's roughness"),
+    # The one-map urban scale rule, read at urban init (woof.core.urban_scale).
+    "urban_scale_opt": (
+        "woof/core/urban_scale.py clear_canopy, the per-domain rule"),
+    "urban_scale_dx_m": (
+        "woof/config.py _validate_urban_scale, the rule's threshold"),
+    "obstacle_indoor_temperature": (
+        "woof/core/obstacle_facets.py, the indoor air behind the facets"),
+    "obstacle_wall_material": (
+        "woof/core/obstacle_facets.py MATERIALS, the facades' material"),
+    "obstacle_roof_material": (
+        "woof/core/obstacle_facets.py MATERIALS, the roofs' material"),
     # THE GRIDDED URBAN MORPHOLOGY (woof's urban_param_file; WRF reads
     # URB_PARAM out of met_em, which the route's namelist pair cannot name).
     # Preparation reads no morphology: the physics init loads the file the

@@ -412,9 +412,11 @@ out; `woof domain` and the physics profiles write values of their own.
 | `fire_diurnal_profile` | "solar" | [FORK.md](FORK.md) |
 | `bio_emiss_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `bioemdt` | 0 | [FORK.md](FORK.md) |
+| `bio_emiss_input` | empty | [FORK.md](FORK.md) |
 | `conv_tr_wetscav` | 1 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `conv_tr_aqchem` | 1 | [FORK.md](FORK.md) |
 | `dust_schme` | 2 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `n2o5_hetchem` | 0 | [chem-coupled-aerosol-roadmap.md](../chem-coupled-aerosol-roadmap.md) |
 | `tc_flux_curve` | "off" | [CONFIGURATION.md](CONFIGURATION.md) |
 | `tc_spray` | "off" | [CONFIGURATION.md](CONFIGURATION.md) |
 | `tc_spray_partition` | 1 | [CONFIGURATION.md](CONFIGURATION.md) |
@@ -991,3 +993,27 @@ out; `woof domain` and the physics profiles write values of their own.
 | `gf_thin_layer_downdraft` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `temf_calm_exchange_floor` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `morrison_aero_vapour_limit` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `eclipse_dims_every_shortwave` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `kf_convective_snow_ratio` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_diffusion_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `nest_loglaw_fill` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `nest_loglaw_z0` | 0.1 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation` | "off" | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_seed` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_faces` | "all" | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_layers` | (3,) | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_offset` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_box_cells` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_depth` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_richardson` | 0.042 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_theta_ref` | 300 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_intensity` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `urban_scale_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `urban_scale_dx_m` | 500 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `shinhong_bep_rural_drag` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_indoor_temperature` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_wall_material` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_roof_material` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `ifs_gwd` | 0 | 1 adds the IFS orographic and non-orographic gravity-wave drag after the boundary layer (opt-in; not with `gwd_opt`). |
+| `ifs_spp` | empty | IFS SPP parameters to perturb (so far `HSDT`, with `ifs_gwd`); single forecasts only for now. |
+| `ifs_spp_seed` | 0 | Seed of the `ifs_spp` patterns. |

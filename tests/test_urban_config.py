@@ -67,7 +67,9 @@ def test_ruc_and_no_lsm_never_call_an_urban_model(all_models, option, lsm):
 
 
 @pytest.mark.parametrize("option", [2, 3])
-@pytest.mark.parametrize("pbl", [0, 5, 11, 900])
+# Shin-Hong (11) takes the BEP terms from WRF 4.8.0 on: admitted at its 4.8
+# generations (tests/test_shinhong480_bep_replay_gpu.py), refused at wrf_461.
+@pytest.mark.parametrize("pbl", [0, 5, 900])
 def test_bep_needs_a_pbl_that_takes_its_sources(all_models, option, pbl):
     with pytest.raises(ValueError, match="PBL"):
         validate_urban_config(_cfg(sf_urban_physics=option,
@@ -76,7 +78,7 @@ def test_bep_needs_a_pbl_that_takes_its_sources(all_models, option, pbl):
 
 @pytest.mark.parametrize("option,lsm,pbl", [
     (1, 2, 1), (1, 4, 5), (1, 2, 11), (2, 2, 1), (2, 4, 2), (3, 2, 2),
-    (3, 4, 1)])
+    (3, 4, 1), (2, 2, 11), (3, 4, 11)])
 def test_the_admitted_pairings(all_models, option, lsm, pbl):
     validate_urban_config(_cfg(sf_urban_physics=option,
                                sf_surface_physics=lsm, bl_pbl_physics=pbl))

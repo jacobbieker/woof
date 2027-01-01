@@ -372,6 +372,98 @@ against 0.86, bias -7.8 against -8.2 m; 25 m: r 0.96 against 0.93, bias
 -0.7 against -0.8 m); for those with parts, the tops now follow the parts
 (25 m: r 0.84 against the tallest part, from 0.73).
 
+### The grey zone: one map, split building by building (`--split-resolved`)
+
+Between about 50 and 500 m a grid sees the large buildings whole and the
+small ones only as texture. Giving the whole product to both
+`obstacle_file` and `urban_param_file` would count every building twice:
+its drag and heat in the obstacles and again in the canopy scheme.
+`--split-resolved N` (opt-in) splits one product in two, building by
+building:
+
+```bash
+woof buildings --namelist namelist.wps --domain 3 --split-resolved 2 \
+    --output d03_resolved.nc --subgrid-output d03_subgrid.nc
+```
+
+- A building is a block of building pixels joined edge to edge. A
+  terrace or a courtyard block is therefore one building, and every wall
+  belongs to exactly one building. Pixels that touch only at a corner
+  share no wall and are two buildings.
+- A building is resolved when the square root of its plan area is at least
+  `N` grid spacings (`sqrt(dx dy)`). Resolved buildings go to `--output`
+  (name it in `obstacle_file`). The rest go to `--subgrid-output`, whose
+  `URB_PARAM` the urban scheme reads (name it in `urban_param_file`).
+- Each building pixel goes to one product only. Open ground stays open in
+  both, and unknown pixels stay unknown in both. So both products sample
+  the same ground, and every sum the product takes adds up: resolved plus
+  sub-grid is the whole. This covers plan area, wall area, frontal area
+  in the four directions, and building volume by height bin.
+- Both receipts carry the split (`urban_split`: the threshold, building
+  counts, a shared `pair` id, and each file's `role`). They also carry the
+  drag and heat budget, for each term: the whole, the resolved and
+  sub-grid parts, the resolved share, and the closure for the domain and
+  for the worst cell. Frontal area is the drag term that both schemes
+  read. Plan area, wall area and volume are the surfaces that exchange
+  heat and the mass that stores it. If the budget does not close to
+  1e-5, the split is refused.
+- The limits are the single products, word for word. With nothing
+  resolved (a large `N`), the sub-grid product's planes and `URB_PARAM`
+  are the unsplit product's, and the obstacle product holds no building.
+  With everything resolved (`N = 0`), the reverse holds.
+- WRF-route domains only. `--hex-mesh` refuses the split.
+
+Drag across a grid ladder (`tests/test_building_split.py`): an idealised
+3 km city of 100 detached buildings, 8 to 250 m across, split at `N = 2`.
+The domain's frontal area is the same 262,057 m2 at every spacing from
+50 to 500 m, and it closes exactly (0 in every term and every cell).
+Only the share moves, and it falls steadily as the grid coarsens. The
+resolved share of frontal area is 0.70 at 50 m (32 buildings) and 0.39
+at 100 m (13). From 150 m on it is 0: no building there is 300 m across.
+
+A column whose buildings are all resolved has no sub-grid building left
+(`HGT_URB2D = 0`). On an urban land-use column, `urban_var_init` would then
+fall back to the URBPARM table morphology, and the table's buildings would
+sit on top of the resolved ones. `urban_scale_opt = 2` (below) runs the
+pair without that fallback.
+
+### One scheme per column (`urban_scale_opt`)
+
+`urban_scale_opt` (per domain, opt-in, needs `sf_urban_physics = 1`, `2`
+or `3`) makes each column's buildings the business of one scheme
+(`woof/core/urban_scale.py`):
+
+- `urban_scale_opt = 1` is the per-domain rule.
+  - A domain whose larger spacing is above `urban_scale_dx_m` (default and
+    maximum 500 m) runs the canopy scheme alone on `urban_param_file`, and
+    obstacles are refused there.
+  - A domain at or below the threshold runs the obstacles alone on
+    `obstacle_file`, and `urban_param_file` is refused there. The canopy
+    scheme still runs tree-wide, but it gets `FRC_URB2D = 0` on every
+    column where the obstacle product has a building, so the column is
+    the natural surface under resolved buildings.
+- `urban_scale_opt = 2` runs one split's two halves on one domain: the
+  resolved product in `obstacle_file` and the sub-grid product in
+  `urban_param_file`. The receipts' pair ids and roles must match. A
+  column whose buildings are all resolved gets `FRC_URB2D = 0`. A column
+  with any sub-grid building keeps its urban fraction and its sub-grid
+  morphology.
+
+The fractions are set once on the host when the urban model initialises,
+on CUDA and Metal alike. The canopy kernels are unchanged, since they
+already run nothing on a column with no urban fraction. Both limits are
+the single-scheme runs word for word (`tests/test_urban_scale.py`, 3
+physics steps). With nothing resolved, option 2 equals the canopy scheme
+alone on the unsplit product, and so does option 1 above its threshold.
+With everything resolved, option 2 equals option 1 below its threshold.
+Urban land-use columns where the product has no building keep WRF's table
+morphology in every case, as `urban_param_file` alone does.
+
+Limits. `sf_urban_physics` is a tree-wide key, so BEP and BEP+BEM (which
+need a PBL scheme) still cannot run on a tree whose LES nests have none.
+Under option 1, such a tree uses the single-layer UCM. The obstacles
+exchange heat only through `obstacle_heat_opt`.
+
 ## Resolved obstacles in the model (`obstacle_opt = 1`)
 
 On an LES or other high-resolution domain (grid spacing up to 500 m;
@@ -445,6 +537,48 @@ horseshoe shrinks to 0.25 H and the wake reattaches at 2.4 H. A real case
 runs a surface layer on the ground. Eight cells per H under-resolve the
 horseshoe; Martinuzzi and Tropea's 1.0 H is a channel flow at
 Re_H = 4e4.
+
+### Walls closed to sub-grid diffusion (`obstacle_diffusion_opt = 1`)
+
+The obstacles block momentum, so advection through a facade or roof stops
+with its wind. The LES closure's down-gradient fluxes do not know the
+walls, so by default theta, moisture, TKE and chem still diffuse between a
+solid cell and the air beside, above or below it. `obstacle_diffusion_opt
+= 1` (woof's own, default 0, per domain, with `obstacle_opt = 1` or `2`)
+closes those faces: every sub-grid scalar flux through a face of a solid
+cell is zero, horizontal and vertical.
+
+```toml
+[[domain]]
+obstacle_opt = 1
+obstacle_file = "buildings_d03.nc"
+obstacle_diffusion_opt = 1
+```
+
+It acts on the PBL-off LES closure (`diff_opt = 2`, `km_opt = 2` or `3`,
+`bl_pbl_physics = 0`), which other mixing refuses by name. The horizontal
+operator writes every face flux before it takes their divergence; the
+closed faces (a solid cell on either side) are zeroed in between. The
+vertical operator (`kernels/obstacle_diffusion.cu`, which composes
+`smag2d.cu`) takes a zero flux at every w face with a solid cell above or
+below. Solid cells are those of `obstacle_solid_fraction`, the same cells
+that block momentum. Every other face keeps the operator's own expression,
+so cells away from the walls, and a domain with no solid cell, step to the
+words of the option off. Not closed: the ground's surface fluxes, the
+sixth-order filter (`diff_6th_opt`) and advection through the porous
+faces' relaxed velocity.
+
+**Checks** (`tests/test_obstacle_diffusion.py`, CUDA and Metal): with the
+diffusivities held fixed, perturbing only the solid cells leaves every open
+cell's tendency word unchanged (it changes every one beside a wall without
+the closure); cells with no solid cell within two cells keep the unclosed
+words; a domain with no solid cell steps the words of the option off. In
+still air beside a building that starts 1 K warmer than the air (the
+street canyon, 50 steps of 0.1 s), the open air gains 245 K kg of theta
+without the closure and 223 K kg with it: the closure removes the
+diffusion share (about 9 %); the rest is the dynamics' (the unbalanced
+start's pressure adjustment and advection through the porous faces'
+relaxed wind), which it does not touch.
 
 ### Heat from the obstacles (`obstacle_heat_opt = 1`)
 
@@ -521,6 +655,147 @@ stay so. It is also still changing at 10 minutes. In 3-D
 (`run(heat=..., rows=20, noise=0.05, minutes=30, average_minutes=20)`: 40 m
 of street, a random start of 0.05 m/s) a heated windward wall no longer
 weakens the vortex; the table under the hex dycore below has the numbers.
+
+### Live surfaces: the facet energy balance (`obstacle_heat_opt = 2`)
+
+`obstacle_heat_opt = 2` (woof's own, WRF route, per domain) gives every
+heated surface of option 1 a live temperature. Each surface is a *facet*: a
+skin node and a slab of four equal layers behind it (five nodes, the last
+the inside surface).
+
+```toml
+[[domain]]
+obstacle_opt = 1
+obstacle_file = "buildings_d03.nc"
+obstacle_heat_opt = 2
+obstacle_wall_temperature = 293.0     # K, every facade's start
+obstacle_roof_temperature = 293.0     # K, every roof's start
+obstacle_indoor_temperature = 295.0   # K, the indoor air behind every facet
+obstacle_wall_material = "brick"      # default concrete
+obstacle_roof_material = "asphalt"    # default concrete
+```
+
+- **Materials** (`woof.core.obstacle_facets.MATERIALS`): concrete, brick,
+  stone, asphalt and wood, each with a slab thickness, conductivity,
+  volumetric heat capacity, albedo and emissivity (dry values from Oke 1987,
+  *Boundary Layer Climates*).
+- **Air side**: the Louis (1979) wall function. Roofs use BEP+BEM's
+  `flux_flat` with its stability functions over half the cell height, as
+  option 1 does. Facades use the same law, neutral (buoyancy acts along a
+  wall, not across it), over half the wall-normal spacing, with the wind
+  along the wall (v and w on an x facade, u and w on a y facade).
+- **Inside**: the inside surface exchanges heat with the indoor air through
+  ISO 6946's interior surface coefficients (1/0.13 W m-2 K-1 on walls,
+  1/0.10 on roofs).
+- **Conduction**: one backward-Euler step per model step, after the last RK
+  stage, from that stage's air-side flux. That is the flux the air took
+  over the whole step, so the heat the air gains is the heat the facets give
+  up. Each slab stores exactly the heat its two surfaces take (the rows of
+  its tridiagonal system telescope). The temperatures are float32 pairs,
+  because one step's increment is often far below one float32 word of
+  300 K.
+
+**Shortwave.** At every radiation call each facet absorbs
+
+`(1 - albedo) (DNI cos_i lit + SWDDIF F_sky + albedo_ground (SWDDIR + SWDDIF) F_ground)`
+
+with the radiation driver's direct and diffuse split (SWDDIR, SWDDIF: the
+Ruiz-Arias split for Dudhia and GSFC, which the option turns on, or the
+scheme's own beam), `DNI = SWDDIR / cos(zenith)`, the ground albedo of
+the facet's column, and the sun of WRF's solar geometry (declination and
+hour angle, as the radiation driver computes COSZEN) at the facet's own
+column, turned by the column's map rotation. `lit` is a ray marched towards
+the sun over the solid mask (steps of a quarter of the smallest spacing):
+the facet is lit when the ray climbs above the tallest building without
+entering a solid cell. `F_sky` and `F_ground` are each facet's view factors
+of the sky and the ground. They come from 512 equal-weight, cosine-weighted
+rays (16 rings by 32 azimuths) marched once at attach; the rest of the
+hemisphere is other walls. A periodic axis wraps rays. Beyond an open side
+the ground is taken flat and bare. A run without a shortwave scheme gives
+the facets no shortwave. A scheme that hands over sunlight but no split is
+refused by name at the first period. The shortwave is recomputed from the
+held fields and the call's time, so a resume needs no extra record.
+
+**Longwave.** Every step each facet receives
+
+`F_sky GLW + F_ground (eps_g sigma T_g^4 + (1 - eps_g) GLW)`
+
+from the radiation driver's GLW and the land surface's TSK and EMISS at its
+column, through the same view factors. It emits `eps sigma T_s^4` over the
+same share `F_sky + F_ground` of its hemisphere. The walls it sees are taken
+at its own temperature, so that exchange nets to zero. The emission is
+linearised implicitly in the step. A run without a longwave scheme gives
+the facets no longwave.
+
+The facets are checkpointed as records keyed by face, `(global mass-cell
+index) * 5 + slot` (slots x-, x+, y-, y+, roof), sorted by key, in the
+`facets/` namespace. The key names a face of the whole domain, not a rank's
+window, so records from any rank layout gather to the same bytes
+(`obstacle_facets.gather`). A resume installs them by key and refuses
+records of other faces.
+
+**Split grids** (`[devices] count > 1` slabs, streamed `[tiles]`): each
+window builds its facets with the domain's keys and marks the ones its
+interior owns. Their rays cross the whole domain: the window takes the
+domain's level heights from the domain geography (`setup/phb`, `setup/ht`)
+once and the domain's solid mask from the buildings product, so a window's
+facets see the shadows and sky the resident run's do. The sun is computed
+per column. A halo facet steps beside its owner and only heats halo air,
+which the exchange overwrites. A split checkpoint gathers the owned records
+by key into the resident file's `facets/` members and header. A split
+resume hands every window its faces, including the halo ones, from the same
+records.
+
+Exact mode refuses the option by name, because WRF has no resolved-building
+energy balance to match; correct mode runs it. The hex mesh refuses it by
+name (it takes options 0 and 1). Off, nothing is imported and runs are
+unchanged. Two kernels (`kernels/obstacle_facets.cu`, CUDA and Metal,
+rounding to nearest with no contraction) run one thread per heated cell and
+one per facet.
+
+**Checks** (`tests/test_obstacle_facets.py`, CUDA and Metal):
+
+- Four layers with 100 W m-2 into a 0.3 m concrete slab, insulated inside:
+  after 100 h the profile about its mean matches the analytic quasi-steady
+  profile `(Q D / k)(1/3 - x/D + x^2 / 2D^2)` and the mean warms at
+  `Q / (C D)`. Forty layers match the Fourier series of the transient at
+  5.6 h.
+- With every surface term on, each slab's change of heat content equals
+  `dt (q_surf + q_inside)` to a relative 1e-4.
+- The heated canyon (`obstacle_canyon.run_facets`, H/W = 1, the leeward
+  wall's facets started 10 K above the air, one minute, RTX 3070): wall
+  flux 52 W m-2 and skin cooling 0.04 K. The slabs' heat change matches
+  their surface fluxes to 5e-8, and the air's theta gain matches the
+  facets' heat to 0.988, as option 1's air side does.
+- View factors: an isolated block's roof sees only sky (1 exactly), and its
+  walls see sky 0.5 and ground 0.5 (exactly, by the up-down symmetric
+  ray set). A 2-D canyon wall at height z (H = W = 20 m) sees the sky
+  `0.5 (1 - a / sqrt(a^2 + W^2))` (a = H - z) and the floor
+  `0.5 (1 - z / sqrt(z^2 + W^2))`, both to 0.013.
+- Shadows: a 12 m cube in front of a 20 m block, under three suns (20-30
+  degrees high, 0 and +-20-25 degrees off the axis). Every facet whose
+  answer is clear by two ray steps (1,872 facet-suns) is lit exactly when
+  the exact ray-box intersection says so. The absorbed shortwave matches the
+  formula above.
+- The driver's sun (Edinburgh, 21 June, 16:05 UTC) lights the south- and
+  west-facing walls and not the others. It reads SWDDIR and SWDDIF once
+  per radiation period.
+- Longwave: an insulated brick slab with 350 W m-2 from a sky and ground
+  that fill 0.6 of its hemisphere settles at `(L / (sigma 0.6))^(1/4)` =
+  318.48 K, to 1e-5 K. Each facet's incoming longwave matches the formula
+  above, prescribed and from the driver's fields.
+- The canyon under sun and sky, with the shortwave and longwave above: the
+  slabs' heat change matches their surface fluxes to 1e-4.
+- Split equals one card (`tests/test_obstacle_facets_split.py`, under a
+  prescribed sun and sky): two and four slabs in threads mode, two slabs in
+  sequential mode, and four streamed tiles through one buffer. Every
+  carrier word is the resident run's, and the windows' owned facet records
+  gather to the resident records' bytes. A split checkpoint written half
+  way and resumed on two slabs continues to the resident words.
+- With no buildings the run steps to the words of the run without
+  obstacles. A checkpoint continues to the words of the unbroken run, the
+  facet records included, and records split over two column windows (each
+  holding the other's edge column) gather to the one-rank bytes.
 
 ### On the hex (MPAS) dycore
 
@@ -618,6 +893,54 @@ the heat the air gains (rtol 1e-5). Heat off, heat on with an empty
 product, and heat on with every surface at 0 K (none) step to the words of
 the momentum-only run, in fast, strict and wrf_exact numerics. A solid
 column gets one facade per neighbour per layer and one roof.
+
+**Facets** (`--obstacle-heat-opt 2`, with `--obstacle-indoor-temperature`,
+and optionally `--obstacle-wall-material` and `--obstacle-roof-material`)
+is the facet energy balance above on the hex mesh. Every surface of option
+1 becomes a facet with a skin and a four-layer slab (the WRF route's
+`obstacle_facet_step`), keyed `(k nCells + c) nslot + slot`. The
+temperatures option 1 holds are the slabs' start. The air side is the Louis
+law: neutral on facades over half `dcEdge`, with the cell's
+kinetic-energy wind, and `flux_flat` on roofs (`obstacle_facet_heat_mesh`,
+the same tendency as `obstacle_heat_mesh`). The dycore calls the heat every
+RK stage of each dynamics subcycle. After the subcycle's last stage the
+slabs step over the subcycle's step, with that stage's flux, so the air
+gains what the facets give up. Both routes (WOOF-physics and the MPAS
+suite) carry the facet records in their checkpoints (`obstacle_facets`,
+keyed by face) and restore them by key. A checkpoint with facets refuses a
+run without them, and the reverse. Exact mode refuses the option by name.
+On the WOOF-physics route the facets take the same shortwave and longwave
+as the WRF route's (`woof.hex.facet_radiation`):
+
+- Each facet gets a centre and a frame in the mesh's Cartesian frame, in
+  metres from a reference point on the sphere, so float32 keeps
+  millimetres. A facade sits at its edge's midpoint, facing from the solid
+  cell to the fluid one; a roof sits at its cell's centre, facing up.
+- A ray's column is the nearest cell centre, found by walking neighbours.
+  Its height is taken above the sphere, as `num / (sqrt(R^2 + num) + R)`,
+  exact at any radius.
+- View factors use the same 512 rays and are computed at attach. The sun
+  is WRF's solar geometry at each column, and SWDDIR, SWDDIF, ALBEDO, GLW,
+  TSK and EMISS come from the physics seam's `PhysicsDriver`, which a
+  `phase2_observers` hook hands over every step. The facets ask the driver
+  for the Ruiz-Arias split.
+- Checkpoints carry the shortwave held since the last radiation call
+  (`q_sw`).
+- The MPAS suite route's facets take no radiation: its radiation hands over
+  no direct/diffuse split. The partitioned executor refuses
+  `--obstacle-opt` as a whole.
+
+**Checks** (`tests/test_hex_facet_radiation.py`, CUDA and Metal, on the
+obstacle test sphere, R = 38 m):
+
+- Every view-factor ray and every sun ray the kernel marches reaches what
+  the same ray reaches when marched on the host in float64 with the exact
+  nearest cell. Two columns and three suns give agreement 1.0.
+- An isolated roof sees only sky.
+- The absorbed shortwave and the incoming longwave follow their formulas,
+  prescribed and from the seam driver's fields. The shortwave is held
+  within a radiation call.
+- Under sun and sky the slabs store what their surfaces take, to 7e-8.
 
 The hex canyon (`woof.verify.cases.hex_obstacles.run_canyon(heat=...)`,
 H/W = 1, 2.7 m cells, neutral) against the WRF route's, minutes 10 to 30.
@@ -1206,9 +1529,9 @@ database you share publicly must itself be under ODbL. The product's
 - Resolved obstacles (`obstacle_opt = 1`) act on momentum only unless
   `obstacle_heat_opt = 1` adds heat from fixed-temperature surfaces. Scalars are
   not masked: advection through a blocked face stops with its wind, but
-  sub-grid diffusion across a wall does not. `obstacle_opt = 2` keeps chem
-  rows out of the solid cells (see [CONFIGURATION.md](CONFIGURATION.md));
-  theta, moisture and TKE are still not masked. Buildings exchange no
+  sub-grid diffusion across a wall does not unless `obstacle_diffusion_opt
+  = 1` closes it (LES closure only). `obstacle_opt = 2` keeps chem rows out
+  of the solid cells (see [CONFIGURATION.md](CONFIGURATION.md)). Buildings exchange no
   moisture. Their surface temperatures are prescribed, with no wall layers,
   indoor air, radiation or shading.
 - Buildings in the specified or nested boundary ring of a domain, or

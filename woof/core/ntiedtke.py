@@ -373,6 +373,9 @@ NT_SEEDS = {
     "dz8w": "driver", "rho3d": "driver", "w": "driver", "qvften": "driver",
     "thften": "driver", "xland": "driver", "hfx": "driver", "qfx": "driver",
     "dx": "driver",
+    # IFS SPP factors (woof.ensemble.ifs_spp): the driver's per-column multipliers of ENTRORG, RPRCON and RTAU,
+    # ones when unperturbed (the workspace starts them at 1, so a caller that hands none runs unperturbed).
+    "spp_entrorg": "driver", "spp_rprcon": "driver", "spp_rtau": "driver",
     # post_run's reference state: the SAME driver arrays under the names
     # module_cu_ntiedtke.F gives them, so they are ALIASES and share one
     # storage. Classed "driver" until the pipeline was assembled, which
@@ -462,10 +465,12 @@ NT_LEVEL_F = (
 NT_LEVEL_I = (
     "culab", "klab",
 )
-#: 30 names
+#: The IFS SPP factor arrays (woof.ensemble.ifs_spp), label by name; 1 is unperturbed.
+NT_SPP_FACTORS = {"spp_entrorg": "ENTRORG", "spp_rprcon": "RPRCON", "spp_rtau": "RTAU"}
+#: 33 names
 NT_SURFACE_F = (
     "delt_out", "dx", "hfx", "pmfub", "prain", "pratec", "prfl", "prsfc", "pssfc", "qfx",
-    "raincv", "rn", "scale_fac", "scale_fac2", "upbl", "wbase", "wbase_o", "wup",
+    "raincv", "rn", "scale_fac", "scale_fac2", "spp_entrorg", "spp_rprcon", "spp_rtau", "upbl", "wbase", "wbase_o", "wup",
     "xland", "zcape", "zcape1", "zcape2", "zdhpbl", "zheat", "zmfub", "zmfub1", "zprecc",
     "ztau_o", "ztaubl", "ztauc",
 )
@@ -725,7 +730,7 @@ class NtWorkspace:
             for n in names:
                 if n in self._aliased:
                     continue
-                self._surface[n] = cp.zeros(self.ncol, dtype=dtype)
+                self._surface[n] = (cp.ones if n in NT_SPP_FACTORS else cp.zeros)(self.ncol, dtype=dtype)
 
         # cutypen's multi-slot scratch, and it is NOT small: twelve
         # level-sized arrays, an 11% addition to the whole workspace. It
@@ -898,7 +903,7 @@ NT_STAGE_SIGNATURE = {
     ),
     "ntiedtke_closure": (
         "ldcum", "ktype", "kcbot", "kctop", "kdpl", "loddraf", "lndj",
-        "wup", "zmfub", "zdhpbl", "scale_fac", "scale_fac2", "pgeoh",
+        "wup", "zmfub", "zdhpbl", "scale_fac", "scale_fac2", "spp_rtau", "pgeoh",
         "paph", "pap", "pgeo", "pten", "pqen", "ptenh", "pqenh", "ptu",
         "pqu", "plu", "pmfu", "ptd", "pqd", "ptte", "pqte", "pmfd", "pmfds",
         "pmfdq", "pdmfdp", "pmfdde_rate", "zheat", "zcape", "zcape1",
@@ -922,7 +927,7 @@ NT_STAGE_SIGNATURE = {
     ),
     "ntiedtke_cuascn": (
         "pten", "pqen", "pqsen", "pgeo", "pgeoh", "pap", "paph", "pverv",
-        "lndj", "kdpl", "wbase", "ptenh", "pqenh", "ptu", "pqu", "plu",
+        "lndj", "kdpl", "wbase", "spp_entrorg", "spp_rprcon", "ptenh", "pqenh", "ptu", "pqu", "plu",
         "pmfu", "pmfus", "pmfuq", "pmful", "plude", "pdmfup", "plglac",
         "pmfude_rate", "klab", "ldcum", "ktype", "kcbot", "kctop", "kctop0",
         "pmfub", "wup", "ncol", "klev", "ztmst", "llo3", "cp", "rd", "rv",
@@ -976,7 +981,7 @@ NT_STAGE_SIGNATURE = {
     ),
     "ntiedtke_cutypen": (
         "pqen", "ptenh", "pqenh", "pgeoh", "paph", "pgeo", "pqsen", "pap",
-        "pten", "hfx", "qfx", "cutu", "cuqu", "culu", "culab", "scr",
+        "pten", "hfx", "qfx", "spp_entrorg", "cutu", "cuqu", "culu", "culab", "scr",
         "scr_i", "ldcum_o", "ktype_o", "cubot_o", "cutop_o", "kdpl_o",
         "wbase_o", "ncol", "nz", "cp", "rd", "rv", "xlv", "xlf", "grav",
         "llo3_mask", "expect_tpb", "expect_nblocks", "geom_report", "order_report",
@@ -1572,6 +1577,13 @@ class NewTiedtke:
         self._driver = None
         return int(freed)
 
+    def _ones(self, shape):
+        import cupy as cp
+        held = getattr(self, "_spp_ones", None)
+        if held is None or held.shape != tuple(shape):
+            held = self._spp_ones = cp.ones(tuple(shape), dtype=DTYPE)
+        return held
+
     def _lane(self, name, nz, ny, nx):
         import cupy as cp
 
@@ -1676,6 +1688,11 @@ class NewTiedtke:
         driver_iface = {"p8w": p_int, "w": w}
         surface = {"xland": fields["xland"], "hfx": fields["hfx"],
                    "qfx": fields["qfx"]}
+        # ifs_spp's New Tiedtke labels (woof.ensemble.ifs_spp): this call's factors, else ones.
+        spp = getattr(getattr(self, "_driver", None), "ifs_spp_cumulus", None)
+        factors = spp.factors((ny, nx)) if spp is not None else {}
+        for name in NT_SPP_FACTORS:
+            surface[name] = factors.get(name, self._ones((ny, nx)))
 
         # Every output column is copied from post_run before it is returned.
         out_lev = {n: cp.empty((nz, ncol), dtype=DTYPE) for n in

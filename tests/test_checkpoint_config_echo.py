@@ -338,6 +338,29 @@ MOVED = {
                           {"obstacle_opt", "obstacle_file", "obstacle_heat_opt",
                            "obstacle_wall_temperature",
                            "obstacle_roof_temperature"}),
+    # The obstacle diffusion closure rides obstacle_opt = 1 (and its file).
+    "obstacle_diffusion_opt": (dict(obstacle_opt=1, obstacle_file="city.nc",
+                                    dx=5.0, dy=5.0, obstacle_diffusion_opt=1),
+                               {"obstacle_opt", "obstacle_file",
+                                "obstacle_diffusion_opt"}),
+    # The facet energy balance rides obstacle_opt = 1 (and its file) with
+    # its surface temperatures.
+    "obstacle_indoor_temperature": (
+        dict(obstacle_opt=1, obstacle_file="city.nc", dx=5.0, dy=5.0,
+             obstacle_heat_opt=2, obstacle_wall_temperature=300.0,
+             obstacle_roof_temperature=300.0,
+             obstacle_indoor_temperature=295.0,
+             obstacle_wall_material="brick"),
+        {"obstacle_opt", "obstacle_file", "obstacle_heat_opt",
+         "obstacle_wall_temperature", "obstacle_roof_temperature",
+         "obstacle_indoor_temperature", "obstacle_wall_material"}),
+    # The nest-edge log-law share, on a nested domain.
+    "nest_loglaw_fill": (dict(nested=True, nest_loglaw_fill=1,
+                              nest_loglaw_z0=0.5),
+                         {"nest_loglaw_fill", "nest_loglaw_z0",
+                          # what a nested domain echoes beside them
+                          "mu_relax_generation", "nest_accumulation_archive",
+                          "pd_adv_west_courant"}),
     # On, all three keys are echoed (the mode at its default too).
     "solar_tsi_opt": (dict(solar_tsi_opt=1, solar_tsi_source="tsi.csv"),
                       {"solar_tsi_opt", "solar_tsi_source", "solar_tsi_mode"}),
@@ -408,6 +431,14 @@ MOVED = {
 
 #: The keys an echo at every default leaves out.
 DEFAULT_OFF = frozenset({
+    # The LES-nest box perturbation: absent while off.
+    "box_perturbation", "box_perturbation_seed", "box_perturbation_faces",
+    "box_perturbation_layers", "box_perturbation_offset",
+    "box_perturbation_box_cells", "box_perturbation_depth",
+    "box_perturbation_richardson", "box_perturbation_theta_ref",
+    "box_perturbation_intensity",
+    # The IFS gravity-wave drag: absent while off.
+    "ifs_gwd",
     "mfshconv",  # Read only by the active QNSE (PBL=4) package.
     "use_theta_m",
     # Added port controls are absent while their scheme or forcing is off.
@@ -494,6 +525,14 @@ DEFAULT_OFF = frozenset({
     *__import__("woof.config", fromlist=["x"]).OBSTACLE_RUN_DEFAULTS,
     # The opt-in obstacle heat exchange, each absent at its default.
     *__import__("woof.config", fromlist=["x"]).OBSTACLE_HEAT_RUN_DEFAULTS,
+    # The opt-in obstacle diffusion closure, absent at its default.
+    *__import__("woof.config", fromlist=["x"]).OBSTACLE_DIFFUSION_RUN_DEFAULTS,
+    # The opt-in nest-edge log-law share, each absent at its default.
+    *__import__("woof.config", fromlist=["x"]).NEST_LOGLAW_RUN_DEFAULTS,
+    # The opt-in one-map urban scale rule, each absent at its default.
+    *__import__("woof.config", fromlist=["x"]).URBAN_SCALE_RUN_DEFAULTS,
+    # The opt-in facet energy balance's keys, each absent at its default.
+    *__import__("woof.config", fromlist=["x"]).OBSTACLE_FACET_RUN_DEFAULTS,
     # The opt-in TSI forcing (woof.spacewx), absent while off.
     "solar_tsi_opt", "solar_tsi_source", "solar_tsi_mode",
     # The opt-in ionosphere history (woof.spacewx), absent while off.
@@ -531,6 +570,9 @@ DEFAULT_OFF = frozenset({
     # KF's convective snow ratio for Noah (FQ27), absent while off or while
     # no KF-family scheme runs under Noah.
     "kf_convective_snow_ratio",
+    # Shin-Hong's rural drag under BEP (FQ44), absent while off or while
+    # Shin-Hong does not run under BEP/BEM.
+    "shinhong_bep_rural_drag",
     # The diffusion-metrics seam correction (FQ12), absent while off or
     # while no mixing package runs on a periodic axis under diff_opt 1, 2.
     "diff_metrics_seam_slope",
@@ -1200,6 +1242,9 @@ def test_the_digest_drops_what_the_echo_drops():
     "bl_mynn_version", "bl_mynn_gsd41_unsquared_qtke",
     "bl_mynn_cloud_tendency_form", "swint_opt", "aer_opt", "alb_sol",
     "obstacle_opt", "obstacle_relax_factor", "obstacle_heat_opt",
+    "obstacle_diffusion_opt",
+    "nest_loglaw_fill",
+    "obstacle_indoor_temperature",
 ))
 def test_inherited_default_off_fields_bind_both_restart_directions(field):
     """An old header may omit the default, never an active selector."""

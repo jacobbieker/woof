@@ -7,6 +7,102 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Anelastic LES leaf, stage 4 (research tier): a constant-Cd surface drag, and the dry CBL against the compressible
+  leaf (`woof.verify.cases.anelastic_cbl`). On the em_les-shaped case the anelastic zi is within 4.5% of the
+  compressible leaf's, peak var(w)/w*^2 within 10%, and mixed-layer theta within 0.01 K. CUDA and Metal.
+- Anelastic LES leaf, stage 3 (research tier): the Taylor-Green vortex and restarts.
+  - Taylor-Green holds its shape to 4e-7 and decays at the discrete viscous rate to 2e-6. Inviscid, its energy is
+    kept to 2e-6.
+  - Checkpoints (`save` / `load`) resume to the unbroken run's words and refuse other settings by name.
+  - A constant `viscosity` option is added for verification. CUDA and Metal.
+- Anelastic LES leaf, stage 2 (research tier): the dry Lipps-Hemler dynamics, `woof.core.anelastic.leaf`.
+  - RK3 with a projection every stage; flux-form 5th/3rd-order upwind advection; buoyancy; Smagorinsky-Lilly
+    mixing; a surface heat flux.
+  - It takes its own opt-in settings (`AnelasticConfig`), and exact mode refuses it by name.
+  - A warm bubble rises, holding the constraint at rounding and conserving its heat. CUDA and Metal.
+- Anelastic LES leaf (research tier, in progress): the pressure-Poisson solver `woof.core.anelastic.poisson`.
+  - It solves `div(rho0 grad pi)` on the periodic C-grid with a DFT in x and y and a tridiagonal solve in z.
+  - The projection leaves `div(rho0 u)` at rounding, and the solver is second order against an analytic solution.
+  - CUDA and Metal run the same array code. No run option uses it yet.
+- hex: the `--obstacle-heat-opt 2` facets take shortwave and longwave on the WOOF-physics route.
+  - Rays are marched over the Voronoi cells for obstacle shadows and for the sky and ground view factors.
+  - The sun is WRF's solar geometry per column. SWDDIR, SWDDIF, ALBEDO, GLW, TSK and EMISS come from the physics
+    seam's driver.
+  - The kernel's rays match a float64 host march everywhere on the test sphere.
+  - CUDA and Metal.
+- hex: `--obstacle-heat-opt 2` runs the facet energy balance on the Voronoi mesh (both routes; correct mode, exact
+  mode refuses it by name). Each heated surface gets a slab with a live temperature, the Louis wall function and
+  conduction to indoor air (`--obstacle-indoor-temperature`, `--obstacle-wall-material`, `--obstacle-roof-material`).
+  Facet records ride the checkpoints keyed by face. The air gains what the facets give up. Radiation on hex facets
+  follows. CUDA and Metal (`obstacle_facet_heat_mesh`).
+- IFS gravity-wave drag: new opt-in `ifs_gwd = 1` (default 0, WRF route) runs OpenIFS CY48R1.1's Lott-Miller
+  subgrid-orography drag and Warner-McIntyre-Scinocca non-orographic drag (woof.core.ifs_gwd, word for word against
+  OpenIFS) after the PBL scheme. Preparation adds the four IFS subgrid-orography fields from the 30" terrain. Not
+  with `gwd_opt`; no checkpoints with it on; the hex routes do not offer it yet. Off (the default) is byte-identical.
+- Resolved obstacles, `obstacle_heat_opt = 2`: the facet energy balance runs on split grids (`[devices]` slabs and
+  streamed tiles), no longer refused. Each window keys its facets as the domain does and marches their rays over the
+  whole domain's solid mask and heights. Split checkpoints gather the owned records by face and a split resume hands
+  them back. The sun is now evaluated per column. Split equals one card word for word, including across a split
+  checkpoint and resume. CUDA and Metal.
+- Resolved obstacles, `obstacle_heat_opt = 2`: the facets exchange longwave with the sky (GLW) and the ground (TSK,
+  EMISS) through their view factors, the emission linearised implicitly; the walls a facet sees are taken at its
+  own temperature. An insulated slab settles at the radiative equilibrium to 1e-5 K. CUDA and Metal.
+- Resolved obstacles, `obstacle_heat_opt = 2`: the facets absorb shortwave. That is the radiation driver's direct
+  beam (SWDDIR, WRF's sun at the domain centre) on facets lit by a ray marched over the obstacle mask, plus the diffuse
+  SWDDIF times each facet's sky view factor and the ground's reflection times its ground view factor (512
+  cosine-weighted rays per facet at attach). Shadows match exact ray-box geometry; view factors match the analytic
+  cube and 2-D canyon. Off, nothing changes. CUDA and Metal.
+- Resolved obstacles run on split grids: `obstacle_opt = 1` or `2`, with `obstacle_heat_opt` and
+  `obstacle_diffusion_opt`, are no longer refused on `[devices]` (multi-card) or `[tiles]` (streamed) runs. Each
+  slab or tile builds its obstacle faces and masks from the domain's buildings product and boundary ring cropped to
+  its window, so a building across a seam is kept and one in the domain's boundary ring is dropped, as in the
+  one-card run. Split runs write the one-card words (1x2, 2x2 and 2x1 slabs and streamed tiles, on one card).
+  Without obstacles nothing changes. `obstacle_heat_opt = 2` (facets with live temperatures) stays refused by name
+  on split runs: no slab store or split checkpoint carries its facet state yet.
+- Resolved obstacles: new opt-in `obstacle_heat_opt = 2` (woof's own, WRF route, correct mode; exact mode and the
+  hex mesh refuse it by name) gives every resolved facade and roof a live temperature: a skin and a four-layer slab
+  per surface (`obstacle_wall_material`, `obstacle_roof_material`: concrete, brick, stone, asphalt, wood), the Louis
+  wall function on the air side, conduction to indoor air at `obstacle_indoor_temperature`, and checkpoint records
+  keyed by face. The slabs match the analytic slab and store exactly what their surfaces take; in the heated canyon
+  the air gains what the facets give up. Shortwave and longwave coupling follow. Off, nothing changes. CUDA and
+  Metal (new unit `kernels/obstacle_facets.cu`).
+- LES nests: `box_perturbation` (opt-in, per domain): random theta forcing in boxes inside every chosen face of a
+  nest child, after DeLeon et al. (2018) and Ma & Senocak (2023), as ERF's box perturbation (BSD-3). `"source"`
+  forces the theta tendency, `"direct"` theta itself; layers and offset per face, box size and depth from the parent
+  PBLH or set, buoyant amplitude (Eq. 8) or the pseudo-gravity option. WRF route, CUDA, Metal and CPU. Off (the
+  default) is byte-identical.
+- RCON (`mp_physics = 29`) is listed under correct-mode finding FQ26 (`thompson_warm_rime_to_rain`): it carries
+  Thompson's warm-rime branch and is repaired by its own twin, which charges cloud water rimed at or above 0 C its
+  heat of fusion. `--physics-correct-skip FQ26` (or the key set false) now leaves that twin out, as exact mode does.
+  Default and exact-mode RCON results are unchanged. RCON stays refused on Metal.
+- Resolved obstacles: new opt-in `obstacle_diffusion_opt = 1` (woof's own, default 0, per domain, WRF route) closes
+  the LES closure's sub-grid scalar fluxes (theta, moisture, TKE, chem) at every face of a solid obstacle cell,
+  horizontally and vertically, under `diff_opt = 2`, `km_opt = 2` or `3`, `bl_pbl_physics = 0`. Before, a
+  building's cells exchanged heat and moisture with the street by diffusion through the walls. In still air beside a
+  building 1 K warmer than the air, the open air's theta gain over 5 s falls from 245 to 223 K kg (the diffusion
+  share; the rest is the dynamics'). Off, or
+  with no solid cell, runs step to the same words. CUDA and Metal (new unit `kernels/obstacle_diffusion.cu`).
+- Nesting: new opt-in `nest_loglaw_fill = 1` (woof's own, default 0, set on a child with its own `eta_levels`). The
+  u and v the parent hands the child's lateral boundaries keep the flux the vertical interpolation put through the
+  child's layers inside the parent's first layer, and share it by each layer's mean of `ln(1 + z/z0)`
+  (`nest_loglaw_z0`, default 0.1 m), the method of ERF's `erf.cf_loglaw_fill` (BSD-3-Clause, NOTICE). Against an
+  exact log profile the child's first-cell error at the boundary falls from 4-39 % to 0.5-1.3 % (refinement 2 to 5,
+  z0 0.03 to 1 m). CUDA, Metal and host give the same words. Defaults are unchanged.
+- `urban_scale_opt` (per domain, opt-in): one building map at every scale. `1` is a per-domain rule: above
+  `urban_scale_dx_m` (default and maximum 500 m) a domain's buildings belong to the canopy scheme alone
+  (`urban_param_file`, no obstacles). At or below it they belong to the obstacles alone, and the canopy scheme gets
+  `FRC_URB2D = 0` on every column where the obstacle product has a building. `2` runs both halves of one
+  `woof buildings --split-resolved` pair on a domain, with `FRC_URB2D = 0` where every building is resolved and
+  the sub-grid morphology elsewhere. Pair ids and roles are checked. Both limits equal the single-scheme runs word
+  for word (`tests/test_urban_scale.py`, CUDA and Metal). Off, no new code runs.
+- `woof buildings --split-resolved N --subgrid-output NC` (opt-in): one building map for the grey zone. The
+  product is split building by building (edge-joined blocks of building pixels). Blocks at least N grid spacings
+  across go to `--output` (`obstacle_file`), and the rest go to `--subgrid-output` (`urban_param_file`). Each
+  building pixel lands in exactly one product. Both receipts carry the split and its drag and heat budget (plan,
+  wall and frontal area, and volume: whole, resolved, sub-grid and closure), and a budget that does not close is
+  refused. With nothing resolved, or everything, the products are the unsplit product word for word. Tests:
+  `tests/test_building_split.py` (closure, limits, connectivity, and a 50-500 m drag ladder). Without the flag
+  nothing changes.
 - `woof var`: a device tier's CG products keep the device route when a term has a VarBC control block. Before, any
   block sent each iteration to the host: the TL and residual, the whole control vector in the adjoint, and the
   whole gradient for the block's `grad Jp`. VarBC's TL (`da_varbc_tl`), adjoint (`da_varbc_adj`) and `grad Jp` (every

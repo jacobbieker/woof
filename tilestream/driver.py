@@ -2231,6 +2231,8 @@ class TiledRun:
                     inventory_fn=inventory_fn, nz=nz, global_keys=global_keys).nbytes
                 from tilestream.sfire import configure_tile
                 configure_tile(tiles[b], tspec)
+                from woof.core.obstacles import configure_window
+                configure_window(tiles[b], tspec, cfg, geography=geo_home)
                 if ring is not None and sched is None:
                     # Taken FRESH, after whatever step this buffer last served.
                     # PhysicsDriver replaces whole tendency bundles when their
@@ -2957,21 +2959,31 @@ class TiledRun:
     def restart_only_slots(self):
         """``{key: (shape, dtype)}`` of the restart-only driver members this
         run restores (:meth:`install_restart_only_members`)."""
+        from woof.core import obstacle_facets
+        _facets = obstacle_facets.split_slots(self.tiles, self.cfg)
         ozone = getattr(self, "_retained_ozone", None)
-        return {} if ozone is None else ozone.slots()
+        return {**({} if ozone is None else ozone.slots()), **_facets}
 
     def restart_only_members(self):
         """The domain's restart-only driver members for a checkpoint: legacy
         RRTMG's ozone grid, as the resident writer records it."""
+        from woof.core import obstacle_facets
+        # Settle the windows' steps before their facets are read.
+        self.sync_compute()
+        _facets = obstacle_facets.split_members(self.tiles, self.cfg)
         ozone = getattr(self, "_retained_ozone", None)
         if ozone is None:
-            return {}
+            return dict(_facets)
         self.drain()
-        return ozone.members()
+        return {**ozone.members(), **_facets}
 
     def install_restart_only_members(self, stored):
         """A checkpoint's restart-only members, validated against
         :meth:`restart_only_slots` before anything was restored."""
+        # obstacle_heat_opt = 2's facet records, by face, to every window
+        # (woof.core.obstacle_facets.split_install).
+        from woof.core import obstacle_facets
+        obstacle_facets.split_install(self.tiles, stored)
         ozone = getattr(self, "_retained_ozone", None)
         if ozone is not None:
             ozone.install(stored)

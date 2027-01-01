@@ -127,6 +127,18 @@ def _null_literal(e) -> bool:
     return False
 
 
+def _empty_braces(e) -> bool:
+    """An argument spelled ``{}``, or braces holding only numbers (RRFS NSSL's
+    ``nssl_array<float, 1>(arena, {lo}, {hi})`` NsslIndices): a struct built
+    over no data."""
+    if [t.spelling for t in e.get_tokens()] == ["{", "}"]:
+        return True
+    while e.kind.name in ("UNEXPOSED_EXPR", "CALL_EXPR") and len(list(e.get_children())) == 1:
+        e = next(e.get_children())
+    return e.kind.name == "INIT_LIST_EXPR" and all(
+        c.type.get_canonical().kind.name in _SCALAR_KINDS for c in e.get_children())
+
+
 def _copied_local(e):
     """The local variable a by-value argument copies (through the implicit
     copy construction and casts), or None."""
@@ -392,6 +404,15 @@ class SpaceAnalysis:
         self.field_spaces: dict = {}
         #: reference member key -> spaces its constructors bind it to
         self.ref_field_spaces: dict = {}
+        #: field_key of a plain struct's space-generic member -> spaces of the data stored in it
+        self.gfield_spaces: dict = {}
+        #: ... -> {space: the line of its first store}, for a refusal to name
+        self.gfield_sites: dict = {}
+        #: field_key -> USRs of the function-local arrays that give the field thread pointers
+        #: (None: a thread pointer from anything else); the translator's slot_arrays
+        self.field_thread_arrays: dict = {}
+        #: function-local arrays placed in their thread's device slot (the translator's slot_arrays)
+        self.slot_arrays = frozenset(getattr(rewriter, "_slot_arrays", ()) or ())
         #: instance -> field_key -> the spaces the instance's walk stores in the field (see run)
         self.field_stores: dict = {}
         #: the instances run() assumes for functions no kernel reaches
@@ -698,6 +719,36 @@ class SpaceAnalysis:
             found = by_arity([f for f in self.by_name.get(ref.spelling, []) if f.template])
         return found
 
+    def _member_fitting(self, call) -> list:
+        """The methods a dependent member call may name: by name and argument count."""
+        kids = list(call.get_children())
+        if not kids or kids[0].kind.name != "MEMBER_REF_EXPR":
+            return []
+        callee = kids[0]
+        named = [c.spelling for c in callee.get_children() if c.kind.name == "OVERLOADED_DECL_REF"]
+        words = [t.spelling for t in callee.get_tokens() if t.kind.name == "IDENTIFIER"]
+        name = callee.spelling or (named[0] if named else words[-1] if words else "")
+        nargs = len(list(call.get_arguments())) or (len(kids) - 1)
+        fitting = []
+        if "_generic_methods" not in self.__dict__:
+            # a space-generic struct's methods are templated on the space, not collected (collect)
+            self._generic_methods = {}
+            for c in self.rw.tu.cursor.walk_preorder():
+                if c.kind.name == "CLASS_TEMPLATE" and c.spelling in self.generic and c.is_definition():
+                    for m in c.get_children():
+                        if m.kind.name in ("CXX_METHOD", "FUNCTION_TEMPLATE"):
+                            self._generic_methods.setdefault(m.spelling, []).append(
+                                FnInfo(cursor=m, name=m.spelling, slots=[], returns=None, template=False))
+        for info in self.by_name.get(name, []) + self._generic_methods.get(name, []):
+            parent = info.cursor.semantic_parent
+            if parent is None or parent.kind.name not in ("STRUCT_DECL", "CLASS_DECL", "CLASS_TEMPLATE"):
+                continue
+            params = [c for c in info.cursor.get_children() if c.kind.name == "PARM_DECL"]
+            required = sum(1 for c in params if not any(t.spelling == "=" for t in c.get_tokens()))
+            if required <= nargs <= len(params):
+                fitting.append(info)
+        return fitting
+
     def resolve_call(self, call) -> FnInfo | None:
         """The function a CALL_EXPR calls.  A call that depends on template
         parameters has no resolved declaration; then the callee expression's
@@ -731,7 +782,10 @@ class SpaceAnalysis:
                 # a dependent member call (`tape->find_store(p, &i)`, tape a RevTape<T>*):
                 # the member's name, the callee's last word
                 words = [t.spelling for t in tokens if t.kind.name == "IDENTIFIER"]
-                name = callee.spelling or (words[-1] if words else name)
+                named = [c.spelling for c in callee.get_children() if c.kind.name == "OVERLOADED_DECL_REF"]
+                # (with explicit template arguments, the name the OVERLOADED_DECL_REF holds:
+                # `column.f_nssl_2mom_phase<Phase>(...)`'s last word is Phase)
+                name = callee.spelling or (named[0] if named else words[-1] if words else name)
             candidates = list(self.by_name.get(name, []))
         fitting = []
         for info in candidates:
@@ -739,6 +793,17 @@ class SpaceAnalysis:
             required = sum(1 for c in params if not any(t.spelling == "=" for t in c.get_tokens()))
             if required <= nargs <= len(params):
                 fitting.append(info)
+        if len(fitting) > 1 and callee.kind.name == "MEMBER_REF_EXPR":
+            # a dependent member call names the method of its object's struct (a flattened base's
+            # methods are copied into the derived struct: RRFS NSSL's
+            # `column.f_nssl_2mom_phase<Phase>(...)` on an NsslColumn, not the NsslState original)
+            obj = next((c for c in callee.get_children() if c.kind.name not in (
+                "OVERLOADED_DECL_REF", "TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")), None)
+            owner = _record_name(obj.type) if obj is not None else None
+            own = [info for info in fitting if owner is not None and info.cursor.semantic_parent is not None
+                   and info.cursor.semantic_parent.spelling.split("<", 1)[0] == owner]
+            if own:
+                fitting = own
         # the overloads a dependent free call may name (an unresolved lookup:
         # OVERLOADED_DECL_REF, or a DECL_REF_EXPR with no declaration)
         self._last_fitting = fitting if callee.kind.name in ("OVERLOADED_DECL_REF", "DECL_REF_EXPR") else []
@@ -1021,6 +1086,7 @@ class SpaceAnalysis:
                         spaces.setdefault(field_key(k.referenced), set()).add(sp)
                         if not ref:
                             self._field_evidence(field_key(k.referenced), sp)
+                            self._note_thread_store(field_key(k.referenced), sp, kids[i + 1])
         stack = [fn]
         while stack:
             node = stack.pop()
@@ -1112,7 +1178,9 @@ class SpaceAnalysis:
                     and (_pointer_array_element(lhs) or (
                         lhs.kind == K.DECL_REF_EXPR and lhs.referenced is not None
                         and lhs.referenced.kind.name == "VAR_DECL"
-                        and _indirection(lhs.referenced.type) == "ptr")))):
+                        and _indirection(lhs.referenced.type) == "ptr")
+                        # `v.data = p` on a template's space-generic local (_generic_dependent_store)
+                        or (self.generic and lhs.kind == K.MEMBER_REF_EXPR and lhs.referenced is None)))):
                 kids = list(node.get_children())
                 if len(kids) == 2 and kids[0].kind == K.DECL_REF_EXPR and kids[0].referenced is not None \
                         and kids[0].referenced.kind.name == "VAR_DECL":
@@ -1147,6 +1215,9 @@ class SpaceAnalysis:
                         if sp in (CONSTANT, THREAD, THREADGROUP, DEVICE):
                             self.field_spaces.setdefault(field_key(field), set()).add(sp)
                             self._field_evidence(field_key(field), sp)
+                elif len(kids) == 2 and kids[0].kind == K.MEMBER_REF_EXPR and kids[0].referenced is None \
+                        and self.generic and self._generic_dependent_store(kids, node, env):
+                    pass
                 elif len(kids) == 2 and kids[0].kind == K.MEMBER_REF_EXPR and kids[0].referenced is not None \
                         and kids[0].referenced.kind.name == "FIELD_DECL":
                     # `s.text = "..."` outside the struct's own methods (WSM6's
@@ -1161,6 +1232,7 @@ class SpaceAnalysis:
                         if sp in (CONSTANT, THREAD, THREADGROUP, DEVICE):
                             self.field_spaces.setdefault(field_key(kids[0].referenced), set()).add(sp)
                             self._field_evidence(field_key(kids[0].referenced), sp)
+                            self._note_thread_store(field_key(kids[0].referenced), sp, kids[1])
                             # `a.data = p` on a space-generic local declared without an initialiser
                             # (MPAS MYNN's `MynnArray<float,2> a_dz; a_dz.data=dz;`): the local's data
                             # space, as an initialiser would give it
@@ -1188,6 +1260,57 @@ class SpaceAnalysis:
             self.rw.refuse(fn, f"{fn.spelling!r} returns pointers into different address spaces "
                                f"({', '.join(sorted(returned))})")
         return next(iter(returned), None)
+
+    def _note_thread_store(self, key, sp, value):
+        """A field given a thread pointer: which function-local array it points into (None: not one)."""
+        if sp != THREAD:
+            return
+        e = value
+        while True:
+            kids = [c for c in e.get_children() if c.kind.name not in ("TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")]
+            kind = e.kind.name
+            if kind in _PASS_THROUGH or kind == "ARRAY_SUBSCRIPT_EXPR" or (
+                    kind == "UNARY_OPERATOR" and len(kids) == 1):
+                if not kids:
+                    break
+                e = kids[0] if kind == "ARRAY_SUBSCRIPT_EXPR" or kind == "UNARY_OPERATOR" else kids[-1]
+                continue
+            if kind == "BINARY_OPERATOR" and len(kids) == 2:
+                pointers = [k for k in kids if _indirection(k.type) in ("ptr", "array")]
+                if len(pointers) == 1:
+                    e = pointers[0]
+                    continue
+            break
+        d = e.referenced if e.kind.name == "DECL_REF_EXPR" else None
+        local_array = d is not None and d.kind.name == "VAR_DECL" \
+            and d.type.get_canonical().kind.name == "CONSTANTARRAY" and d.semantic_parent is not None \
+            and d.semantic_parent.kind.name in ("FUNCTION_DECL", "FUNCTION_TEMPLATE", "CXX_METHOD") \
+            and not any(c.kind.name == "ANNOTATE_ATTR" and c.spelling == "woof_shared" for c in d.get_children())
+        self.field_thread_arrays.setdefault(key, set()).add(d.get_usr() if local_array else None)
+
+    def _generic_dependent_store(self, kids, node, env) -> bool:
+        """`v.data = p` in a template on a space-generic local whose member clang leaves unresolved
+        (RRFS NSSL's `NsslArray<T,R> result; ... result.data = static_cast<T*>(arena.allocate(...));
+        return result;` in nssl_array): the local's data space, as `a.data = p` gives a resolved one."""
+        K = self.ci.CursorKind
+        base = [c for c in kids[0].get_children() if c.kind not in (K.TYPE_REF, K.TEMPLATE_REF, K.NAMESPACE_REF)]
+        if len(base) != 1 or base[0].kind != K.DECL_REF_EXPR or base[0].referenced is None \
+                or base[0].referenced.kind.name != "VAR_DECL" or not self.generic_name(base[0].referenced.type):
+            return False
+        field = self._dependent_field(kids[0], base[0])
+        if field is None or _indirection(field.type) != "ptr":
+            return False
+        op = next((t.spelling for t in node.get_tokens() if t.extent.start.offset >= kids[0].extent.end.offset), None)
+        if op != "=":
+            return False
+        sp = self.space(kids[1], env)
+        if sp not in (CONSTANT, THREAD, THREADGROUP, DEVICE):
+            return False
+        usr = base[0].referenced.get_usr()
+        env.setdefault(usr, sp)
+        self.var_spaces.setdefault(usr, set()).add(sp)
+        self.inst_var_spaces.setdefault(self._instance, {}).setdefault(usr, set()).add(sp)
+        return True
 
     def _dependent_assignment(self, node, env):
         """``a = b`` in a template whose ``a`` has a dependent type (woof.ad's
@@ -1233,12 +1356,15 @@ class SpaceAnalysis:
                 continue
             if _template_typed_name(elem):
                 continue        # a value whose type the template's caller decides: no evidence
+            if elem.type.get_canonical().kind.name in _SCALAR_KINDS:
+                continue        # a number for a dependent field (RRFS NSSL's `NsslIndices<R>{lo}`): no data
             if pointers_only and not _pointer_valued(elem):
                 continue
             sp = self.space(elem, env)
             if sp in (DEVICE, CONSTANT, THREADGROUP, THREAD):
                 self.field_spaces.setdefault(field_key(field), set()).add(sp)
                 self._field_evidence(field_key(field), sp)
+                self._note_thread_store(field_key(field), sp, elem)
 
     def integral(self, e) -> bool:
         """``e`` is an integer: by its type, or, for a template's dependent
@@ -1484,6 +1610,15 @@ class SpaceAnalysis:
                 return
         while lhs.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR") and len(list(lhs.get_children())) == 1:
             lhs = next(lhs.get_children())
+        field = self.generic_field(lhs) if lhs.kind == K.MEMBER_REF_EXPR else None
+        if field is not None:
+            # `s.g = e` (or `g = e` in s's method) on a plain struct's space-generic member
+            # (RRFS NSSL's `ido = nssl_array<int, 1>(arena, ...)`): the member's data space
+            space = self.gspace(rhs, env)
+            if space not in (None, NULL):
+                self.gfield_spaces.setdefault(field_key(field), set()).add(space)
+                self.gfield_sites.setdefault(field_key(field), {}).setdefault(space, node.location.line)
+            return
         if lhs.kind != K.DECL_REF_EXPR or lhs.referenced is None or lhs.referenced.kind.name != "VAR_DECL" \
                 or not self.generic_name(lhs.referenced.type):
             return
@@ -1503,6 +1638,30 @@ class SpaceAnalysis:
         env.setdefault(usr, space)
         self.var_spaces.setdefault(usr, set()).add(space)
         self.inst_var_spaces.setdefault(self._instance, {}).setdefault(usr, set()).add(space)
+
+    def generic_field(self, e):
+        """The FIELD_DECL ``e`` names when it is a space-generic member of a struct
+        that is not itself space-generic, else None."""
+        d = e if e.kind.name == "FIELD_DECL" else e.referenced
+        if d is None or d.kind.name != "FIELD_DECL" or not self.generic_name(d.type):
+            return None
+        owner = d.semantic_parent
+        if owner is None or owner.spelling.split("<", 1)[0] in self.generic:
+            return None             # inside a generic struct: the owner's __WS
+        return d
+
+    def generic_field_space(self, field, at=None):
+        """The data space of a plain struct's space-generic member: the one space
+        stored in it anywhere in the unit (the probe's record seeds the pass), else
+        device -- as a plain struct's pointer field is."""
+        held = self.gfield_spaces.get(field_key(field), set()) - {NULL}
+        if len(held) > 1:
+            sites = self.gfield_sites.get(field_key(field), {})
+            self.rw.refuse(at if at is not None else field,
+                           f"member {field.spelling!r} is given data in " + " and ".join(
+                               f"{sp} memory (line {sites[sp]})" if sp in sites else f"{sp} memory"
+                               for sp in sorted(held)))
+        return next(iter(held), DEVICE)
 
     def _method_return_gspace(self, method):
         """The one data space a method's ``return S(...)`` statements give a space-generic value."""
@@ -1643,6 +1802,11 @@ class SpaceAnalysis:
                     if sp is not None:
                         return DEVICE if sp == NULL else sp
                 return None
+            if kind == "MEMBER_REF_EXPR" and (field := self.generic_field(e)) is not None:
+                # a plain struct's space-generic member, explicit or through the implicit
+                # this (RRFS NSSL's NsslState::ido, carved out of the column's arena):
+                # the one space its declaration carries
+                return self.generic_field_space(field, e)
             if kind == "MEMBER_REF_EXPR" and kids:
                 e = kids[0]
                 continue
@@ -1691,13 +1855,16 @@ class SpaceAnalysis:
                and info.cursor.semantic_parent.get_usr() in names]
         return ops[0] if ops else None
 
-    def _record_this_space(self, node, env):
+    def _record_this_space(self, node, env, ref=None):
         """A member call on an object in device/constant/threadgroup memory
-        needs a method overload qualified for that space."""
-        ref = node.referenced
-        if ref is None or ref.kind.name not in ("CXX_METHOD", "CONVERSION_FUNCTION"):
+        needs a method overload qualified for that space.  (``ref``: the method a
+        dependent call names, resolve_call's.)"""
+        ref = ref if ref is not None else node.referenced
+        if ref is None or ref.kind.name not in ("CXX_METHOD", "CONVERSION_FUNCTION", "FUNCTION_TEMPLATE") \
+                or (ref.kind.name == "FUNCTION_TEMPLATE" and ref.semantic_parent is not None
+                    and ref.semantic_parent.kind.name not in ("STRUCT_DECL", "CLASS_DECL", "CLASS_TEMPLATE")):
             return
-        if self._generic_method(ref):
+        if self._generic_method(ref) and not self._generic_object_held(node):
             return
         kids = list(node.get_children())
         if not kids:
@@ -1715,7 +1882,33 @@ class SpaceAnalysis:
         else:                                      # an operator call: object first
             space = self.space(obj, env, lvalue=True)
         if space in (DEVICE, CONSTANT, THREADGROUP):
-            self.this_spaces.setdefault(self._pattern_usr(ref), set()).add(space)
+            self.this_spaces.setdefault(self.this_key(ref), set()).add(space)
+
+    def this_key(self, method):
+        """this_spaces' key for a method: its pattern's USR, or for a space-generic struct's
+        (whose methods are not collected) the struct's and the method's names."""
+        if self._generic_method(method):
+            return ("generic", method.semantic_parent.spelling.split("<", 1)[0], method.spelling)
+        return self._pattern_usr(method)
+
+    def _generic_object_held(self, node) -> bool:
+        """A space-generic struct's method called on an object a plain struct holds or a reference
+        names, not a local the struct's own space rides on (RRFS NSSL's fast shadows read
+        ``d.present()`` on a member of the parameters in device memory)."""
+        kids = list(node.get_children())
+        obj = kids[0] if kids else None
+        if obj is None or obj.kind.name != "MEMBER_REF_EXPR":
+            return False
+        inner = [c for c in obj.get_children() if c.kind.name not in ("TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")]
+        if not inner:
+            return False
+        o = inner[0]
+        while o.kind.name in _PASS_THROUGH and list(o.get_children()):
+            o = list(o.get_children())[-1]
+        if o.kind.name == "MEMBER_REF_EXPR":
+            return self.generic_field(o) is not None
+        d = o.referenced if o.kind.name == "DECL_REF_EXPR" else None
+        return d is not None and _indirection(d.type) == "ref"
 
     def _pattern_usr(self, ref) -> str:
         """A member of a class template specialization (``FArray<float>::
@@ -1803,6 +1996,11 @@ class SpaceAnalysis:
         self._last_fitting = []
         info = self.resolve_call(node)
         overloads = self._last_fitting
+        if node.referenced is None:
+            # a dependent member call: the space of its object for the method it names, or for each
+            # method that fits (`d.present()` on a template's `const D& d`)
+            for method in self._member_fitting(node) or ([info] if info is not None else []):
+                self._record_this_space(node, env, method.cursor)
         if info is None and len(overloads) > 1 \
                 and all(ind == "ref" for o in overloads for _, _, ind in o.slots):
             # a dependent call that overload resolution settles only at the
@@ -1846,6 +2044,10 @@ class SpaceAnalysis:
                     if d is not None and d.get_usr() not in env and self._declared_dataless(d):
                         s = NULL
                         dataless[len(spaces)] = d
+                if s is None and index < len(args) and _empty_braces(args[index]):
+                    # `{}` handed for a space-generic struct: it wraps no data, as nullptr
+                    # (RRFS NSSL's absent optional arrays, f_nssl_collect_level(..., {}, ...))
+                    s = NULL
                 if s is None:
                     self.rw.refuse(args[index] if index < len(args) else node,
                                    f"cannot tell which address space the data of the argument for "
@@ -1912,7 +2114,7 @@ class SpaceAnalysis:
                 env[d.get_usr()] = s
                 self.var_spaces.setdefault(d.get_usr(), set()).add(s)
                 self.inst_var_spaces.setdefault(self._instance, {}).setdefault(d.get_usr(), set()).add(s)
-            elif _null_literal(args[index]):
+            elif _null_literal(args[index]) or _empty_braces(args[index]):
                 # ... and nullptr is named as that struct, or a call that passes it would
                 # match every instance (TEMPO's rain_fallspeed(..., nullptr, nullptr)
                 # beside rain_fallspeed(..., &substeps, &ktop))
@@ -1968,6 +2170,8 @@ class SpaceAnalysis:
             usr = d.get_usr()
             if d.kind.name == "VAR_DECL" and _indirection(d.type) is None and self.rw.slot_local(d):
                 return DEVICE       # a slotted local lives in its thread's device slot
+            if usr in self.slot_arrays:
+                return DEVICE       # ... and so does a slotted local array (slot_arrays)
             if d.kind.name == "VAR_DECL" and _indirection(d.type) is None and self.generic_name(d.type) \
                     and d.semantic_parent is not None and d.semantic_parent.kind.name in (
                         "FUNCTION_DECL", "FUNCTION_TEMPLATE", "CXX_METHOD", "CONSTRUCTOR") \

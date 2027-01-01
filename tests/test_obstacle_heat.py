@@ -52,7 +52,7 @@ def test_defaults_are_off():
 
 
 @pytest.mark.parametrize("overrides, match", [
-    (dict(_HEAT, obstacle_heat_opt=2), "obstacle_heat_opt must be"),
+    (dict(_HEAT, obstacle_heat_opt=3), "obstacle_heat_opt must be"),
     (dict(_HEAT, obstacle_heat_opt=True), "obstacle_heat_opt must be"),
     (dict(obstacle_wall_temperature=300.0), "silently ignored"),
     (dict(obstacle_roof_temperature=300.0), "silently ignored"),

@@ -417,6 +417,24 @@ radiation call, once per depth step.
   remapping the initial state and the boundary tables once at preparation
   in FP64. Either recovers the 4.8 points of resolved TKE the shared
   49-level grid gives up, measured in §2 above.
+- **Opt-in: the parent's first layer shared by the log law at a nest's
+  edges (`nest_loglaw_fill = 1`, woof's own, default 0).** On a child with
+  its own `eta_levels`, the parent's lowest layer holds a mean of the
+  surface layer's log profile, and the vertical interpolation spreads it
+  over the child's finer layers with a shape that does not know the
+  ground: the child's first cell at its lateral boundaries gets too much
+  wind. With `nest_loglaw_fill = 1` (set on the child) the u and v that
+  the parent hands the child's lateral boundaries keep the flux the
+  interpolation put through the child layers inside the parent's first
+  layer, and share it by each layer's mean of `ln(1 + z/z0)`, with
+  `z0 = nest_loglaw_z0` (default 0.1 m). This is the method of ERF's
+  `erf.cf_loglaw_fill` (BSD-3-Clause, see NOTICE). Heights are those of the
+  child's levels on a sea-level base-state column. Against an exact log
+  profile on a ~50 m parent layer split 2 to 5 ways
+  (`tests/test_nest_loglaw.py`), the first-cell error falls from 4 to 39 %
+  to 0.5 to 1.3 % (z0 = 0.03 to 1 m). Off, nothing changes; a child on its
+  parent's levels, or with fewer than two layers inside the parent's
+  first, is refused by name. CUDA, Metal and host give the same words.
 - **`km_opt=2` on a nest cold-starts its own TKE, under any parent.** WRF
   gives `tke` no `i` (nest-interpolation) and no `f` (feedback) Registry
   flag, so a child cold-starts its own TKE and never feeds it back, and
@@ -530,6 +548,85 @@ re-scored, and `mix_isotropic` is inside the restart fingerprint, so no
 checkpoint crosses the change.
 
 ---
+
+### The anelastic leaf (research tier, in progress)
+
+An opt-in anelastic LES leaf is being built in stages. Anelastic means the
+flow keeps `div(rho0 u) = 0`, with `rho0(z)` the base state's density. It is
+woof's own equation set, not WRF's, and exact mode will refuse it by name.
+The first stage is the pressure solver, `woof.core.anelastic.poisson`:
+
+- It solves the C-grid operator `div(rho0 grad pi)` on a domain periodic
+  in x and y, with stretched layers and no flux through the bottom or top.
+  It uses a discrete Fourier transform in x and y, with the stencil's own
+  eigenvalues, and one tridiagonal solve in z per mode.
+- The projection leaves `div(rho0 u)` at rounding.
+- Every step is an array expression (dense DFT products and a Thomas sweep
+  vectorised across the modes), so CUDA and Metal run the same device code.
+
+**Checks** (`tests/test_anelastic_poisson.py`):
+
+- On a stretched grid with a decaying density, the solver inverts its own
+  operator to 2e-4.
+- A projection takes the divergence of random winds down by more than 1e5.
+- Against `cos cos cos`, the error falls by 3.85 and then 3.96 per halving
+  of the spacing (second order).
+
+The dry dynamics are `woof.core.anelastic.leaf`, the Lipps-Hemler system:
+
+- **Time stepping.** WRF's RK3 (dt/3, dt/2, dt), with a projection after
+  every stage.
+- **Advection.** Flux form at WRF's default orders: 5th-order upwind
+  horizontally, 3rd-order upwind vertically, and 2nd order next to the
+  ground and the lid.
+- **Buoyancy.** `g theta' / theta0` on w.
+- **Mixing.** Smagorinsky-Lilly (Cs 0.18, Prandtl 1/3), with a prescribed
+  surface heat flux and a free-slip ground.
+- **Base state.** `theta0(z)` in hydrostatic balance.
+
+The leaf has its own settings (`AnelasticConfig`, the opt-in); it reads no
+compressible RunConfig, and exact mode refuses it by name. Its checks are in
+`tests/test_anelastic_leaf.py`:
+
+- A warm bubble rises, with `div(rho0 u)` at 1e-7 of `w/dx` after every
+  stage.
+- theta' is conserved to 2e-8.
+- w stays mirror-symmetric to 2e-7.
+- A 0.2 K m/s surface flux adds its heat to 2e-7.
+
+**Taylor-Green check** (`tests/test_anelastic_taylor_green.py`). The 2-D
+Taylor-Green vortex on every level, 32 points per wavelength, with a
+constant viscosity of 50 m2/s (the leaf's `viscosity`, a verification
+setting that replaces Smagorinsky-Lilly):
+
+- After 100 s it keeps its shape to 4e-7 of its amplitude.
+- It decays at the discrete rate `exp(-nu k_d^2 t)` to 2e-6.
+- Inviscid, it keeps its kinetic energy to 2e-6.
+
+**Restart.** `AnelasticLeaf.save` / `load` carry the fields, the pressure
+and the clock, with the settings they ran under. A checkpoint written half
+way continues to the words of the unbroken run, and other settings refuse
+by name.
+
+**The CBL against the compressible leaf.** The leaf has a constant-Cd
+surface drag (`drag_coefficient`, WRF's isfflx = 0 `tke_drag_coefficient`).
+`woof.verify.cases.anelastic_cbl.compare` runs the em_les-shaped dry CBL of
+`convective_boundary_layer` on both leaves. Both start from the same
+perturbation and share the same levels, sounding, 0.24 K m/s heat flux,
+Cd 0.0013, Cs 0.18 and 0.5 s step. The statistics below are on 32 x 32 x 40
+at 100 m, 45 minutes, averaged over the last 15 (RTX 3070, 10 minutes for
+both):
+
+| | compressible (km_opt = 3) | anelastic |
+|---|---|---|
+| zi (min resolved heat flux) | 1346 m | 1285 m (-4.5%) |
+| peak var(w) / w*^2 | 0.42 | 0.46 (+9 to 10%) |
+| mixed-layer theta | 300.514 K | 300.507 K |
+| resolved w'theta' at 0.3 zi / Q | 0.570 | 0.616 |
+
+The same boundary layer within the gate's bands (zi 15%, var(w) 30%,
+theta 0.3 K), not the same words. The equations, the lid and the SGS
+details differ.
 
 ## 5. Open: what is NOT claimed
 

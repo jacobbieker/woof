@@ -75,6 +75,29 @@ def test_the_radiation_adjoint_has_one_type_in_both_arms():
     assert rewritten.replace("static_cast<decltype(z.v)>(exp(-z.v))", "exp(-z.v)") == source
 
 
+@pytest.mark.parametrize("strict", [False, True])
+def test_cam_absorption_workers_keep_the_header_in_device_memory(monkeypatch, strict):
+    """CAM's fast image copies the absorption header into a thread-space local, which gave its scratch frame
+    pointers in two address spaces on Metal; the rewrite puts the strict image's workspace header back, and the
+    strict image (which never had the local) is left as it stands."""
+    from woof import numerics
+    monkeypatch.setattr(numerics, "is_strict", lambda: strict)
+    source = K.module_source_int_defines(
+        "cam3_emissivity", (("CAM_LEVELS", 36), ("CAM_LONGWAVE_MODE", 1), ("CAM_SHORTWAVE_MODE", 1)))
+    rewritten = workarounds.apply(source)
+    assert "private_state" not in rewritten
+    header = ("CamState* state=(CamState*)(workspace+thread*CAM_ABS_WORK_BYTES);\n"
+              "*state=*(const CamState*)(parents+column*CAM_WORK_BYTES);")
+    assert rewritten.count(header) == 1
+    if strict:
+        assert rewritten == source
+    else:
+        assert rewritten != source
+        assert rewritten.replace(header, "") == source.replace(
+            "CamState private_state=*(const CamState*)(parents+column*CAM_WORK_BYTES);\n"
+            "CamState* state=&private_state;", "")
+
+
 @pytest.mark.parametrize("unit,ordinary", [("noah", True), ("gd", True), ("noah_mosaic", False), ("ysu", False)])
 def test_noah_and_grell_devenyi_keep_the_ordinary_math_on_metal(monkeypatch, unit, ordinary):
     """Named breakages: Noah's fast form came out of the Metal compiler without the liquid water of layers 2 to 4;

@@ -1495,8 +1495,12 @@ class MovingRoute:
         if getattr(dycore, 'obstacles', None) is not None:
             # --obstacle-opt (woof.hex.obstacles): the settings and the product's sha256; a resume checks them
             # (check_restart_identity).  Absent from every other carrier, whose words are unchanged.
-            from ..obstacles import checkpoint_identity
+            from ..obstacles import checkpoint_facets, checkpoint_identity
             payload['obstacles'] = checkpoint_identity(dycore)
+            facets = checkpoint_facets(dycore)
+            if facets is not None:
+                # obstacle_heat_opt = 2: the facets' temperatures, keyed by face.
+                payload['obstacle_facets'] = facets
         if getattr(dycore, 'fire_patch', None) is not None:
             # --fire-patch (woof.hex.fire_patch): the settings and the fire grid word for word; a resume restores
             # it (HexFirePatch.restore) and refuses another patch.  Absent from every other carrier.

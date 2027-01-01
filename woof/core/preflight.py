@@ -2642,6 +2642,8 @@ KERNEL_MAX_LOCAL_SIZE_BYTES: dict[str, int] = {
     # the dycore-host units follow in their own places below.
     "chem_ageing": 0,
     "chem_bioemi": 0,  # sm_86 at NVRTC 13.4.92 (2026-12-28)
+    "ifs_gwd": 1712,  # sm_86 at NVRTC 13.4.92 (2026-12-31): ifs_gwdrag_column 144 B, ifs_gwdrag_wms_column 1,712 B
+    "chem_megan": 144,  # sm_86 at NVRTC 13.4.92 (2026-12-31)
     "chem_drydep_gocart": 0,
     "chem_dust": 72,
     "chem_inventory": 0,
@@ -3238,6 +3240,14 @@ KERNEL_MAX_LOCAL_SIZE_BYTES: dict[str, int] = {
     # The opt-in obstacle heat exchange (kernels/obstacle_heat.cu), RTX
     # A6000, default and strict numerics, 2026-11-28: 0 B.
     "obstacle_heat": 0,
+    # The opt-in facet energy balance (kernels/obstacle_facets.cu, composes
+    # obstacle_heat.cu), RTX 3070 Laptop, default and strict numerics,
+    # 2026-12-31: 0 B.
+    "obstacle_facets": 0,
+    # The opt-in obstacle diffusion closure (kernels/obstacle_diffusion.cu,
+    # composes smag2d.cu), RTX 3070 Laptop, default and strict numerics,
+    # 2026-12-31: 0 B.
+    "obstacle_diffusion": 0,
     # The opt-in blowing-snow sublimation (kernels/blowing_snow.cu), RTX
     # A6000, default and strict numerics, 2026-12-17: 0 B.
     "blowing_snow": 0,

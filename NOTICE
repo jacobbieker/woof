@@ -403,6 +403,14 @@ terms it chooses. The BSD-3-Clause text is reproduced in full at
 licenses/LICENSE-AER-RRTMG-BSD-3-Clause.txt, which is how its clause 1
 (source) and clause 2 (binary) notice conditions are performed.
 
+The LES-nest box perturbation (woof/core/box_perturbation.py) follows
+the method and layout of the box perturbation in ERF, the Energy
+Research and Forecasting model, "Copyright (c) 2022, The Regents of the
+University of California, through Lawrence Berkeley National Laboratory,
+Lawrence Livermore National Laboratory, Argonne National Laboratory and
+Alliance for Energy Innovation, LLC". ERF is BSD 3-Clause; its licence
+is reproduced in full at licenses/ERF-BSD-3-Clause.txt.
+
 The four legacy non-RRTMG files (woof/core/rrtm_lw.py, rrtm_taumol.py,
 rrtm_tables.py, rrtm.py) transcribe WRF's phys/module_ra_rrtm.F, and
 the packaged RRTM_DATA belongs with them. That WRF file carries AER
@@ -1898,6 +1906,19 @@ glibc_trig_flt32.cuh: Arm and CORE-MATH work under MIT, and WOOF's own
 log10f), and carry no LGPL code. WRF's
 public-domain notice for this code ships in licenses/WRF-HAILCAST.txt.
 
+Nest-edge log-law share
+-----------------------
+woof/core/nest_vertical.py LogLawShare (nest_loglaw_fill = 1) shares a
+parent layer's flux among a nest's finer layers by the integral of
+ln(1 + z/z0) over each, the method of ERF's erf.cf_loglaw_fill
+(Source/BoundaryConditions/ERF_FillPatcher.cpp, cf_loglaw_weight; ERF
+commit 4b240f45b8b5c36912a90464fd241c872909115b). ERF (Energy Research and
+Forecasting) is Copyright (c) 2022, The Regents of the University of
+California, through Lawrence Berkeley National Laboratory, Lawrence
+Livermore National Laboratory, Argonne National Laboratory and Alliance for
+Energy Innovation, LLC, under the BSD 3-Clause licence reproduced in
+licenses/ERF-BSD-3-Clause.txt.
+
 Solar products
 --------------
 tools/rustwx/crates/rustwx-calc/src/solar.rs implements public solar
@@ -1996,15 +2017,19 @@ statement that no GPL text from TUV-x is copied are retained in
 licenses/NOTICE-NCAR-MICM.txt and licenses/NOTICE-NCAR-TUVX.txt.
 ECMWF OpenIFS single-column model (IFS column-physics oracle)
 --------------------------------------------------------------
-The oracle fixtures under tests/data/openifs_scm_oracle (with
-tools/openifs_scm_oracle) are output words of the OpenIFS CY48R1.1
-single-column model (github.com/ecmwf-ifs/openifs, tag
+The oracle fixtures under tests/data/openifs_scm_oracle and
+tests/data/ifs_gwd_oracle (with tools/openifs_scm_oracle and
+tools/ifs_gwd_oracle) are output words of the OpenIFS CY48R1.1
+single-column model and of its gravity-wave drag routines (github.com/ecmwf-ifs/openifs, tag
 openifs-48r1.1_20261116), built and run outside this tree; no OpenIFS
 source is copied, and the Meteo-France-owned DDH and FULLPOS parts are
-not used. OpenIFS's Apache-2.0 licence and NOTICE are retained in
-licenses/LICENSE-OpenIFS-Apache-2.0.txt and
-licenses/NOTICE-ECMWF-OpenIFS.txt for the IFS physics ports that grade
-against these fixtures.
+not used. woof/core/kernels/ifs_gwd.cu (with woof/core/ifs_gwd.py)
+transcribes OpenIFS's GWDRAG, GWSETUP, GWPROFIL and GWDRAG_WMS
+(arpifs/phys_ec, (C) ECMWF); woof/ensemble/ifs_spp.py transcribes its
+SPP table and law (spp_def_mod, spp_gen_mod; tests/data/ifs_spp_oracle
+with tools/ifs_spp_oracle). OpenIFS's Apache-2.0 licence and NOTICE are
+retained in licenses/LICENSE-OpenIFS-Apache-2.0.txt and
+licenses/NOTICE-ECMWF-OpenIFS.txt for these ports.
 Independently written snow optics and layered snow/ice transfer
 ---------------------------------------------------------------
 Written from papers, not bitwise to WRF. New code uses Apache-2.0.

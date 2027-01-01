@@ -432,8 +432,8 @@ prints both:
 | registry `unreachable` option | selectors | what a config naming it actually gets |
 |---|---|---|
 | microphysics `sase` | none declared | **not ported yet**: publishes a porting target and declares no selector, so nothing can resolve to it |
-| urban `bep` | `sf_urban_physics = 2` | **accepted** with Noah or Noah-MP and YSU, MYJ, BouLac or K-epsilon (WRF's own requirement): the multi-layer BEP canopy; under YSU the rural surface drag is applied once, where WRF applies it twice (a declared divergence, below); K-epsilon reads the blended surface fluxes and ignores the distributed urban source arrays as native WRF does; no preset selects it yet |
-| urban `bep-bem` | `sf_urban_physics = 3` | **accepted** with Noah or Noah-MP and YSU, MYJ, BouLac or K-epsilon: BEP with the BEM building-energy model; the same YSU drag divergence as `bep`; no preset selects it yet |
+| urban `bep` | `sf_urban_physics = 2` | **accepted** with Noah or Noah-MP and YSU, MYJ, BouLac, Shin-Hong (`shinhong_version` `wrf_480`/`wrf_481`, as WRF 4.8.0 on) or K-epsilon (WRF's own requirement): the multi-layer BEP canopy; under YSU the rural surface drag is applied once, where WRF applies it twice (a declared divergence, below); under Shin-Hong correct-mode FQ44 does the same and exact mode keeps WRF's line; K-epsilon reads the blended surface fluxes and ignores the distributed urban source arrays as native WRF does; no preset selects it yet |
+| urban `bep-bem` | `sf_urban_physics = 3` | **accepted** with Noah or Noah-MP and YSU, MYJ, BouLac, Shin-Hong (4.8 generations) or K-epsilon: BEP with the BEM building-energy model; the same YSU drag divergence as `bep`; no preset selects it yet |
 
 Three options used to sit in this table -- land surface `off`, surface
 layer `off` and radiation `analytic-clear-sky` -- each published as
@@ -655,7 +655,12 @@ branch (`thompson.cu`'s warm network, `thompson_classic.cu`, the generated
 `wrf_44` column, `thompson_fork.cu`, and `thompson_aerosol_warm.cu` with its
 shared header), so exact mode runs WRF's program unchanged
 (`tests/test_thompson_warm_rime_to_rain.py`). RCON (`mp_physics = 29`)
-carries the same branch and is not corrected, and the regional adjoint's
+carries the same branch (`module_mp_rcon.F:2879-2883`) and is repaired by its
+twin: in correct mode RCON's closed water charges that rime its heat of fusion
+(the `RCON_CLOSED_WATER` statement after `:3224`), so the melting is balanced.
+There the key switches the twin; skipping FQ26 compiles RCON with
+`RCON_WARM_RIME_AS_WRF`, which leaves that statement out as exact mode does
+(`tests/test_rcon_warm_rime_twin.py`). The regional adjoint's
 Thompson is compiled without the define (exact-mode arithmetic), as for FQ5.
 The hex MPAS v8.4.2 suite route carries the same correction under the same id
 (`mp_thompson`, `mp_thompson_aerosols`; MPAS `module_mp_thompson.F:2558`),
