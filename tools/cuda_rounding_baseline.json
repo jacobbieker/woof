@@ -5013,7 +5013,7 @@
    },
    {
     "file": "woof/core/kernels/obstacle_facets.cu",
-    "sha256": "be3f595ca8493b43f68bf46630aca3585a708afef4bcc9001ec22026e1e524da"
+    "sha256": "bc087cd0cef8820e5527a56ca3b449d39b5762f84945beeffadcb8aed185b7fb"
    },
    {
     "file": "woof/core/kernels/obstacle_heat.cu",
@@ -23847,7 +23847,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "c003552285f6655787976e372731a95b6932a5e876fe3c2d518225f5ae3df7c4"
+   "source_sha256": "0bcb7fbfca8b89a2288723e1b08201fdae86b188128ffdbd82bf63d8eddaa9cd"
   },
   "kernels:obstacle_heat": {
    "assessment": "static_diagnostic_only",
