@@ -620,7 +620,7 @@ both):
 | | compressible (km_opt = 3) | anelastic |
 |---|---|---|
 | zi (min resolved heat flux) | 1346 m | 1285 m (-4.5%) |
-| peak var(w) / w*^2 | 0.420 | 0.462 (+9.9%) |
+| peak var(w) / w*^2 | 0.42 | 0.46 (+9 to 10%) |
 | mixed-layer theta | 300.514 K | 300.507 K |
 | resolved w'theta' at 0.3 zi / Q | 0.570 | 0.616 |
 
