@@ -4635,6 +4635,18 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
     frames=MappingProxyType({"chem_megan": 144}),
 ),)
 
+# IFS gravity-wave drag (ifs_gwd), the unit's own composed module (woof.core.ifs_gwd.kernel_source) on an
+# RTX 3070 Laptop GPU, sm_86 NVRTC 13.4.92, 2026-12-31: 1,712 B (ifs_gwdrag_wms_column; ifs_gwdrag_column 144 B).
+KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
+    replace(row, complete=False) if "ifs_gwd" not in row.frames else row
+    for row in KERNEL_LOCAL_FRAME_RECORDINGS)
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="rtx-3070-laptop-aero", device="NVIDIA GeForce RTX 3070 Laptop GPU",
+    compute_capability="86", nvrtc_build="13.4.92", platform_family="linux",
+    measured="2026-12-31", complete=False,
+    frames=MappingProxyType({"ifs_gwd": 1712}),
+),)
+
 # MADE/SORGAM (chem_sorgam), production loader on the RTX A6000 workstation,
 # sm_86 NVRTC 13.4.92, 2026-11-08, both GPUWM_WRF_EXACT modes: 672 B (the
 # widest of chem_sorgam, chem_sorgam_drydep, chem_sorgam_sum_pm and chem_sorgam_ic).

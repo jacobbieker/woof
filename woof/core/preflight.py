@@ -2642,6 +2642,7 @@ KERNEL_MAX_LOCAL_SIZE_BYTES: dict[str, int] = {
     # the dycore-host units follow in their own places below.
     "chem_ageing": 0,
     "chem_bioemi": 0,  # sm_86 at NVRTC 13.4.92 (2026-12-28)
+    "ifs_gwd": 1712,  # sm_86 at NVRTC 13.4.92 (2026-12-31): ifs_gwdrag_column 144 B, ifs_gwdrag_wms_column 1,712 B
     "chem_megan": 144,  # sm_86 at NVRTC 13.4.92 (2026-12-31)
     "chem_drydep_gocart": 0,
     "chem_dust": 72,
