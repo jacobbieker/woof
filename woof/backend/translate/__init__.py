@@ -3711,7 +3711,11 @@ class _Rewriter:
                                # the whole unit fully inlined dropped the compiler service's connection
                                "k_water_split": "size",
                                "wrfchem_pnnl_mosaic_aerchem": "size", "wrfchem_pnnl_cbmz": "size",
-                               "wrfchem_pnnl_mosaic_cloudchem": "size"}
+                               "wrfchem_pnnl_mosaic_cloudchem": "size",
+                               # Lin's WRF-Chem variant (woof.core.lin, LIN_WETSCAV): fully inlined, Metal's
+                               # compiler service dropped the connection (XPC_ERROR_CONNECTION_INTERRUPTED) in
+                               # every attempt; the default lin_column keeps its inlined build
+                               "lin_column_wet": "size"}
 
     #: Units (known by a kernel they define) whose source ``__noinline__``
     #: functions are inlined too.  FAST_SBM's tile kernel, with its 23
