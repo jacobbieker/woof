@@ -28,6 +28,11 @@ LEDGER = "chemistry"
 KERNEL_MODULES = ()
 REQUIRES = ("t_phy", "p_phy", "rho", "qv", "p8w", "t8w", "z", "z_at_w", "dz8w")
 SET = "cbmz_mosaic_4bin"
+#: chem_opt 9 (CBMZ_MOSAIC_4BIN_AQ): the same 97 species, then MOSAIC's cloud-borne aerosol
+SET_AQ = "cbmz_mosaic_4bin_aq"
+#: MOSAIC's cloud-borne rows, in registry.chem:3950's order
+MOSAIC_CW_ROWS = tuple(f"{s}_cw0{n}" for n in range(1, 5)
+                       for s in ("so4", "no3", "cl", "nh4", "na", "oin", "oc", "bc", "num"))
 PHOTOLYSIS_KEY = "photolysis.ftuv"
 MOSAIC_KEY = "aerosol.mosaic"
 #: cbmz_driver's photolysis arguments, in its order (module_cbmz.F:79-84)
@@ -44,10 +49,16 @@ ALLOCATES = (
 )
 
 
-def package():
-    """The CBMZ_MOSAIC_4BIN package's species in Registry order (p index = position + 2)."""
+def aqueous(cfg) -> bool:
+    """True for a chem_opt 9 (CBMZ_MOSAIC_4BIN_AQ) run."""
+    return SET_AQ in [s.strip() for s in str(getattr(cfg, "chem_sets", "") or "").split(",")]
+
+
+def package(aq: bool = False):
+    """The CBMZ_MOSAIC_4BIN (or, ``aq``, CBMZ_MOSAIC_4BIN_AQ) package's species in Registry order (p index =
+    position + 2)."""
     from woof.core.chem_gas_profile import CBMZ_GASES
-    return tuple(CBMZ_GASES) + MOSAIC_ROWS
+    return tuple(CBMZ_GASES) + MOSAIC_ROWS + (MOSAIC_CW_ROWS if aq else ())
 
 
 def rows(table):
@@ -62,10 +73,11 @@ def optin_reason() -> str | None:
 
 def _table_refusal(table, cfg):
     names = {row.name for row in table.rows}
-    missing = [name for name in package() if name not in names]
+    aq = SET_AQ in table.sets
+    missing = [name for name in package(aq) if name not in names]
     if missing:
-        return f"CBMZ_MOSAIC_4BIN needs all of its rows; {missing} are not in this selection"
-    others = [name for name in table.sets if name != SET]
+        return f"CBMZ_MOSAIC_4BIN{'_AQ' if aq else ''} needs all of its rows; {missing} are not in this selection"
+    others = [name for name in table.sets if name != (SET_AQ if aq else SET)]
     if others:
         return (f"chem_sets {list(table.sets)} combine CBMZ_MOSAIC_4BIN with {others}; WRF runs one chem_opt "
                 "package")
@@ -83,21 +95,22 @@ def refusal(cfg):
 def runtime_values(names, cfg) -> np.ndarray:
     """Values for the opt-in's runtime names (the Registry's indices and counts, the namelist keys)."""
     from woof.core.chem_cbmz_emiss import EMISSIONS
-    index = {f"p_{name}": k + 2 for k, name in enumerate(package())}
+    aq = aqueous(cfg)
+    index = {f"p_{name}": k + 2 for k, name in enumerate(package(aq))}
     index.update({"p_qv": 2, "p_qc": 3})
     # ECBMZ_MOSAIC's emis_ant (registry.chem:4071): emiss_opt = 4 when the run enables an inventory for
     # emission.cbmz, else WRF's emiss_opt = 0 (the rows exist either way; nothing reads them then).
     index.update({f"p_{name}": k + 2 for k, name in enumerate(EMISSIONS)})
     emiss_opt = 4 if _emitting(cfg) else 0
     config = {
-        "chem_opt": 7, "n2o5_hetchem": int(getattr(cfg, "n2o5_hetchem", 0) or 0),
+        "chem_opt": 9 if aq else 7, "gaschem_onoff": 1, "phot_opt": 3, "n2o5_hetchem": int(getattr(cfg, "n2o5_hetchem", 0) or 0),
         "mosaic_aerchem_optaa": 1, "aerchem_onoff": 1, "mozart_ph_diag": 0,
         "emiss_opt": emiss_opt, "emiss_inpt_opt": 1,
         "kemit": int(getattr(cfg, "kemit", 1) or 1), "num_soil_layers": 4,
         "biomass_burn_opt": int(getattr(cfg, "biomass_burn_opt", 0) or 0), "start_month": 1,
         "bio_emiss_opt": int(getattr(cfg, "bio_emiss_opt", 0) or 0), "chem_in_opt": 0, "gas_ic_opt": 1,
     }
-    counts = {"num_chem": len(package()) + 1, "num_moist": 3, "num_emis_ant": len(EMISSIONS) + 1, "num_ebu": 1,
+    counts = {"num_chem": len(package(aq)) + 1, "num_moist": 3, "num_emis_ant": len(EMISSIONS) + 1, "num_ebu": 1,
               "num_emis_dust": 1, "num_soil_layers": 4}
     out = []
     for name in names:
@@ -218,7 +231,7 @@ def cold_start(ctx):
     profile = cbmz_background_profile(cp.asnumpy(ctx.met("z_at_w")))
     for name, value in profile.items():
         ctx.field(ctx.table.row(name))[...] = cp.asarray(value, dtype=cp.float32)
-    names = package()
+    names = package(aqueous(ctx.cfg))
     chem = stack(ctx, names, len(names) + 1)
     nz = chem.shape[2]
     col = np.zeros((chem.shape[0], 22, nz), np.float32)
@@ -232,7 +245,7 @@ def step(ctx, dt, ktau):
     run, dtstepc = chem_clock(ctx, dt, ktau)
     if not run:
         return
-    names = package()
+    names = package(aqueous(ctx.cfg))
     chem = stack(ctx, names, len(names) + 1)
     nz = chem.shape[2]
     clock = ctx.clock

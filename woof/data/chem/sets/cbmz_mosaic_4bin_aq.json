@@ -1,0 +1,8 @@
+{
+  "schema": "gpuwm.chem.set.v1",
+  "name": "cbmz_mosaic_4bin_aq",
+  "description": "WRF-Chem's CBMZ_MOSAIC_4BIN_AQ package, CBMZ_MOSAIC_4BIN's 97 species and MOSAIC's cloud-borne aerosol, 133 species (registry.chem:3950, WRF v4.8.1): chem_opt 7's processes, with MOSAIC's droplet activation and aerosol mixing (mixactivate), cloud chemistry (the CMU bulk aqueous chemistry) and wet scavenging (for Lin and Morrison-aerosol microphysics). Runs only in the Battelle/PNNL opt-in (optional/wrfchem_pnnl, WOOF_ENABLE_WRFCHEM_PNNL=1).",
+  "wrf_chem_opt": 9,
+  "wrf_tracer_opt": null,
+  "provenance": "registry.chem:3950 package cbmz_mosaic_4bin_aq chem_opt==9"
+}
