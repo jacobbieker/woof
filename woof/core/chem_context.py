@@ -87,12 +87,12 @@ CHEM_STEP_ORDER = (
     "optics.gocart",
     "photolysis.ftuv",
     "drydep.wesely", "drydep.gocart", "drydep.sorgam", "drydep.mosaic",
-    "mixing.vertmx",
+    "mixing.vertmx", "activation.mosaic",
     "settling.gocart",
     "convection.grell",
-    "chem.sulfur", "chem.radm2", "chem.cbmz",
+    "chem.sulfur", "chem.radm2", "chem.cbmz", "cloudchem.mosaic",
     "aging.gocart", "aerosol.sorgam", "aerosol.mosaic",
-    "wetdep.ls",
+    "wetdep.ls", "wetdep.mosaic",
     "coupling.thompson",
 )
 

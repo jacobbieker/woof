@@ -9751,12 +9751,12 @@ def validate_chem_config(cfg) -> None:
     why = ctrans_refusal(cfg, table)
     if why:
         raise ConfigurationRefused(why + ".")
-    if cfg.wetscav_onoff > 0:
+    if cfg.wetscav_onoff > 0 and not table.rows_for("wetdep.mosaic"):
         raise ConfigurationRefused(
             f"wetscav_onoff={cfg.wetscav_onoff}: aqueous scavenging needs a "
-            "gas-phase and cloud-chemistry mechanism, which this program does "
-            "not carry by design; wetscav_onoff < 0 selects the large-scale "
-            "washout (wetdep_ls).")
+            "gas-phase and cloud-chemistry mechanism, which only the Battelle/PNNL "
+            "opt-in's CBMZ_MOSAIC_4BIN_AQ set (chem_opt 9) carries; wetscav_onoff "
+            "< 0 selects the large-scale washout (wetdep_ls).")
     if cfg.dust_opt not in (0, 1, 3, 4):
         raise ConfigurationRefused(
             f"dust_opt={cfg.dust_opt}: only 1 (GOCART), 3 (AFWA) and 4 "

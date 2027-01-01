@@ -49,7 +49,7 @@ def step(ctx, dt, ktau):
     run, dtstepc = cz.chem_clock(ctx, dt, ktau)
     if not run:
         return
-    names = cz.package()
+    names = cz.package(cz.aqueous(ctx.cfg))
     chem = cz.stack(ctx, names, len(names) + 1)
 
     def col(name):
