@@ -76,6 +76,9 @@ def apply(state: DomainState, cfg: RunConfig, dt: float, *,
     launch_lin(
         theta, state.qv, state.qc, state.qr, state.qi, state.qs, state.qg,
         rho, pii, state.p, z, dz, state.ht, dt=dt, **surface,
+        # WRF-Chem's wet-scavenging inputs, when the chem set's wet scavenging allocated them (state.mp_wetscav,
+        # (5, nz, ny, nx): qlsink, precr, preci, precs, precg)
+        wet=getattr(state, "mp_wetscav", None),
         **partial_nest_fall.band_arguments(state))
     partial_nest_fall.after_inline(state)
     return finish_fields(state, cfg, theta, pii, dt, surface,
