@@ -273,6 +273,12 @@ class ObstacleWindow:
     cnx: int
     ny: int
     nx: int
+    #: The interior the window owns (domain columns ``i0:i1``, rows
+    #: ``j0:j1``; the spec's), for records gathered from windows.
+    i0: int = 0
+    i1: int = 0
+    j0: int = 0
+    j1: int = 0
 
     def rows(self) -> np.ndarray:
         return np.arange(self.cj0, self.cj0 + self.cny) % self.ny
@@ -310,18 +316,27 @@ _ATTACHED = ("_obstacles", "_obstacles_receipt", "_obstacle_heat",
              "_obstacle_scalars", "_obstacle_diffusion", "_obstacle_facets")
 
 
-def configure_window(state, spec, cfg) -> None:
+def configure_window(state, spec, cfg, geography=None) -> None:
     """Point a split run's slab or tile state at its window of the domain.
 
     ``spec`` is the window's ``tilestream.spec.TileSpec``.  The lists of
     the window the state served before are kept and come back when it
     serves that window again (a streamed buffer serves several tiles); a
     window not seen yet attaches at its first stage.  Off, nothing.
+    ``geography`` is the domain's gatherable geography (a mapping or host
+    store): ``obstacle_heat_opt = 2`` takes the domain's level heights from
+    it once (woof.core.obstacle_facets.domain_heights), for the facets' rays.
     """
     if not int(getattr(cfg, "obstacle_opt", 0) or 0):
         return
+    if (int(getattr(cfg, "obstacle_heat_opt", 0) or 0) == 2
+            and getattr(state, "_obstacle_domain_heights", None) is None):
+        from woof.core.obstacle_facets import domain_heights
+        state._obstacle_domain_heights = domain_heights(geography, state, spec)
     window = ObstacleWindow(int(spec.cj0), int(spec.ci0), int(spec.cny),
-                            int(spec.cnx), int(spec.ny), int(spec.nx))
+                            int(spec.cnx), int(spec.ny), int(spec.nx),
+                            *(int(getattr(spec, name, 0))
+                              for name in ("i0", "i1", "j0", "j1")))
     current = getattr(state, "_obstacle_window", None)
     if current == window:
         return
@@ -379,6 +394,7 @@ def attach(state, cfg, morph=None) -> ObstacleFaces | None:
     periodic_y = not (cfg.open_y or cfg.specified or cfg.nested)
     ring = _boundary_ring(cfg)
     window = getattr(state, "_obstacle_window", None)
+    domain = (morph, ring, periodic_x, periodic_y)
     if window is not None:
         # A split run's slab or tile (configure_window): the domain's
         # product and boundary ring cropped to the window.  The window's
@@ -442,10 +458,23 @@ def attach(state, cfg, morph=None) -> ObstacleFaces | None:
             # obstacle_heat_opt = 2: the surfaces are facets with live
             # temperatures (woof.core.obstacle_facets).
             from woof.core import obstacle_facets
-            _, solid, _ = _solid_cells(morph, z_w, cfg, _boundary_ring(cfg))
+            _, solid, _ = _solid_cells(morph, z_w, cfg, ring)
+            rays = None
+            if window is not None:
+                # The rays cross the whole domain: its solid mask and level
+                # heights, so a window's facets see what the resident's do.
+                heights = getattr(state, "_obstacle_domain_heights", None)
+                if heights is None:
+                    raise RuntimeError(
+                        "obstacle_heat_opt = 2 on a split grid needs the "
+                        "domain's level heights (configure_window with the "
+                        "domain geography)")
+                d_morph, d_ring, d_px, d_py = domain
+                _, d_solid, _ = _solid_cells(d_morph, heights, cfg, d_ring)
+                rays = (heights, d_solid, d_px, d_py)
             facets = obstacle_facets.attach(
                 state, cfg, state._obstacle_heat, z_w=z_w, solid=solid,
-                periodic=(periodic_x, periodic_y))
+                periodic=(periodic_x, periodic_y), window=window, domain=rays)
             if facets is not None:
                 receipt["facets"] = facets.receipt
     cat = lambda n: cp.asarray(np.concatenate([fu[n], fv[n], fw[n]]))

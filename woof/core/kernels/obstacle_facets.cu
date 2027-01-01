@@ -252,13 +252,14 @@ extern "C" __global__ void obstacle_facet_rays(
 
 // The absorbed shortwave of every facet (W m-2), one thread per facet:
 //   (1 - albedo) (dni cos_i lit + dif f_sky + alb_g (dir_h + dif) f_ground)
-// with the sun's unit vector sun (grid frame, up > 0), dni = dir_h / sun_up,
-// cos_i = n . sun, lit from a ray towards the sun.  dir_h, dif and alb_g are
-// per column (the column of the facet's air cell).
+// with the sun's unit vector at the facet's column (sun (ncolumn, 3), grid
+// frame, up > 0), dni = dir_h / sun_up, cos_i = n . sun, lit from a ray
+// towards the sun.  dir_h, dif and alb_g are per column too (the column of
+// the facet's air cell).
 extern "C" __global__ void obstacle_facet_sun(
     int nface, int nx, int ny, int nz, float dx, float dy, float ds,
     float ztop, int max_steps, int periodic_x, int periodic_y,
-    float sx, float sy, float sz, const float *origin, const int *slot,
+    const float *sun, const float *origin, const int *slot,
     const int *column, const float *albedo, const float *f_sky,
     const float *f_ground, const float *dir_h, const float *dif,
     const float *alb_g, const unsigned char *solid, const float *zw,
@@ -266,13 +267,14 @@ extern "C" __global__ void obstacle_facet_sun(
     int f = blockDim.x * blockIdx.x + threadIdx.x;
     if (f >= nface) return;
     int s = slot[f];
+    int c = column[f];
+    float sx = sun[3 * c], sy = sun[3 * c + 1], sz = sun[3 * c + 2];
     float cosi = s == 0 ? sx : s == 1 ? -sx : s == 2 ? sy : s == 3 ? -sy : sz;
     int lit = 0;
     if (sz > 0.0f && cosi > 0.0f)
         lit = obf_march(origin[3 * f], origin[3 * f + 1], origin[3 * f + 2],
                         sx, sy, sz, nx, ny, nz, dx, dy, ds, ztop, max_steps,
                         periodic_x, periodic_y, solid, zw) == 0;
-    int c = column[f];
     float beam = 0.0f;
     if (lit) beam = __fmul_rn(__fdiv_rn(dir_h[c], sz), cosi);
     float sky = __fmul_rn(dif[c], f_sky[f]);

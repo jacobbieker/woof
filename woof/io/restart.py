@@ -671,6 +671,9 @@ STATE_INFRA_ATTRS = frozenset({
     # window (woof.core.obstacles.configure_window; same attach, same
     # product binding).
     "_obstacle_window", "_obstacle_windows",
+    # obstacle_heat_opt = 2 on a split grid: the domain's level heights for
+    # the facets' rays, rebuilt from the domain geography.
+    "_obstacle_domain_heights",
     # obstacle_heat_opt = 2's facets (woof.core.obstacle_facets): rebuilt by
     # the same attach; their temperatures ride in the facets/ namespace as
     # records keyed by face, held in _obstacle_facets_restored until the
