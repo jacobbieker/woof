@@ -77,3 +77,14 @@ def test_signed_zero_inputs_are_wrfs():
         assert got[name].tobytes() == fx[f"z_out_{name}"].tobytes(), name
     for name in WET_FIELDS:
         assert got[name].tobytes() == fx[f"z_wet_{name}"].tobytes(), name
+
+
+@pytest.mark.gpu
+@requires_gpu
+@pytest.mark.skipif(not STRICT, reason="bitwise claims run under GPUWM_WRF_EXACT=1, as the Lin parity gate")
+def test_the_default_lin_keeps_wrfs_zero_signs_in_exact_mode():
+    """GPUWM_WRF_EXACT=1: the default Lin's clamps keep a -0.0 as WRF's do (woof.core.kernels._lin_clamps)."""
+    fx = _fixture()
+    got = run_fixture_columns(_signed_zero(fx))
+    for name in STATE_FIELDS + SURFACE_FIELDS:
+        assert got[name].tobytes() == fx[f"z_out_{name}"].tobytes(), name
