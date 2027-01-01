@@ -423,3 +423,4 @@ tests/test_wrfchem_pnnl_cbmz_parity.py  needs the WRF-Chem PNNL opt-in (WOOF_ENA
 
 # Its fixtures are written by the module itself; its emitted-mass and step tests are card tests.
 tests/test_chem_inventory_frames.py  needs a CUDA device for its emitted-mass and step tests; the GPU shards run it (tools/battery/gpu_shard_files.txt).
+tests/test_wrfchem_pnnl_mosaic_cloudchem_parity.py  needs the WRF-Chem PNNL opt-in (WOOF_ENABLE_WRFCHEM_PNNL=1 and the Battelle/PNNL-terms source under optional/wrfchem_pnnl, which no default build or wheel carries); a leg that opts in runs it against the opt-in's committed oracle fixtures.
