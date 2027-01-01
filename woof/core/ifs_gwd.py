@@ -109,7 +109,10 @@ MODULE_OPTIONS = ("--fmad=false", "-DGPUWM_ROUNDS_EACH_PRODUCT=1")
 @lru_cache(maxsize=None)
 def _module(source: str):
     import cupy as cp
-    return cp.RawModule(code=source, options=MODULE_OPTIONS)
+    from woof.certify.kernel_manifest import record_module
+    module = cp.RawModule(code=source, options=MODULE_OPTIONS)
+    record_module("woof.core.ifs_gwd:_module", source=source, options=MODULE_OPTIONS, module=module)
+    return module
 
 
 def _kernels():

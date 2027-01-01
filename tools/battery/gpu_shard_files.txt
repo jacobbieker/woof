@@ -2907,11 +2907,14 @@ tests/test_hex_var_window.py
 tests/test_hex_wrf_hydro_r2.py
 tests/test_ifs_gwd_port.py
 tests/test_ifs_gwd_route.py
+tests/test_ifs_spp_ntiedtke.py
 tests/test_kernel_pack_other_nvrtc.py
 tests/test_kf_convective_snow_ratio.py
+tests/test_lin_wetscav_fields_gpu.py
 tests/test_lts_interface_damping_gpu.py
 tests/test_metal_private_array_initializer.py
 tests/test_morrison_aero_vapour_limit_gpu.py
+tests/test_morrison_aero_wetscav_fields_gpu.py
 tests/test_mpas_ocean_deriv_two_parity.py
 tests/test_mpas_ocean_split_step_dry_parity.py
 tests/test_mpas_ocean_units_parity.py
@@ -2920,6 +2923,7 @@ tests/test_nest_held.py
 tests/test_nest_loglaw.py
 tests/test_noah_soil_layers_gpu.py
 tests/test_noahmp_dvic_corrections.py
+tests/test_ntiedtke_spp_factors_not_held.py
 tests/test_obstacle_diffusion.py
 tests/test_partial_nest_fall.py
 tests/test_partial_nest_memory.py
@@ -2943,7 +2947,6 @@ tests/test_var_radar.py
 tests/test_windfarm_fitch_cells_480.py
 tests/test_wrfchem_pnnl_cbmz_parity.py
 tests/test_wrfchem_pnnl_mosaic_cloudchem_parity.py
-tests/test_ifs_spp_ntiedtke.py
 tests/test_wrfchem_pnnl_mosaic_column_parity.py
 tests/test_wrfchem_pnnl_mosaic_driver_parity.py
 tests/test_wrfchem_pnnl_mosaic_mixactivate_parity.py

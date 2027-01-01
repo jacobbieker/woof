@@ -149,6 +149,8 @@ def _seam_stubbed_driver(monkeypatch, e_sgs):
         state=FakeState(),
         fields=fields,
         terrain_drag=None,
+        # ifs_gwd = 1 rides the same PBL slot (PhysicsDriver.ifs_gwd, None when off).
+        ifs_gwd=None,
         bldt_seconds=72.0,
         _shinhong_passenger_advisory=False,
         _shinhong_entry_advisory=False,
