@@ -147,6 +147,7 @@ struct MosaicModule {
     double diff_nh4;
     double diff_no3;
     double diff_so4;
+    float dlndg_nimptblgrow;
     float dlo_sect[8];
     double dp_dry_a[8];
     double dp_wet_a[8];
@@ -404,6 +405,7 @@ struct MosaicModule {
     int iprint_mosaic_fe1;
     int iprint_mosaic_input_ok;
     int iprint_mosaic_perform_stats;
+    bool is_aerosol[256];
     int ismpa_a;
     int ismpa_g;
     int ismpbb_a;
@@ -1423,6 +1425,7 @@ struct MosaicModule {
     int p_hysw_a06;
     int p_hysw_a07;
     int p_hysw_a08;
+    int p_msa;
     int p_msa_a01;
     int p_msa_a02;
     int p_msa_a03;
@@ -2289,6 +2292,8 @@ struct MosaicModule {
     double rtol_mesa;
     double sat_ratio[15];
     double sat_soa[103];
+    float scavimptblnum[640];
+    float scavimptblvol[640];
     double sfc_a[103];
     double sigma_soln[8];
     double sigma_water;
@@ -2589,6 +2594,14 @@ __device__ void mo_dgbfa(MosaicModule &mod, double *abd, int lda, int n, int ml,
 __device__ void mo_dgbsl(MosaicModule &mod, const double *abd, int lda, int n, int ml, int mu, const int *ipvt, double *b, int job);
 __device__ void mo_dgefa(MosaicModule &mod, double *a, int lda, int n, int *ipvt, int &info);
 __device__ void mo_dgesl(MosaicModule &mod, const double *a, int lda, int n, const int *ipvt, double *b, int job);
+__device__ void mo_wetscav_cbmz_mosaic(MosaicModule &mod, int id, int ktau, float dtstep, int ktauc, int config_flags, float dtstepc, const float *alt, const float *t_phy, const float *p8w, const float *t8w, const float *p_phy, float *chem, const float *rho_phy, const float *cldfra, const float *qlsink, const float *precr, const float *preci, const float *precs, const float *precg, float *qsrflx, const float *gas_aqfrac, int numgas_aqfrac, int ids, int ide, int jds, int jde, int kds, int kde, int ims, int ime, int jms, int jme, int kms, int kme, int its, int ite, int jts, int jte, int kts, int kte);
+__device__ void mo_wetscav(MosaicModule &mod, int id, int ktau, float dtstep, int ktauc, int config_flags, float dtstepc, const float *alt, const float *t_phy, const float *p8w, const float *t8w, const float *p_phy, float *chem, const float *rho_phy, const float *cldfra, const float *qlsink, const float *precr, const float *preci, const float *precs, const float *precg, float *qsrflx, const float *gas_aqfrac, int numgas_aqfrac, int ntype_aer, const int *nsize_aer, const int *ncomp_aer, const int *massptr_aer, const float *dens_aer, const int *numptr_aer, int maxd_acomp, int maxd_asize, int maxd_atype, int maxd_aphase, int ai_phase, int cw_phase, const float *volumcen_sect, const float *volumlo_sect, const float *volumhi_sect, const int *waterptr_aer, float dens_water_aer, const float *scavimptblvol, const float *scavimptblnum, int nimptblgrow_mind, int nimptblgrow_maxd, float dlndg_nimptblgrow, int ids, int ide, int jds, int jde, int kds, int kde, int ims, int ime, int jms, int jme, int kms, int kme, int its, int ite, int jts, int jte, int kts, int kte);
+__device__ void mo_aerimpactscav(MosaicModule &mod, int ims, int ime, int kms, int kme, int jms, int jme, int its, int ite, int kts, int kte, int jts, int jte, int num_chem, int ntype_aer, const int *nsize_aer, const int *ncomp_aer, const int *massptr_aer, const float *dens_aer, const int *numptr_aer, int maxd_acomp, int maxd_asize, int maxd_atype, int maxd_aphase, int ai_phase, const float *volumcen_sect, const float *volumlo_sect, const float *volumhi_sect, const int *waterptr_aer, float dens_water_aer, const float *scavimptblvol, const float *scavimptblnum, int nimptblgrow_mind, int nimptblgrow_maxd, float dlndg_nimptblgrow, float deltat, const float *t, const float *pmid, const float *pdel, const float *chem, const bool *isprx, const float *fapx, const float *pfx, const float *pfx_inrain, float *dqdt, bool *dotend, float *qsrflx);
+__device__ void mo_initwet(MosaicModule &mod, int ntype_aer, const int *nsize_aer, const int *ncomp_aer, const int *massptr_aer, const float *dens_aer, const int *numptr_aer, int maxd_acomp, int maxd_asize, int maxd_atype, int maxd_aphase, const float *dcen_sect, const float *sigmag_aer, const int *waterptr_aer, float dens_water_aer, float *scavimptblvol, float *scavimptblnum, int nimptblgrow_mind, int nimptblgrow_maxd, float &dlndg_nimptblgrow);
+__device__ void mo_calc_1_impact_rate(MosaicModule &mod, float dg0, float sigmag, float rhoaero, float temp, float press, float &scavratenum, float &scavratevol, int lunerr);
+__device__ void mo_gasrainscav(MosaicModule &mod, int ims, int ime, int kms, int kme, int jms, int jme, int its, int ite, int kts, int kte, int jts, int jte, int num_chem, int config_flags, float deltat, const float *t, const float *pmid, const float *pdel, const float *chem, const bool *isprx, const float *fapx, const float *pfx, const float *pfx_inrain, float *dqdt, bool *dotend, float *qsrflx);
+__device__ void mo_mlinft(MosaicModule &mod, const float *x, const float *y, float *a, int n, int m, int mmaxd, float &rmserr);
+__device__ void mo_linsolv(MosaicModule &mod, float *a, float *x, float *b, int n, int m1, int m2, int &jflag);
 __device__ void mo_mosaic(MosaicModule &mod, int k, int m, double dtchem, const int *vbs_nbin) {
     double yh2o = 0;
     double dumdum = 0;
@@ -25952,7 +25965,7 @@ __device__ void mo_init_data_mosaic_ptr(MosaicModule &mod, int id, bool *is_aero
     }
     // 7593: character assignment omitted
     // 7594: character assignment omitted
-    // 7596: initwet omitted
+    mo_initwet(mod, mod.ntype_aer, mod.nsize_aer, mod.ncomp_aer, mod.massptr_aer, mod.dens_aer, mod.numptr_aer, 400, 8, 1, 2, mod.dcen_sect, mod.sigmag_aer, mod.waterptr_aer, 1.0f, mod.scavimptblvol, mod.scavimptblnum, -7, 12, mod.dlndg_nimptblgrow); // 7596
     return; // 7605
 }
 __device__ void mo_mosaic_drydep_driver(MosaicModule &mod, int id, double curr_secs, int ktau, float dtstep, int config_flags, float gmt, int julday, const float *t_phy, const float *rho_phy, const float *p_phy, const float *ust, const float *aer_res, const float *moist, float *chem, float *ddvel, int ids, int ide, int jds, int jde, int kds, int kde, int ims, int ime, int jms, int jme, int kms, int kme, int its, int ite, int jts, int jte, int kts, int kte) {
@@ -32032,6 +32045,932 @@ __device__ void mo_dgesl(MosaicModule &mod, const double *a, int lda, int n, con
     f2cu_L100:; // 4886: label 100
     return; // 4887
 }
+__device__ void mo_wetscav_cbmz_mosaic(MosaicModule &mod, int id, int ktau, float dtstep, int ktauc, int config_flags, float dtstepc, const float *alt, const float *t_phy, const float *p8w, const float *t8w, const float *p_phy, float *chem, const float *rho_phy, const float *cldfra, const float *qlsink, const float *precr, const float *preci, const float *precs, const float *precg, float *qsrflx, const float *gas_aqfrac, int numgas_aqfrac, int ids, int ide, int jds, int jde, int kds, int kde, int ims, int ime, int jms, int jme, int kms, int kme, int its, int ite, int jts, int jte, int kts, int kte) {
+    mo_wetscav(mod, id, ktau, dtstep, ktauc, config_flags, dtstepc, alt, t_phy, p8w, t8w, p_phy, chem, rho_phy, cldfra, qlsink, precr, preci, precs, precg, qsrflx, gas_aqfrac, numgas_aqfrac, mod.ntype_aer, mod.nsize_aer, mod.ncomp_aer, mod.massptr_aer, mod.dens_aer, mod.numptr_aer, 400, 8, 1, 2, mod.ai_phase, mod.cw_phase, mod.volumcen_sect, mod.volumlo_sect, mod.volumhi_sect, mod.waterptr_aer, 1.0f, mod.scavimptblvol, mod.scavimptblnum, -7, 12, mod.dlndg_nimptblgrow, ids, ide, jds, jde, kds, kde, ims, ime, jms, jme, kms, kme, its, ite, jts, jte, kts, kte); // 59
+}
+__device__ void mo_wetscav(MosaicModule &mod, int id, int ktau, float dtstep, int ktauc, int config_flags, float dtstepc, const float *alt, const float *t_phy, const float *p8w, const float *t8w, const float *p_phy, float *chem, const float *rho_phy, const float *cldfra, const float *qlsink, const float *precr, const float *preci, const float *precs, const float *precg, float *qsrflx, const float *gas_aqfrac, int numgas_aqfrac, int ntype_aer, const int *nsize_aer, const int *ncomp_aer, const int *massptr_aer, const float *dens_aer, const int *numptr_aer, int maxd_acomp, int maxd_asize, int maxd_atype, int maxd_aphase, int ai_phase, int cw_phase, const float *volumcen_sect, const float *volumlo_sect, const float *volumhi_sect, const int *waterptr_aer, float dens_water_aer, const float *scavimptblvol, const float *scavimptblnum, int nimptblgrow_mind, int nimptblgrow_maxd, float dlndg_nimptblgrow, int ids, int ide, int jds, int jde, int kds, int kde, int ims, int ime, int jms, int jme, int kms, int kme, int its, int ite, int jts, int jte, int kts, int kte) {
+    int i = 0;
+    int j = 0;
+    int k = 0;
+    int l = 0;
+    int m = 0;
+    int n = 0;
+    int lmasscw = 0;
+    int lnumcw = 0;
+    float scale = 0;
+    float delpfhalf = 0;
+    float dump = 0;
+    float fapincld = 0;
+    float fapoutcld = 0;
+    float faptot = 0;
+    float fapmin_ls = 0;
+    float fracscav = 0;
+    float pf_above = 0;
+    float pf_below = 0;
+    float pdel_fac = 0;
+    float pfoutcld = 0;
+    float pfsmall_ls = 0;
+    float pfsmall_min = 0;
+    float sumfa = 0;
+    float sumpf = 0;
+    float sumpffa = 0;
+    bool dotend[256] = {};
+    double *f2cu_wsd0 = mod.ws_d;
+    int *f2cu_wsi0 = mod.ws_i;
+    float *f2cu_wsf0 = mod.ws_f;
+    bool *isprx = reinterpret_cast<bool *>(mod.ws_i); mod.ws_i += (((((ime-ims)+1))*(((kme-kms)+1))*(((jme-jms)+1))) + 3) / 4;
+    float *pdel = mod.ws_f; mod.ws_f += (((ime-ims)+1))*(((kme-kms)+1))*(((jme-jms)+1));
+    float *delpf = mod.ws_f; mod.ws_f += (((kme-kms)+1));
+    float *fac_pwght_ls = mod.ws_f; mod.ws_f += (((kme-kms)+1));
+    float *fapx = mod.ws_f; mod.ws_f += (((ime-ims)+1))*(((kme-kms)+1))*(((jme-jms)+1));
+    float *pf_ls = mod.ws_f; mod.ws_f += (((kme-kms)+1));
+    float *pfx = mod.ws_f; mod.ws_f += (((ime-ims)+1))*(((kme-kms)+1))*(((jme-jms)+1));
+    float *pfx_inrain = mod.ws_f; mod.ws_f += (((ime-ims)+1))*(((kme-kms)+1))*(((jme-jms)+1));
+    float *dqdt = mod.ws_f; mod.ws_f += (((ime-ims)+1))*(((kme-kms)+1))*(((jme-jms)+1))*(((mod.num_chem-1)+1));
+    if ((mod.ws_d > mod.ws_d_end || mod.ws_i > mod.ws_i_end || mod.ws_f > mod.ws_f_end) && mod.f2cu_fatal == 0) mod.f2cu_fatal = -148;  // workspace overrun
+    for (int f2cu_i850 = 0; f2cu_i850 < ((mod.num_chem-1)+1); ++f2cu_i850) dotend[((1+f2cu_i850)-1)] = false; // 255
+    for (int f2cu_i854 = 0; f2cu_i854 < ((mod.num_chem-1)+1); ++f2cu_i854) for (int f2cu_i853 = 0; f2cu_i853 < ((jme-jms)+1); ++f2cu_i853) for (int f2cu_i852 = 0; f2cu_i852 < ((kme-kms)+1); ++f2cu_i852) for (int f2cu_i851 = 0; f2cu_i851 < ((ime-ims)+1); ++f2cu_i851) dqdt[((ims+f2cu_i851)-ims)+(((kms+f2cu_i852)-kms))*(((ime-ims)+1))+(((jms+f2cu_i853)-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+(((1+f2cu_i854)-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))] = 0.0f; // 256
+    for (int f2cu_i857 = 0; f2cu_i857 < ((mod.num_chem-1)+1); ++f2cu_i857) for (int f2cu_i856 = 0; f2cu_i856 < ((jme-jms)+1); ++f2cu_i856) for (int f2cu_i855 = 0; f2cu_i855 < ((ime-ims)+1); ++f2cu_i855) qsrflx[((ims+f2cu_i855)-ims)+(((jms+f2cu_i856)-jms))*(((ime-ims)+1))+(((1+f2cu_i857)-1))*((((ime-ims)+1))*(((jme-jms)+1)))] = 0.0f; // 257
+    { int f2cu_e1 = jte; for (j = jts; j <= f2cu_e1; j += 1) { // 261
+        { int f2cu_e2 = kte; for (k = kts; k <= f2cu_e2; k += 1) { // 262
+            { int f2cu_e3 = ite; for (i = its; i <= f2cu_e3; i += 1) { // 263
+                pdel[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))] = FSUB(p8w[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))],p8w[(i-ims)+(((k+1)-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))]); // 264
+            } }
+        } }
+        { int f2cu_e2 = kte; for (k = kts; k <= f2cu_e2; k += 1) { // 268
+            { int f2cu_e3 = ite; for (i = its; i <= f2cu_e3; i += 1) { // 269
+                scale = FSUB(1.0f,FMUL(dtstepc,qlsink[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))])); // 270
+                scale = f2cu_maxf(0.0f,f2cu_minf(1.0f,scale)); // 271
+                if ((qlsink[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))] > 0.0f)) { // 272
+                    pdel_fac = FDIV(pdel[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))],9.81000042f); // 273
+                    { int f2cu_e5 = ntype_aer; for (n = 1; n <= f2cu_e5; n += 1) { // 274
+                        { int f2cu_e6 = nsize_aer[(n-1)]; for (m = 1; m <= f2cu_e6; m += 1) { // 275
+                            { int f2cu_e7 = ncomp_aer[(n-1)]; for (l = 1; l <= f2cu_e7; l += 1) { // 276
+                                lmasscw = massptr_aer[(l-1)+((m-1))*(((maxd_acomp-1)+1))+((n-1))*((((maxd_acomp-1)+1))*(((maxd_asize-1)+1)))+((cw_phase-1))*(((((maxd_acomp-1)+1))*(((maxd_asize-1)+1)))*(((maxd_atype-1)+1)))]; // 277
+                                if ((lmasscw < 2)) {
+                                    continue; // 278
+                                }
+                                qsrflx[(i-ims)+((j-jms))*(((ime-ims)+1))+((lmasscw-1))*((((ime-ims)+1))*(((jme-jms)+1)))] = FADD(qsrflx[(i-ims)+((j-jms))*(((ime-ims)+1))+((lmasscw-1))*((((ime-ims)+1))*(((jme-jms)+1)))],FMUL(FMUL(chem[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((lmasscw-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))],FSUB(scale,1.0f)),pdel_fac)); // 279
+                                chem[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((lmasscw-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))] = FMUL(chem[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((lmasscw-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))],scale); // 280
+                            } }
+                            lnumcw = numptr_aer[(m-1)+((n-1))*(((maxd_asize-1)+1))+((cw_phase-1))*((((maxd_asize-1)+1))*(((maxd_atype-1)+1)))]; // 282
+                            if ((lnumcw < 2)) {
+                                continue; // 283
+                            }
+                            qsrflx[(i-ims)+((j-jms))*(((ime-ims)+1))+((lnumcw-1))*((((ime-ims)+1))*(((jme-jms)+1)))] = FADD(qsrflx[(i-ims)+((j-jms))*(((ime-ims)+1))+((lnumcw-1))*((((ime-ims)+1))*(((jme-jms)+1)))],FMUL(FMUL(chem[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((lnumcw-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))],FSUB(scale,1.0f)),pdel_fac)); // 284
+                            chem[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((lnumcw-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))] = FMUL(chem[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((lnumcw-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))],scale); // 285
+                        } }
+                    } }
+                }
+            } }
+        } }
+    } }
+    if ((!(mod.cfg_chem_opt == 202))) { // 294
+        { int f2cu_e2 = f2cu_mini(mod.num_chem,numgas_aqfrac); for (l = 2; l <= f2cu_e2; l += 1) { // 295
+            if (mod.is_aerosol[(l-1)]) {
+                continue; // 296: GO TO 290, the DO's terminal
+            }
+            { int f2cu_e3 = jte; for (j = jts; j <= f2cu_e3; j += 1) { // 297
+                { int f2cu_e4 = kte; for (k = kts; k <= f2cu_e4; k += 1) { // 298
+                    { int f2cu_e5 = ite; for (i = its; i <= f2cu_e5; i += 1) { // 299
+                        fracscav = FMUL(FMUL(dtstepc,qlsink[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))]),gas_aqfrac[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((l-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))]); // 300
+                        if ((fracscav > 0.0f)) { // 301
+                            fracscav = f2cu_minf(1.0f,fracscav); // 302
+                            scale = FSUB(1.0f,fracscav); // 303
+                            pdel_fac = FDIV(pdel[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))],284.156464f); // 304
+                            qsrflx[(i-ims)+((j-jms))*(((ime-ims)+1))+((l-1))*((((ime-ims)+1))*(((jme-jms)+1)))] = FADD(qsrflx[(i-ims)+((j-jms))*(((ime-ims)+1))+((l-1))*((((ime-ims)+1))*(((jme-jms)+1)))],FMUL(FMUL(chem[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((l-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))],FSUB(scale,1.0f)),pdel_fac)); // 305
+                            chem[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((l-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))] = FMUL(chem[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((l-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))],scale); // 306
+                        }
+                    } }
+                } }
+            } }
+        } }
+    }
+    fapmin_ls = 0.00100000005f; // 320
+    pfsmall_ls = 1.00000001e-07f; // 321
+    for (int f2cu_i860 = 0; f2cu_i860 < ((jme-jms)+1); ++f2cu_i860) for (int f2cu_i859 = 0; f2cu_i859 < ((kme-kms)+1); ++f2cu_i859) for (int f2cu_i858 = 0; f2cu_i858 < ((ime-ims)+1); ++f2cu_i858) isprx[((ims+f2cu_i858)-ims)+(((kms+f2cu_i859)-kms))*(((ime-ims)+1))+(((jms+f2cu_i860)-jms))*((((ime-ims)+1))*(((kme-kms)+1)))] = false; // 323
+    for (int f2cu_i863 = 0; f2cu_i863 < ((jme-jms)+1); ++f2cu_i863) for (int f2cu_i862 = 0; f2cu_i862 < ((kme-kms)+1); ++f2cu_i862) for (int f2cu_i861 = 0; f2cu_i861 < ((ime-ims)+1); ++f2cu_i861) pfx[((ims+f2cu_i861)-ims)+(((kms+f2cu_i862)-kms))*(((ime-ims)+1))+(((jms+f2cu_i863)-jms))*((((ime-ims)+1))*(((kme-kms)+1)))] = 0.0f; // 324
+    for (int f2cu_i866 = 0; f2cu_i866 < ((jme-jms)+1); ++f2cu_i866) for (int f2cu_i865 = 0; f2cu_i865 < ((kme-kms)+1); ++f2cu_i865) for (int f2cu_i864 = 0; f2cu_i864 < ((ime-ims)+1); ++f2cu_i864) pfx_inrain[((ims+f2cu_i864)-ims)+(((kms+f2cu_i865)-kms))*(((ime-ims)+1))+(((jms+f2cu_i866)-jms))*((((ime-ims)+1))*(((kme-kms)+1)))] = 0.0f; // 325
+    for (int f2cu_i869 = 0; f2cu_i869 < ((jme-jms)+1); ++f2cu_i869) for (int f2cu_i868 = 0; f2cu_i868 < ((kme-kms)+1); ++f2cu_i868) for (int f2cu_i867 = 0; f2cu_i867 < ((ime-ims)+1); ++f2cu_i867) fapx[((ims+f2cu_i867)-ims)+(((kms+f2cu_i868)-kms))*(((ime-ims)+1))+(((jms+f2cu_i869)-jms))*((((ime-ims)+1))*(((kme-kms)+1)))] = 0.0f; // 326
+    { int f2cu_e1 = jte; for (j = jts; j <= f2cu_e1; j += 1) { // 329
+        { int f2cu_e2 = ite; for (i = its; i <= f2cu_e2; i += 1) { // 330
+            pf_below = 0.0f; // 336
+            { int f2cu_e3 = kts; for (k = kte; k >= f2cu_e3; k += -1) { // 337
+                pf_above = pf_below; // 338
+                pf_below = FADD(FADD(FADD(precr[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))],preci[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))]),precs[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))]),precg[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))]); // 339
+                if ((pf_below < pfsmall_ls)) {
+                    pf_below = 0.0f; // 340
+                }
+                delpf[(k-kms)] = FSUB(pf_below,pf_above); // 341
+                pf_ls[(k-kms)] = FMUL(0.5f,FADD(pf_below,pf_above)); // 342
+                if ((pf_ls[(k-kms)] < pfsmall_ls)) {
+                    pf_ls[(k-kms)] = 0.0f; // 343
+                }
+            } }
+            { int f2cu_e3 = kts; for (k = kte; k >= f2cu_e3; k += -1) { // 349
+                if ((k == kte)) { // 350
+                    delpfhalf = FMUL(0.5f,delpf[(k-kms)]); // 352
+                    if ((delpfhalf > 0.0f)) { // 353
+                        fac_pwght_ls[(k-kms)] = f2cu_maxf(cldfra[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))],fapmin_ls); // 354
+                        sumpffa = FMUL(delpfhalf,fac_pwght_ls[(k-kms)]); // 355
+                        sumpf = delpfhalf; // 356
+                    } else {
+                        fac_pwght_ls[(k-kms)] = fapmin_ls; // 358
+                        sumpffa = 0.0f; // 359
+                        sumpf = 0.0f; // 360
+                    }
+                } else {
+                    delpfhalf = FMUL(0.5f,delpf[((k+1)-kms)]); // 364
+                    if ((delpfhalf > 0.0f)) { // 365
+                        sumpffa = FADD(sumpffa,FMUL(delpfhalf,f2cu_maxf(cldfra[(i-ims)+(((k+1)-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))],fapmin_ls))); // 366
+                        sumpf = FADD(sumpf,delpfhalf); // 367
+                        fac_pwght_ls[(k-kms)] = f2cu_maxf(FDIV(sumpffa,sumpf),fapmin_ls); // 368
+                    } else {
+                        fac_pwght_ls[(k-kms)] = fac_pwght_ls[((k+1)-kms)]; // 370
+                        sumpffa = f2cu_maxf(FADD(sumpffa,FMUL(delpfhalf,fac_pwght_ls[(k-kms)])),0.0f); // 371
+                        sumpf = f2cu_maxf(FADD(sumpf,delpfhalf),0.0f); // 372
+                    }
+                    delpfhalf = FMUL(0.5f,delpf[(k-kms)]); // 375
+                    if ((delpfhalf > 0.0f)) { // 376
+                        sumpffa = FADD(sumpffa,FMUL(delpfhalf,f2cu_maxf(cldfra[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))],fapmin_ls))); // 377
+                        sumpf = FADD(sumpf,delpfhalf); // 378
+                        fac_pwght_ls[(k-kms)] = f2cu_maxf(FDIV(sumpffa,sumpf),fapmin_ls); // 379
+                    } else {
+                        sumpffa = f2cu_maxf(FADD(sumpffa,FMUL(delpfhalf,fac_pwght_ls[(k-kms)])),0.0f); // 382
+                        sumpf = f2cu_maxf(FADD(sumpf,delpfhalf),0.0f); // 383
+                    }
+                }
+            } }
+            { int f2cu_e3 = kts; for (k = kte; k >= f2cu_e3; k += -1) { // 396
+                sumpf = 0.0f; // 405
+                sumfa = 0.0f; // 406
+                if ((pf_ls[(k-kms)] > 0.0f)) { // 417
+                    faptot = FMUL(0.5f,fac_pwght_ls[(k-kms)]); // 418
+                    fapincld = f2cu_minf(faptot,cldfra[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))]); // 419
+                    fapoutcld = f2cu_maxf(0.0f,FSUB(faptot,fapincld)); // 420
+                    pfoutcld = FMUL(pf_ls[(k-kms)],FDIV(fapoutcld,faptot)); // 421
+                    if ((pfoutcld >= pfsmall_ls)) { // 422
+                        isprx[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))] = true; // 423
+                        pfx[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))] = pfoutcld; // 424
+                        fapx[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))] = fapoutcld; // 425
+                        pfx_inrain[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))] = FDIV(pf_ls[(k-kms)],faptot); // 426
+                        sumpf = FADD(sumpf,pfx[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))]); // 427
+                        sumfa = FADD(sumfa,fapx[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))]); // 428
+                    }
+                }
+            } }
+        } }
+    } }
+    mo_aerimpactscav(mod, ims, ime, kms, kme, jms, jme, its, ite, kts, kte, jts, jte, mod.num_chem, ntype_aer, nsize_aer, ncomp_aer, massptr_aer, dens_aer, numptr_aer, maxd_acomp, maxd_asize, maxd_atype, maxd_aphase, ai_phase, volumcen_sect, volumlo_sect, volumhi_sect, waterptr_aer, dens_water_aer, scavimptblvol, scavimptblnum, nimptblgrow_mind, nimptblgrow_maxd, dlndg_nimptblgrow, dtstepc, t_phy, p_phy, pdel, chem, isprx, fapx, pfx, pfx_inrain, dqdt, dotend, qsrflx); // 437
+    if ((!(mod.cfg_chem_opt == 202))) { // 449
+        mo_gasrainscav(mod, ims, ime, kms, kme, jms, jme, its, ite, kts, kte, jts, jte, mod.num_chem, config_flags, dtstepc, t_phy, p_phy, pdel, chem, isprx, fapx, pfx, pfx_inrain, dqdt, dotend, qsrflx); // 450
+    }
+    { int f2cu_e1 = mod.num_chem; for (n = 1; n <= f2cu_e1; n += 1) { // 459
+        if (dotend[(n-1)]) { // 460
+            { int f2cu_e3 = jte; for (j = jts; j <= f2cu_e3; j += 1) { // 461
+                { int f2cu_e4 = kte; for (k = kts; k <= f2cu_e4; k += 1) { // 462
+                    { int f2cu_e5 = ite; for (i = its; i <= f2cu_e5; i += 1) { // 463
+                        chem[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((n-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))] = FADD(chem[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((n-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))],FMUL(dqdt[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((n-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))],dtstepc)); // 464
+                    } }
+                } }
+            } }
+        }
+    } }
+    mod.ws_d = f2cu_wsd0; mod.ws_i = f2cu_wsi0; mod.ws_f = f2cu_wsf0;
+}
+__device__ void mo_aerimpactscav(MosaicModule &mod, int ims, int ime, int kms, int kme, int jms, int jme, int its, int ite, int kts, int kte, int jts, int jte, int num_chem, int ntype_aer, const int *nsize_aer, const int *ncomp_aer, const int *massptr_aer, const float *dens_aer, const int *numptr_aer, int maxd_acomp, int maxd_asize, int maxd_atype, int maxd_aphase, int ai_phase, const float *volumcen_sect, const float *volumlo_sect, const float *volumhi_sect, const int *waterptr_aer, float dens_water_aer, const float *scavimptblvol, const float *scavimptblnum, int nimptblgrow_mind, int nimptblgrow_maxd, float dlndg_nimptblgrow, float deltat, const float *t, const float *pmid, const float *pdel, const float *chem, const bool *isprx, const float *fapx, const float *pfx, const float *pfx_inrain, float *dqdt, bool *dotend, float *qsrflx) {
+    int i = 0;
+    int j = 0;
+    int jgrow = 0;
+    int jp = 0;
+    int k = 0;
+    int l = 0;
+    int ll = 0;
+    int m = 0;
+    int n = 0;
+    bool ispr_anywhere = 0;
+    float dry_mass = 0;
+    float dry_volu = 0;
+    float dry_volu_1p = 0;
+    float duma = 0;
+    float dumfhi = 0;
+    float dumflo = 0;
+    float dumimpactamt0 = 0;
+    float dumimpactamt3 = 0;
+    float dumimpactamtsum = 0;
+    float dumimpactratea0 = 0;
+    float dumimpactratea3 = 0;
+    float dumimpactrateb0 = 0;
+    float dumimpactrateb3 = 0;
+    float dumdgratio = 0;
+    float dumrate = 0;
+    float dumwetdens = 0;
+    float dumlogdens = 0;
+    float dumlogptot = 0;
+    float dumlogtemp = 0;
+    float dumnumb = 0;
+    float dumscavratenum = 0;
+    float dumscavratevol = 0;
+    float pdel_dt_fac = 0;
+    float pf_to_prmmh = 0;
+    float scavimptbl1 = 0;
+    float scavimptbl2 = 0;
+    float scavimptbl3 = 0;
+    float scavimptbl4 = 0;
+    float xgrow = 0;
+    float wet_mass = 0;
+    float wet_volu = 0;
+    const float third = 0.333333343f;
+    bool f2cu_go_3700 = false;
+    ispr_anywhere = false; // 591
+    { int f2cu_e1 = ite; for (i = its; i <= f2cu_e1; i += 1) { // 593
+        { int f2cu_e2 = jte; for (j = jts; j <= f2cu_e2; j += 1) { // 594
+            { int f2cu_e3 = kts; for (k = kte; k >= f2cu_e3; k += -1) { // 596
+                if (isprx[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))]) { // 599
+                    ispr_anywhere = true; // 600
+                } else {
+                    continue; // 602: GO TO 4900, the DO's terminal
+                }
+                dumlogtemp = gfk_log(t[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))]); // 606
+                dumlogptot = gfk_log(FMUL(10.0f,pmid[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))])); // 608
+                { int f2cu_e4 = ntype_aer; for (n = 1; n <= f2cu_e4; n += 1) { // 611
+                    { int f2cu_e5 = nsize_aer[(n-1)]; for (m = 1; m <= f2cu_e5; m += 1) { // 612
+                        dry_volu = 0.0f; // 613
+                        dry_mass = ((float)(0)); // 614
+                        { int f2cu_e6 = ncomp_aer[(n-1)]; for (ll = 1; ll <= f2cu_e6; ll += 1) { // 615
+                            l = massptr_aer[(ll-1)+((m-1))*(((maxd_acomp-1)+1))+((n-1))*((((maxd_acomp-1)+1))*(((maxd_asize-1)+1)))+((ai_phase-1))*(((((maxd_acomp-1)+1))*(((maxd_asize-1)+1)))*(((maxd_atype-1)+1)))]; // 616
+                            if ((l < 2)) {
+                                continue; // 617
+                            }
+                            duma = f2cu_maxf(FMUL(chem[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((l-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))],9.99999997e-07f),0.0f); // 618
+                            dry_mass = FADD(dry_mass,duma); // 619
+                            dry_volu = FADD(dry_volu,FDIV(duma,dens_aer[(ll-1)+((n-1))*(((maxd_acomp-1)+1))])); // 620
+                        } }
+                        if ((dry_volu < 9.99999989e-27f)) {
+                            continue; // 624: GO TO 3900, the DO's terminal
+                        }
+                        l = waterptr_aer[(m-1)+((n-1))*(((maxd_asize-1)+1))]; // 627
+                        if ((l >= 2)) { // 628
+                            duma = f2cu_maxf(FMUL(chem[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((l-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))],9.99999997e-07f),0.0f); // 629
+                        } else {
+                            duma = 0.0f; // 631
+                        }
+                        wet_mass = FADD(dry_mass,duma); // 633
+                        wet_volu = FADD(dry_volu,FDIV(duma,dens_water_aer)); // 634
+                        dumnumb = chem[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((numptr_aer[(m-1)+((n-1))*(((maxd_asize-1)+1))+((ai_phase-1))*((((maxd_asize-1)+1))*(((maxd_atype-1)+1)))]-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))]; // 637
+                        if ((dry_volu > FMUL(volumhi_sect[(m-1)+((n-1))*(((maxd_asize-1)+1))],dumnumb))) { // 638
+                            dry_volu_1p = volumhi_sect[(m-1)+((n-1))*(((maxd_asize-1)+1))]; // 639
+                        } else if ((dry_volu < FMUL(volumlo_sect[(m-1)+((n-1))*(((maxd_asize-1)+1))],dumnumb))) { // 638
+                            dry_volu_1p = volumlo_sect[(m-1)+((n-1))*(((maxd_asize-1)+1))]; // 641
+                        } else {
+                            dry_volu_1p = FDIV(dry_volu,dumnumb); // 643
+                        }
+                        if ((wet_volu <= FMUL(1000000000.0f,dry_volu))) { // 648
+                            duma = FDIV(wet_volu,dry_volu); // 649
+                        } else {
+                            duma = 1000000000.0f; // 651
+                        }
+                        dumdgratio = gfk_pow(FMUL(FDIV(dry_volu_1p,volumcen_sect[(m-1)+((n-1))*(((maxd_asize-1)+1))]),duma),third); // 653
+                        dumwetdens = FDIV(wet_mass,wet_volu); // 656
+                        dumlogdens = gfk_log(dumwetdens); // 657
+                        dumimpactamt3 = ((float)(0)); // 658
+                        dumimpactamt0 = ((float)(0)); // 659
+                        if (((dumdgratio >= 0.99000001f) && (dumdgratio <= 1.00999999f))) { // 664
+                            scavimptbl1 = scavimptblvol[0+((0-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))]; // 665
+                            scavimptbl2 = scavimptblvol[1+((0-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))]; // 666
+                            scavimptbl3 = scavimptblvol[2+((0-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))]; // 667
+                            scavimptbl4 = scavimptblvol[3+((0-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))]; // 668
+                        } else {
+                            xgrow = FDIV(gfk_log(dumdgratio),dlndg_nimptblgrow); // 671
+                            jgrow = ((int)(xgrow)); // 672
+                            if ((xgrow < 0.0f)) {
+                                jgrow = (jgrow-1); // 673
+                            }
+                            if ((jgrow < nimptblgrow_mind)) { // 674
+                                jgrow = nimptblgrow_mind; // 675
+                                xgrow = ((float)(jgrow)); // 676
+                            } else {
+                                jgrow = f2cu_mini(jgrow,(nimptblgrow_maxd-1)); // 678
+                            }
+                            dumfhi = FSUB(xgrow,((float)(jgrow))); // 681
+                            dumflo = FSUB(1.0f,dumfhi); // 682
+                            scavimptbl1 = FADD(FMUL(dumflo,scavimptblvol[0+((jgrow-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))]),FMUL(dumfhi,scavimptblvol[0+(((jgrow+1)-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))])); // 684
+                            scavimptbl2 = FADD(FMUL(dumflo,scavimptblvol[1+((jgrow-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))]),FMUL(dumfhi,scavimptblvol[1+(((jgrow+1)-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))])); // 687
+                            scavimptbl3 = FADD(FMUL(dumflo,scavimptblvol[2+((jgrow-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))]),FMUL(dumfhi,scavimptblvol[2+(((jgrow+1)-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))])); // 690
+                            scavimptbl4 = FADD(FMUL(dumflo,scavimptblvol[3+((jgrow-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))]),FMUL(dumfhi,scavimptblvol[3+(((jgrow+1)-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))])); // 693
+                        }
+                        dumimpactratea3 = gfk_exp(FADD(FADD(FADD(scavimptbl1,FMUL(scavimptbl2,dumlogtemp)),FMUL(scavimptbl3,dumlogptot)),FMUL(scavimptbl4,dumlogdens))); // 698
+                        dumimpactamtsum = 0.0f; // 708
+                        dumimpactrateb3 = FMUL(dumimpactratea3,pfx_inrain[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))]); // 709
+                        dumimpactamt3 = FMUL(FSUB(1.0f,gfk_exp((-FMUL(deltat,dumimpactrateb3)))),fapx[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))]); // 710
+                        dumimpactamtsum = FADD(dumimpactamtsum,dumimpactamt3); // 711
+                        dumimpactamt3 = f2cu_minf(dumimpactamtsum,1.0f); // 712
+                        if ((numptr_aer[(m-1)+((n-1))*(((maxd_asize-1)+1))+((ai_phase-1))*((((maxd_asize-1)+1))*(((maxd_atype-1)+1)))] < 2)) { // 742
+                            dumimpactamt0 = dumimpactamt3; // 743
+                            f2cu_go_3700 = true; // 744: GO TO 3700
+                        }
+                        if (!(f2cu_go_3700)) {
+                            if (((dumdgratio >= 0.99000001f) && (dumdgratio <= 1.00999999f))) { // 748
+                                if (!(f2cu_go_3700)) {
+                                    scavimptbl1 = scavimptblnum[0+((0-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))]; // 749
+                                }
+                                if (!(f2cu_go_3700)) {
+                                    scavimptbl2 = scavimptblnum[1+((0-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))]; // 750
+                                }
+                                if (!(f2cu_go_3700)) {
+                                    scavimptbl3 = scavimptblnum[2+((0-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))]; // 751
+                                }
+                                if (!(f2cu_go_3700)) {
+                                    scavimptbl4 = scavimptblnum[3+((0-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))]; // 752
+                                }
+                            } else {
+                                if (!(f2cu_go_3700)) {
+                                    scavimptbl1 = FADD(FMUL(dumflo,scavimptblnum[0+((jgrow-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))]),FMUL(dumfhi,scavimptblnum[0+(((jgrow+1)-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))])); // 755
+                                }
+                                if (!(f2cu_go_3700)) {
+                                    scavimptbl2 = FADD(FMUL(dumflo,scavimptblnum[1+((jgrow-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))]),FMUL(dumfhi,scavimptblnum[1+(((jgrow+1)-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))])); // 758
+                                }
+                                if (!(f2cu_go_3700)) {
+                                    scavimptbl3 = FADD(FMUL(dumflo,scavimptblnum[2+((jgrow-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))]),FMUL(dumfhi,scavimptblnum[2+(((jgrow+1)-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))])); // 761
+                                }
+                                if (!(f2cu_go_3700)) {
+                                    scavimptbl4 = FADD(FMUL(dumflo,scavimptblnum[3+((jgrow-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))]),FMUL(dumfhi,scavimptblnum[3+(((jgrow+1)-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))])); // 764
+                                }
+                            }
+                        }
+                        if (!(f2cu_go_3700)) {
+                            dumimpactratea0 = gfk_exp(FADD(FADD(FADD(scavimptbl1,FMUL(scavimptbl2,dumlogtemp)),FMUL(scavimptbl3,dumlogptot)),FMUL(scavimptbl4,dumlogdens))); // 769
+                        }
+                        if (!(f2cu_go_3700)) {
+                            dumimpactamt0 = 0.0f; // 772
+                        }
+                        if (!(f2cu_go_3700)) {
+                            dumimpactrateb0 = FMUL(dumimpactratea0,pfx_inrain[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))]); // 773
+                        }
+                        if (!(f2cu_go_3700)) {
+                            dumimpactamt0 = FADD(dumimpactamt0,FMUL(FSUB(1.0f,gfk_exp((-FMUL(deltat,dumimpactrateb0)))),fapx[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))])); // 774
+                        }
+                        if (!(f2cu_go_3700)) {
+                            dumimpactamt0 = f2cu_minf(dumimpactamt0,1.0f); // 776
+                        }
+                        f2cu_go_3700 = false; // 787: label 3700
+                        pdel_dt_fac = FDIV(FMUL(deltat,pdel[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))]),9.81000042f); // 792
+                        dumrate = (-FDIV(dumimpactamt3,FMUL(deltat,1.0f))); // 793
+                        dumrate = f2cu_minf(0.0f,f2cu_maxf((-FDIV(1.0f,deltat)),dumrate)); // 794
+                        { int f2cu_e6 = ncomp_aer[(n-1)]; for (ll = 1; ll <= f2cu_e6; ll += 1) { // 795
+                            l = massptr_aer[(ll-1)+((m-1))*(((maxd_acomp-1)+1))+((n-1))*((((maxd_acomp-1)+1))*(((maxd_asize-1)+1)))+((ai_phase-1))*(((((maxd_acomp-1)+1))*(((maxd_asize-1)+1)))*(((maxd_atype-1)+1)))]; // 796
+                            if ((l < 2)) {
+                                continue; // 797
+                            }
+                            dqdt[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((l-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))] = FMUL(chem[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((l-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))],dumrate); // 798
+                            qsrflx[(i-ims)+((j-jms))*(((ime-ims)+1))+((l-1))*((((ime-ims)+1))*(((jme-jms)+1)))] = FADD(qsrflx[(i-ims)+((j-jms))*(((ime-ims)+1))+((l-1))*((((ime-ims)+1))*(((jme-jms)+1)))],FMUL(dqdt[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((l-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))],pdel_dt_fac)); // 799
+                        } }
+                        l = waterptr_aer[(m-1)+((n-1))*(((maxd_asize-1)+1))]; // 801
+                        if ((l >= 2)) { // 802
+                            dqdt[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((l-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))] = FMUL(chem[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((l-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))],dumrate); // 803
+                            qsrflx[(i-ims)+((j-jms))*(((ime-ims)+1))+((l-1))*((((ime-ims)+1))*(((jme-jms)+1)))] = FADD(qsrflx[(i-ims)+((j-jms))*(((ime-ims)+1))+((l-1))*((((ime-ims)+1))*(((jme-jms)+1)))],FMUL(dqdt[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((l-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))],pdel_dt_fac)); // 804
+                        }
+                        l = numptr_aer[(m-1)+((n-1))*(((maxd_asize-1)+1))+((ai_phase-1))*((((maxd_asize-1)+1))*(((maxd_atype-1)+1)))]; // 806
+                        if ((l >= 2)) { // 807
+                            dumrate = (-FDIV(dumimpactamt0,FMUL(deltat,1.0f))); // 808
+                            dqdt[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((l-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))] = FMUL(chem[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((l-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))],dumrate); // 809
+                            qsrflx[(i-ims)+((j-jms))*(((ime-ims)+1))+((l-1))*((((ime-ims)+1))*(((jme-jms)+1)))] = FADD(qsrflx[(i-ims)+((j-jms))*(((ime-ims)+1))+((l-1))*((((ime-ims)+1))*(((jme-jms)+1)))],FMUL(dqdt[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((l-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))],pdel_dt_fac)); // 810
+                        }
+                    } }
+                } }
+            } }
+        } }
+    } }
+    if (ispr_anywhere) { // 823
+        { int f2cu_e2 = ntype_aer; for (n = 1; n <= f2cu_e2; n += 1) { // 824
+            { int f2cu_e3 = nsize_aer[(n-1)]; for (m = 1; m <= f2cu_e3; m += 1) { // 825
+                { int f2cu_e4 = ncomp_aer[(n-1)]; for (ll = 1; ll <= f2cu_e4; ll += 1) { // 826
+                    if ((massptr_aer[(ll-1)+((m-1))*(((maxd_acomp-1)+1))+((n-1))*((((maxd_acomp-1)+1))*(((maxd_asize-1)+1)))+((ai_phase-1))*(((((maxd_acomp-1)+1))*(((maxd_asize-1)+1)))*(((maxd_atype-1)+1)))] >= 2)) {
+                        dotend[(massptr_aer[(ll-1)+((m-1))*(((maxd_acomp-1)+1))+((n-1))*((((maxd_acomp-1)+1))*(((maxd_asize-1)+1)))+((ai_phase-1))*(((((maxd_acomp-1)+1))*(((maxd_asize-1)+1)))*(((maxd_atype-1)+1)))]-1)] = true; // 827
+                    }
+                } }
+                if ((waterptr_aer[(m-1)+((n-1))*(((maxd_asize-1)+1))] >= 2)) {
+                    dotend[(waterptr_aer[(m-1)+((n-1))*(((maxd_asize-1)+1))]-1)] = true; // 830
+                }
+                if ((numptr_aer[(m-1)+((n-1))*(((maxd_asize-1)+1))+((ai_phase-1))*((((maxd_asize-1)+1))*(((maxd_atype-1)+1)))] >= 2)) {
+                    dotend[(numptr_aer[(m-1)+((n-1))*(((maxd_asize-1)+1))+((ai_phase-1))*((((maxd_asize-1)+1))*(((maxd_atype-1)+1)))]-1)] = true; // 832
+                }
+            } }
+        } }
+    }
+    return; // 839
+}
+__device__ void mo_initwet(MosaicModule &mod, int ntype_aer, const int *nsize_aer, const int *ncomp_aer, const int *massptr_aer, const float *dens_aer, const int *numptr_aer, int maxd_acomp, int maxd_asize, int maxd_atype, int maxd_aphase, const float *dcen_sect, const float *sigmag_aer, const int *waterptr_aer, float dens_water_aer, float *scavimptblvol, float *scavimptblnum, int nimptblgrow_mind, int nimptblgrow_maxd, float &dlndg_nimptblgrow) {
+    int i = 0;
+    int j = 0;
+    int m = 0;
+    int n = 0;
+    int jgrow = 0;
+    int jdens = 0;
+    int jpress = 0;
+    int jtemp = 0;
+    int ll = 0;
+    int mode = 0;
+    int nnfit = 0;
+    int lunerr = 0;
+    float dg0 = 0;
+    float dg0_base = 0;
+    float press = 0;
+    float rhodryaero = 0;
+    float rhowetaero = 0;
+    float rmserr = 0;
+    float scavratenum = 0;
+    float scavratevol = 0;
+    float sigmag = 0;
+    float temp = 0;
+    float wetdiaratio = 0;
+    float wetvolratio = 0;
+    float aafitnum[4] = {};
+    float xxfitnum[108] = {};
+    float yyfitnum[27] = {};
+    float aafitvol[4] = {};
+    float xxfitvol[108] = {};
+    float yyfitvol[27] = {};
+    lunerr = 6; // 897
+    dlndg_nimptblgrow = ((float)(0.22314355131420976)); // 898
+    { int f2cu_e1 = ntype_aer; for (n = 1; n <= f2cu_e1; n += 1) { // 900
+        { int f2cu_e2 = nsize_aer[(n-1)]; for (m = 1; m <= f2cu_e2; m += 1) { // 901
+            sigmag = sigmag_aer[(m-1)+((n-1))*(((maxd_asize-1)+1))]; // 903
+            dg0_base = FMUL(dcen_sect[(m-1)+((n-1))*(((maxd_asize-1)+1))],gfk_exp((-FMUL(1.5f,FMUL(gfk_log(sigmag),gfk_log(sigmag)))))); // 904
+            rhodryaero = dens_aer[0+((n-1))*(((maxd_acomp-1)+1))]; // 908
+            { int f2cu_e3 = nimptblgrow_maxd; for (jgrow = nimptblgrow_mind; jgrow <= f2cu_e3; jgrow += 1) { // 910
+                wetdiaratio = gfk_exp(FMUL(((float)(jgrow)),dlndg_nimptblgrow)); // 912
+                dg0 = FMUL(dg0_base,wetdiaratio); // 913
+                wetvolratio = gfk_exp(FMUL(FMUL(((float)(jgrow)),dlndg_nimptblgrow),3.0f)); // 915
+                rhowetaero = FADD(1.0f,FDIV(FSUB(rhodryaero,1.0f),wetvolratio)); // 916
+                rhowetaero = f2cu_minf(rhowetaero,rhodryaero); // 917
+                nnfit = 0; // 922
+                { int f2cu_e4 = 1; for (jtemp = -1; jtemp <= f2cu_e4; jtemp += 1) { // 924
+                    temp = FADD(273.160004f,FMUL(25.0f,((float)(jtemp)))); // 925
+                    { int f2cu_e5 = 1; for (jpress = -1; jpress <= f2cu_e5; jpress += 1) { // 927
+                        press = FADD(750000.0f,FMUL(250000.0f,((float)(jpress)))); // 928
+                        { int f2cu_e6 = 2; for (jdens = 0; jdens <= f2cu_e6; jdens += 1) { // 930
+                            rhowetaero = gfk_pow(rhodryaero,FMUL(0.5f,((float)(jdens)))); // 931
+                            mo_calc_1_impact_rate(mod, dg0, sigmag, rhowetaero, temp, press, scavratenum, scavratevol, lunerr); // 933
+                            nnfit = (nnfit+1); // 937
+                            if ((nnfit > 27)) { // 938
+                                if (mod.f2cu_fatal == 0) mod.f2cu_fatal = 939; // 939: wrf_error_fatal
+                            }
+                            xxfitnum[0+((nnfit-1))*(4)] = 1.0f; // 942
+                            xxfitnum[1+((nnfit-1))*(4)] = gfk_log(temp); // 943
+                            xxfitnum[2+((nnfit-1))*(4)] = gfk_log(press); // 944
+                            xxfitnum[3+((nnfit-1))*(4)] = gfk_log(rhowetaero); // 945
+                            yyfitnum[(nnfit-1)] = gfk_log(scavratenum); // 946
+                            xxfitvol[0+((nnfit-1))*(4)] = 1.0f; // 948
+                            xxfitvol[1+((nnfit-1))*(4)] = gfk_log(temp); // 949
+                            xxfitvol[2+((nnfit-1))*(4)] = gfk_log(press); // 950
+                            xxfitvol[3+((nnfit-1))*(4)] = gfk_log(rhowetaero); // 951
+                            yyfitvol[(nnfit-1)] = gfk_log(scavratevol); // 952
+                        } }
+                    } }
+                } }
+                mo_mlinft(mod, xxfitnum, yyfitnum, aafitnum, nnfit, 4, 4, rmserr); // 960
+                mo_mlinft(mod, xxfitvol, yyfitvol, aafitvol, nnfit, 4, 4, rmserr); // 961
+                { int f2cu_e4 = 4; for (i = 1; i <= f2cu_e4; i += 1) { // 963
+                    scavimptblnum[(i-1)+((jgrow-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))] = aafitnum[(i-1)]; // 964
+                    scavimptblvol[(i-1)+((jgrow-nimptblgrow_mind))*(4)+((m-1))*((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))+((n-1))*(((4)*(((nimptblgrow_maxd-nimptblgrow_mind)+1)))*(((maxd_asize-1)+1)))] = aafitvol[(i-1)]; // 965
+                } }
+            } }
+        } }
+    } }
+    return; // 972
+}
+__device__ void mo_calc_1_impact_rate(MosaicModule &mod, float dg0, float sigmag, float rhoaero, float temp, float press, float &scavratenum, float &scavratevol, int lunerr) {
+    float rrainsv[50] = {};
+    float xnumrainsv[50] = {};
+    float vfallrainsv[50] = {};
+    float aaerosv[51] = {};
+    float ynumaerosv[51] = {};
+    float yvolaerosv[51] = {};
+    int i = 0;
+    int ja = 0;
+    int jr = 0;
+    int na = 0;
+    int nr = 0;
+    float a = 0;
+    float aerodiffus = 0;
+    float aeromass = 0;
+    float ag0 = 0;
+    float airdynvisc = 0;
+    float airkinvisc = 0;
+    float anumsum = 0;
+    float avolsum = 0;
+    float boltzmann = 0;
+    float cair = 0;
+    float chi = 0;
+    float d = 0;
+    float dr = 0;
+    float dum = 0;
+    float dumfuchs = 0;
+    float dx = 0;
+    float ebrown = 0;
+    float eimpact = 0;
+    float eintercept = 0;
+    float etotal = 0;
+    float freepath = 0;
+    float gravity = 0;
+    float pi = 0;
+    float precip = 0;
+    float precipmmhr = 0;
+    float precipsum = 0;
+    float r = 0;
+    float rainsweepout = 0;
+    float reynolds = 0;
+    float rhi = 0;
+    float rhoair = 0;
+    float rhowater = 0;
+    float rlo = 0;
+    float rnumsum = 0;
+    float scavsumnum = 0;
+    float scavsumnumbb = 0;
+    float scavsumvol = 0;
+    float scavsumvolbb = 0;
+    float schmidt = 0;
+    float sqrtreynolds = 0;
+    float sstar = 0;
+    float stokes = 0;
+    float sx = 0;
+    float taurelax = 0;
+    float vfall = 0;
+    float vfallstp = 0;
+    float x = 0;
+    float xg0 = 0;
+    float xg3 = 0;
+    float xhi = 0;
+    float xlo = 0;
+    float xmuwaterair = 0;
+    rlo = 0.00499999989f; // 1026
+    rhi = 0.25f; // 1027
+    dr = 0.00499999989f; // 1028
+    nr = (1+((int)roundf(FDIV(FSUB(rhi,rlo),dr)))); // 1029
+    if ((nr > 50)) { // 1030
+        if (mod.f2cu_fatal == 0) mod.f2cu_fatal = 1031; // 1031: wrf_error_fatal
+    }
+    precipmmhr = 1.0f; // 1034
+    precip = FDIV(precipmmhr,36000.0f); // 1035
+    ag0 = FDIV(dg0,2.0f); // 1037
+    sx = gfk_log(sigmag); // 1038
+    xg0 = gfk_log(ag0); // 1039
+    xg3 = FADD(xg0,FMUL(FMUL(3.0f,sx),sx)); // 1040
+    xlo = FSUB(xg3,FMUL(4.0f,sx)); // 1042
+    xhi = FADD(xg3,FMUL(4.0f,sx)); // 1043
+    dx = FMUL(0.200000003f,sx); // 1044
+    dx = f2cu_maxf(FMUL(0.200000003f,sx),0.00999999978f); // 1046
+    xlo = FSUB(xg3,f2cu_maxf(FMUL(4.0f,sx),FMUL(2.0f,dx))); // 1047
+    xhi = FADD(xg3,f2cu_maxf(FMUL(4.0f,sx),FMUL(2.0f,dx))); // 1048
+    na = (1+((int)roundf(FDIV(FSUB(xhi,xlo),dx)))); // 1050
+    if ((na > 51)) { // 1051
+        if (mod.f2cu_fatal == 0) mod.f2cu_fatal = 1052; // 1052: wrf_error_fatal
+    }
+    cair = FDIV(press,FMUL(83143600.0f,temp)); // 1056
+    rhoair = FMUL(28.9659996f,cair); // 1058
+    freepath = FDIV(2.80519996e-10f,cair); // 1060
+    boltzmann = 1.38069997e-16f; // 1062
+    rhowater = 1.0f; // 1064
+    gravity = 980.616028f; // 1066
+    airdynvisc = FMUL(FMUL(0.000183249998f,FDIV(416.160004f,FADD(temp,120.0f))),gfk_pow(FDIV(temp,296.160004f),1.5f)); // 1068
+    airkinvisc = FDIV(airdynvisc,rhoair); // 1071
+    xmuwaterair = 60.0f; // 1073
+    pi = 3.14159274f; // 1075
+    precipsum = 0.0f; // 1084
+    { int f2cu_e1 = nr; for (i = 1; i <= f2cu_e1; i += 1) { // 1085
+        r = FADD(rlo,FMUL(((float)((i-1))),dr)); // 1086
+        rrainsv[(i-1)] = r; // 1087
+        xnumrainsv[(i-1)] = gfk_exp((-FDIV(r,0.0270000007f))); // 1088
+        d = FMUL(2.0f,r); // 1090
+        if ((d <= 0.00700000022f)) { // 1091
+            vfallstp = FMUL(288000.0f,gfk_pow(d,2.0f)); // 1092
+        } else if ((d <= 0.0250000004f)) { // 1091
+            vfallstp = FMUL(28008.0f,gfk_pow(d,1.528f)); // 1094
+        } else if ((d <= 0.100000001f)) { // 1091
+            vfallstp = FMUL(4104.8999f,gfk_pow(d,1.00800002f)); // 1096
+        } else if ((d <= 0.25f)) { // 1091
+            vfallstp = FMUL(1812.09998f,gfk_pow(d,0.638000011f)); // 1098
+        } else {
+            vfallstp = FMUL(1069.80005f,gfk_pow(d,0.234999999f)); // 1100
+        }
+        vfall = FMUL(vfallstp,FSQRT(FDIV(0.00120399997f,rhoair))); // 1103
+        vfallrainsv[(i-1)] = vfall; // 1104
+        precipsum = FADD(precipsum,FMUL(FMUL(vfall,FMUL(r,FMUL(r,r))),xnumrainsv[(i-1)])); // 1105
+    } }
+    precipsum = FMUL(FMUL(precipsum,pi),1.33333302f); // 1107
+    rnumsum = 0.0f; // 1109
+    { int f2cu_e1 = nr; for (i = 1; i <= f2cu_e1; i += 1) { // 1110
+        xnumrainsv[(i-1)] = FMUL(xnumrainsv[(i-1)],FDIV(precip,precipsum)); // 1111
+        rnumsum = FADD(rnumsum,xnumrainsv[(i-1)]); // 1112
+    } }
+    anumsum = 0.0f; // 1121
+    avolsum = 0.0f; // 1122
+    { int f2cu_e1 = na; for (i = 1; i <= f2cu_e1; i += 1) { // 1123
+        x = FADD(xlo,FMUL(((float)((i-1))),dx)); // 1124
+        a = gfk_exp(x); // 1125
+        aaerosv[(i-1)] = a; // 1126
+        dum = FDIV(FSUB(x,xg0),sx); // 1127
+        ynumaerosv[(i-1)] = gfk_exp((-FMUL(FMUL(0.5f,dum),dum))); // 1128
+        yvolaerosv[(i-1)] = FMUL(FMUL(FMUL(FMUL(FMUL(ynumaerosv[(i-1)],1.33329999f),pi),a),a),a); // 1129
+        anumsum = FADD(anumsum,ynumaerosv[(i-1)]); // 1130
+        avolsum = FADD(avolsum,yvolaerosv[(i-1)]); // 1131
+    } }
+    { int f2cu_e1 = na; for (i = 1; i <= f2cu_e1; i += 1) { // 1134
+        ynumaerosv[(i-1)] = FDIV(ynumaerosv[(i-1)],anumsum); // 1135
+        yvolaerosv[(i-1)] = FDIV(yvolaerosv[(i-1)],avolsum); // 1136
+    } }
+    scavsumnum = 0.0f; // 1143
+    scavsumvol = 0.0f; // 1144
+    { int f2cu_e1 = nr; for (jr = 1; jr <= f2cu_e1; jr += 1) { // 1148
+        r = rrainsv[(jr-1)]; // 1150
+        vfall = vfallrainsv[(jr-1)]; // 1151
+        reynolds = FDIV(FMUL(r,vfall),airkinvisc); // 1153
+        sqrtreynolds = FSQRT(reynolds); // 1154
+        scavsumnumbb = 0.0f; // 1159
+        scavsumvolbb = 0.0f; // 1160
+        { int f2cu_e2 = na; for (ja = 1; ja <= f2cu_e2; ja += 1) { // 1162
+            a = aaerosv[(ja-1)]; // 1164
+            chi = FDIV(a,r); // 1166
+            dum = FDIV(freepath,a); // 1168
+            dumfuchs = FADD(FADD(1.0f,FMUL(1.24600005f,dum)),FMUL(FMUL(0.419999987f,dum),gfk_exp((-FDIV(0.870000005f,dum))))); // 1169
+            taurelax = FDIV(FMUL(FMUL(FMUL(FMUL(2.0f,rhoaero),a),a),dumfuchs),FMUL(FMUL(9.0f,rhoair),airkinvisc)); // 1170
+            aeromass = FDIV(FMUL(FMUL(FMUL(FMUL(FMUL(4.0f,pi),a),a),a),rhoaero),3.0f); // 1172
+            aerodiffus = FDIV(FMUL(FMUL(boltzmann,temp),taurelax),aeromass); // 1173
+            schmidt = FDIV(airkinvisc,aerodiffus); // 1175
+            stokes = FDIV(FMUL(vfall,taurelax),r); // 1176
+            ebrown = FDIV(FMUL(4.0f,FADD(1.0f,FMUL(FMUL(0.400000006f,sqrtreynolds),gfk_pow(schmidt,0.333333313f)))),FMUL(reynolds,schmidt)); // 1178
+            dum = FDIV(FADD(1.0f,FMUL(FMUL(2.0f,xmuwaterair),chi)),FADD(1.0f,FDIV(xmuwaterair,sqrtreynolds))); // 1181
+            eintercept = FMUL(FMUL(4.0f,chi),FADD(chi,dum)); // 1183
+            dum = gfk_log(FADD(1.0f,reynolds)); // 1185
+            sstar = FDIV(FADD(1.20000005f,FDIV(dum,12.0f)),FADD(1.0f,dum)); // 1186
+            eimpact = 0.0f; // 1187
+            if ((stokes > sstar)) { // 1188
+                dum = FSUB(stokes,sstar); // 1189
+                eimpact = gfk_pow(FDIV(dum,FADD(dum,0.666666687f)),1.5f); // 1190
+            }
+            etotal = FADD(FADD(ebrown,eintercept),eimpact); // 1193
+            etotal = f2cu_minf(etotal,1.0f); // 1194
+            rainsweepout = FMUL(FMUL(FMUL(FMUL(FMUL(xnumrainsv[(jr-1)],4.0f),pi),r),r),vfall); // 1196
+            scavsumnumbb = FADD(scavsumnumbb,FMUL(FMUL(rainsweepout,etotal),ynumaerosv[(ja-1)])); // 1198
+            scavsumvolbb = FADD(scavsumvolbb,FMUL(FMUL(rainsweepout,etotal),yvolaerosv[(ja-1)])); // 1199
+        } }
+        scavsumnum = FADD(scavsumnum,scavsumnumbb); // 1203
+        scavsumvol = FADD(scavsumvol,scavsumvolbb); // 1204
+    } }
+    scavratenum = FMUL(scavsumnum,3600.0f); // 1207
+    scavratevol = FMUL(scavsumvol,3600.0f); // 1208
+    return; // 1212
+}
+__device__ void mo_gasrainscav(MosaicModule &mod, int ims, int ime, int kms, int kme, int jms, int jme, int its, int ite, int kts, int kte, int jts, int jte, int num_chem, int config_flags, float deltat, const float *t, const float *pmid, const float *pdel, const float *chem, const bool *isprx, const float *fapx, const float *pfx, const float *pfx_inrain, float *dqdt, bool *dotend, float *qsrflx) {
+    int i = 0;
+    int j = 0;
+    int k = 0;
+    int jp = 0;
+    int p1st = 0;
+    bool ispr_anywhere = 0;
+    int ig = 0;
+    int lg = 0;
+    int lg_ptr[7] = {};
+    float amtscav[7] = {};
+    float amtscav_sub[7] = {};
+    float fracgas[7] = {};
+    float fracscav[7] = {};
+    float fracscav_sub[7] = {};
+    float deltatinv = 0;
+    float dum = 0;
+    float dumamt = 0;
+    float dumprecipmmh = 0;
+    float dumpress = 0;
+    float dumtemp = 0;
+    float pdel_fac = 0;
+    float r_gc[7] = {};
+    float scavrate_hno3 = 0;
+    float scavrate[7] = {};
+    float scavrate_factor[7] = {};
+    bool f2cu_go_3600 = false;
+    ispr_anywhere = false; // 1321
+    deltatinv = ((float)(DDIV(((double)(1.0f)),DMUL(((double)(deltat)),1.000000000000001)))); // 1322
+    p1st = 2; // 1324
+    lg_ptr[0] = mod.p_so2; // 1326
+    lg_ptr[1] = mod.p_h2o2; // 1327
+    lg_ptr[2] = mod.p_sulf; // 1328
+    lg_ptr[2] = mod.p_h2so4; // 1329
+    lg_ptr[3] = mod.p_msa; // 1330
+    lg_ptr[4] = mod.p_hno3; // 1331
+    lg_ptr[5] = mod.p_hcl; // 1332
+    lg_ptr[6] = mod.p_nh3; // 1333
+    scavrate_factor[0] = 1.08000004f; // 1335
+    scavrate_factor[1] = 1.38f; // 1336
+    scavrate_factor[2] = 0.800000012f; // 1337
+    scavrate_factor[3] = 0.800000012f; // 1338
+    scavrate_factor[4] = 1.0f; // 1339
+    scavrate_factor[5] = 1.14999998f; // 1340
+    scavrate_factor[6] = 1.59000003f; // 1341
+    { int f2cu_e1 = jte; for (j = jts; j <= f2cu_e1; j += 1) { // 1344
+        { int f2cu_e2 = ite; for (i = its; i <= f2cu_e2; i += 1) { // 1345
+            { int f2cu_e3 = kte; for (k = kts; k <= f2cu_e3; k += 1) { // 1347
+                if (isprx[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))]) { // 1350
+                    ispr_anywhere = true; // 1351
+                } else {
+                    continue; // 1353: GO TO 4900, the DO's terminal
+                }
+                dumtemp = t[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))]; // 1358
+                if ((dumtemp <= 273.160004f)) {
+                    continue; // 1359: GO TO 4900, the DO's terminal
+                }
+                dumpress = FMUL(10.0f,pmid[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))]); // 1360
+                { int f2cu_e4 = 7; for (ig = 1; ig <= f2cu_e4; ig += 1) { // 1362
+                    fracscav[(ig-1)] = 0.0f; // 1363
+                    fracgas[(ig-1)] = 1.0f; // 1364
+                    lg = lg_ptr[(ig-1)]; // 1365
+                    if ((lg >= p1st)) { // 1366
+                        r_gc[(ig-1)] = f2cu_maxf(chem[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((lg-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))],0.0f); // 1367
+                    } else {
+                        r_gc[(ig-1)] = 0.0f; // 1372
+                    }
+                } }
+                if ((!isprx[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))])) {
+                    f2cu_go_3600 = true; // 1376: GO TO 3600
+                }
+                if (!(f2cu_go_3600)) {
+                    dumprecipmmh = FMUL(pfx_inrain[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))],3600.0f); // 1379
+                }
+                if (!(f2cu_go_3600)) {
+                    scavrate_hno3 = FMUL(FMUL(FMUL(6.26199981e-05f,gfk_pow(dumprecipmmh,0.736599982f)),gfk_pow(FDIV(dumtemp,298.0f),1.12f)),gfk_pow(FDIV(1013000.0f,dumpress),0.75f)); // 1383
+                }
+                if (!(f2cu_go_3600)) {
+                    { int f2cu_e4 = 7; for (ig = 1; ig <= f2cu_e4; ig += 1) { // 1387
+                        if (!(f2cu_go_3600)) {
+                            scavrate[(ig-1)] = FMUL(scavrate_hno3,scavrate_factor[(ig-1)]); // 1388
+                        }
+                        if (!(f2cu_go_3600)) {
+                            fracscav_sub[(ig-1)] = FMUL(FMUL(FSUB(1.0f,gfk_exp((-FMUL(scavrate[(ig-1)],deltat)))),fracgas[(ig-1)]),fapx[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))]); // 1389
+                        }
+                        if (!(f2cu_go_3600)) {
+                            amtscav_sub[(ig-1)] = FMUL(r_gc[(ig-1)],f2cu_minf(fracscav_sub[(ig-1)],1.0f)); // 1391
+                        }
+                    } }
+                }
+                if (!(f2cu_go_3600)) {
+                    dumamt = f2cu_minf(amtscav_sub[0],amtscav_sub[1]); // 1396
+                }
+                if (!(f2cu_go_3600)) {
+                    fracscav_sub[0] = FDIV(dumamt,f2cu_maxf(r_gc[0],1e-30f)); // 1397
+                }
+                if (!(f2cu_go_3600)) {
+                    fracscav_sub[1] = FDIV(dumamt,f2cu_maxf(r_gc[1],1e-30f)); // 1398
+                }
+                if (!(f2cu_go_3600)) {
+                    amtscav_sub[0] = FMUL(r_gc[0],f2cu_minf(fracscav_sub[0],1.0f)); // 1399
+                }
+                if (!(f2cu_go_3600)) {
+                    amtscav_sub[1] = FMUL(r_gc[1],f2cu_minf(fracscav_sub[1],1.0f)); // 1400
+                }
+                if (!(f2cu_go_3600)) {
+                    dumamt = FADD(FADD(FADD(FADD(FMUL(2.0f,amtscav_sub[0]),FMUL(2.0f,amtscav_sub[2])),amtscav_sub[3]),amtscav_sub[4]),amtscav_sub[5]); // 1403
+                }
+                if (!(f2cu_go_3600)) {
+                    dumamt = f2cu_minf(dumamt,amtscav_sub[6]); // 1406
+                }
+                if (!(f2cu_go_3600)) {
+                    fracscav_sub[6] = FDIV(dumamt,f2cu_maxf(r_gc[6],1e-30f)); // 1407
+                }
+                if (!(f2cu_go_3600)) {
+                    amtscav_sub[6] = FMUL(r_gc[6],f2cu_minf(fracscav_sub[6],1.0f)); // 1408
+                }
+                if (!(f2cu_go_3600)) {
+                    { int f2cu_e4 = 7; for (ig = 1; ig <= f2cu_e4; ig += 1) { // 1410
+                        if (!(f2cu_go_3600)) {
+                            fracscav[(ig-1)] = FADD(fracscav[(ig-1)],fracscav_sub[(ig-1)]); // 1411
+                        }
+                    } }
+                }
+                f2cu_go_3600 = false; // 1435: label 3600
+                pdel_fac = FDIV(pdel[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))],284.156464f); // 1440
+                { int f2cu_e4 = 7; for (ig = 1; ig <= f2cu_e4; ig += 1) { // 1442
+                    fracscav[(ig-1)] = f2cu_maxf(0.0f,f2cu_minf(1.0f,fracscav[(ig-1)])); // 1443
+                    amtscav[(ig-1)] = FMUL(fracscav[(ig-1)],r_gc[(ig-1)]); // 1444
+                    lg = lg_ptr[(ig-1)]; // 1445
+                    if ((lg >= p1st)) { // 1446
+                        dqdt[(i-ims)+((k-kms))*(((ime-ims)+1))+((j-jms))*((((ime-ims)+1))*(((kme-kms)+1)))+((lg-1))*(((((ime-ims)+1))*(((kme-kms)+1)))*(((jme-jms)+1)))] = (-FMUL(deltatinv,amtscav[(ig-1)])); // 1447
+                        qsrflx[(i-ims)+((j-jms))*(((ime-ims)+1))+((lg-1))*((((ime-ims)+1))*(((jme-jms)+1)))] = FSUB(qsrflx[(i-ims)+((j-jms))*(((ime-ims)+1))+((lg-1))*((((ime-ims)+1))*(((jme-jms)+1)))],FMUL(pdel_fac,amtscav[(ig-1)])); // 1448
+                    }
+                } }
+            } }
+        } }
+    } }
+    if (ispr_anywhere) { // 1458
+        { int f2cu_e2 = 7; for (ig = 1; ig <= f2cu_e2; ig += 1) { // 1459
+            if ((lg_ptr[(ig-1)] >= p1st)) {
+                dotend[(lg_ptr[(ig-1)]-1)] = true; // 1460
+            }
+        } }
+    }
+    return; // 1465
+}
+__device__ void mo_mlinft(MosaicModule &mod, const float *x, const float *y, float *a, int n, int m, int mmaxd, float &rmserr) {
+    int i = 0;
+    int j = 0;
+    int jflag = 0;
+    int k = 0;
+    float aa[100] = {};
+    float bb[10] = {};
+    float errsq = 0;
+    float resid = 0;
+    float ydum = 0;
+    if ((n <= 1)) { // 1499
+        a[0] = 1.00000002e+30f; // 1500
+        rmserr = 0.0f; // 1501
+        return; // 1502
+    }
+    { int f2cu_e1 = m; for (i = 1; i <= f2cu_e1; i += 1) { // 1505
+        { int f2cu_e2 = m; for (j = 1; j <= f2cu_e2; j += 1) { // 1506
+            aa[(i-1)+((j-1))*(10)] = 0.0f; // 1507
+        } }
+        bb[(i-1)] = 0.0f; // 1509
+        { int f2cu_e2 = n; for (k = 1; k <= f2cu_e2; k += 1) { // 1511
+            { int f2cu_e3 = m; for (j = 1; j <= f2cu_e3; j += 1) { // 1512
+                aa[(i-1)+((j-1))*(10)] = FADD(aa[(i-1)+((j-1))*(10)],FMUL(x[(i-1)+((k-1))*(((mmaxd-1)+1))],x[(j-1)+((k-1))*(((mmaxd-1)+1))])); // 1513
+            } }
+            bb[(i-1)] = FADD(bb[(i-1)],FMUL(x[(i-1)+((k-1))*(((mmaxd-1)+1))],y[(k-1)])); // 1515
+        } }
+    } }
+    mo_linsolv(mod, aa, a, bb, m, 10, 10, jflag); // 1526
+    errsq = 0.0f; // 1529
+    { int f2cu_e1 = n; for (k = 1; k <= f2cu_e1; k += 1) { // 1530
+        ydum = 0.0f; // 1531
+        { int f2cu_e2 = m; for (i = 1; i <= f2cu_e2; i += 1) { // 1532
+            ydum = FADD(ydum,FMUL(a[(i-1)],x[(i-1)+((k-1))*(((mmaxd-1)+1))])); // 1533
+        } }
+        resid = FSUB(ydum,y[(k-1)]); // 1535
+        errsq = FADD(errsq,FMUL(resid,resid)); // 1536
+    } }
+    rmserr = FSQRT(FDIV(errsq,((float)(n)))); // 1538
+    return; // 1540
+}
+__device__ void mo_linsolv(MosaicModule &mod, float *a, float *x, float *b, int n, int m1, int m2, int &jflag) {
+    int i = 0;
+    int imax = 0;
+    int iup = 0;
+    int j = 0;
+    int k = 0;
+    float amax = 0;
+    float asmall = 0;
+    float dmy = 0;
+    jflag = 0; // 1577
+    { int f2cu_e1 = n; for (k = 1; k <= f2cu_e1; k += 1) { // 1582
+        imax = k; // 1587
+        amax = fabsf(a[(imax-1)+((k-1))*(((m1-1)+1))]); // 1588
+        { int f2cu_e2 = n; for (i = (k+1); i <= f2cu_e2; i += 1) { // 1589
+            if ((fabsf(a[(i-1)+((k-1))*(((m1-1)+1))]) > amax)) { // 1590
+                imax = i; // 1591
+                amax = fabsf(a[(i-1)+((k-1))*(((m1-1)+1))]); // 1592
+            }
+        } }
+        if ((amax == 0.0f)) {
+            return; // 1595
+        }
+        if ((imax != k)) { // 1597
+            { int f2cu_e3 = n; for (j = k; j <= f2cu_e3; j += 1) { // 1598
+                dmy = a[(imax-1)+((j-1))*(((m1-1)+1))]; // 1599
+                a[(imax-1)+((j-1))*(((m1-1)+1))] = a[(k-1)+((j-1))*(((m1-1)+1))]; // 1600
+                a[(k-1)+((j-1))*(((m1-1)+1))] = dmy; // 1601
+            } }
+            dmy = b[(imax-1)]; // 1603
+            b[(imax-1)] = b[(k-1)]; // 1604
+            b[(k-1)] = dmy; // 1605
+        }
+        asmall = fabsf(a[(k-1)+((k-1))*(((m1-1)+1))]); // 1611
+        { int f2cu_e2 = n; for (i = (k+1); i <= f2cu_e2; i += 1) { // 1612
+            if ((a[(i-1)+((k-1))*(((m1-1)+1))] != 0.0f)) { // 1613
+                if ((asmall <= fabsf(FMUL(1.00000002e-16f,a[(i-1)+((k-1))*(((m1-1)+1))])))) {
+                    return; // 1614
+                }
+                dmy = FDIV(a[(i-1)+((k-1))*(((m1-1)+1))],a[(k-1)+((k-1))*(((m1-1)+1))]); // 1615
+                a[(i-1)+((k-1))*(((m1-1)+1))] = 0.0f; // 1616
+                { int f2cu_e4 = n; for (j = (k+1); j <= f2cu_e4; j += 1) { // 1617
+                    a[(i-1)+((j-1))*(((m1-1)+1))] = FSUB(a[(i-1)+((j-1))*(((m1-1)+1))],FMUL(dmy,a[(k-1)+((j-1))*(((m1-1)+1))])); // 1618
+                } }
+                b[(i-1)] = FSUB(b[(i-1)],FMUL(dmy,b[(k-1)])); // 1620
+            }
+        } }
+    } }
+    { int f2cu_e1 = n; for (iup = 1; iup <= f2cu_e1; iup += 1) { // 1629
+        i = ((n+1)-iup); // 1630
+        dmy = b[(i-1)]; // 1631
+        { int f2cu_e2 = n; for (j = (i+1); j <= f2cu_e2; j += 1) { // 1632
+            dmy = FSUB(dmy,FMUL(a[(i-1)+((j-1))*(((m1-1)+1))],x[(j-1)])); // 1633
+        } }
+        asmall = fabsf(a[(i-1)+((i-1))*(((m1-1)+1))]); // 1635
+        if ((fabsf(a[(i-1)+((i-1))*(((m1-1)+1))]) <= fabsf(FMUL(1.00000002e-16f,dmy)))) {
+            return; // 1636
+        }
+        x[(i-1)] = FDIV(dmy,a[(i-1)+((i-1))*(((m1-1)+1))]); // 1637
+    } }
+    jflag = 1; // 1640
+    return; // 1642
+}
 __device__ void mo_data_init(MosaicModule &mod) {
     mod.aboxtest_gases_fixed = 0;
     mod.aboxtest_map_method = 1;
@@ -32737,6 +33676,7 @@ __device__ void mo_setup(MosaicModule &mod, const int *si, const float *sf, cons
     mod.p_hysw_a06 = si[ni++];
     mod.p_hysw_a07 = si[ni++];
     mod.p_hysw_a08 = si[ni++];
+    mod.p_msa = si[ni++];
     mod.p_msa_a01 = si[ni++];
     mod.p_msa_a02 = si[ni++];
     mod.p_msa_a03 = si[ni++];
@@ -33573,7 +34513,7 @@ __device__ void mo_setup(MosaicModule &mod, const int *si, const float *sf, cons
     mod.p_water_a07 = si[ni++];
     mod.p_water_a08 = si[ni++];
 }
-#define MO_SETUP_NI 1274
+#define MO_SETUP_NI 1275
 #define MO_SETUP_NF 3
 #define MO_SETUP_ND 0
 __device__ void mo_set_runtime(MosaicModule &mod, const int *v) {
@@ -34014,851 +34954,852 @@ __device__ void mo_set_runtime(MosaicModule &mod, const int *v) {
     mod.p_hysw_a06 = v[434];
     mod.p_hysw_a07 = v[435];
     mod.p_hysw_a08 = v[436];
-    mod.p_msa_a01 = v[437];
-    mod.p_msa_a02 = v[438];
-    mod.p_msa_a03 = v[439];
-    mod.p_msa_a04 = v[440];
-    mod.p_msa_a05 = v[441];
-    mod.p_msa_a06 = v[442];
-    mod.p_msa_a07 = v[443];
-    mod.p_msa_a08 = v[444];
-    mod.p_msa_cw01 = v[445];
-    mod.p_msa_cw02 = v[446];
-    mod.p_msa_cw03 = v[447];
-    mod.p_msa_cw04 = v[448];
-    mod.p_msa_cw05 = v[449];
-    mod.p_msa_cw06 = v[450];
-    mod.p_msa_cw07 = v[451];
-    mod.p_msa_cw08 = v[452];
-    mod.p_mtf = v[453];
-    mod.p_n2o5 = v[454];
-    mod.p_na_a01 = v[455];
-    mod.p_na_a02 = v[456];
-    mod.p_na_a03 = v[457];
-    mod.p_na_a04 = v[458];
-    mod.p_na_a05 = v[459];
-    mod.p_na_a06 = v[460];
-    mod.p_na_a07 = v[461];
-    mod.p_na_a08 = v[462];
-    mod.p_na_cw01 = v[463];
-    mod.p_na_cw02 = v[464];
-    mod.p_na_cw03 = v[465];
-    mod.p_na_cw04 = v[466];
-    mod.p_na_cw05 = v[467];
-    mod.p_na_cw06 = v[468];
-    mod.p_na_cw07 = v[469];
-    mod.p_na_cw08 = v[470];
-    mod.p_nh3 = v[471];
-    mod.p_nh4_a01 = v[472];
-    mod.p_nh4_a02 = v[473];
-    mod.p_nh4_a03 = v[474];
-    mod.p_nh4_a04 = v[475];
-    mod.p_nh4_a05 = v[476];
-    mod.p_nh4_a06 = v[477];
-    mod.p_nh4_a07 = v[478];
-    mod.p_nh4_a08 = v[479];
-    mod.p_nh4_cw01 = v[480];
-    mod.p_nh4_cw02 = v[481];
-    mod.p_nh4_cw03 = v[482];
-    mod.p_nh4_cw04 = v[483];
-    mod.p_nh4_cw05 = v[484];
-    mod.p_nh4_cw06 = v[485];
-    mod.p_nh4_cw07 = v[486];
-    mod.p_nh4_cw08 = v[487];
-    mod.p_no = v[488];
-    mod.p_no2 = v[489];
-    mod.p_no3 = v[490];
-    mod.p_no3_a01 = v[491];
-    mod.p_no3_a02 = v[492];
-    mod.p_no3_a03 = v[493];
-    mod.p_no3_a04 = v[494];
-    mod.p_no3_a05 = v[495];
-    mod.p_no3_a06 = v[496];
-    mod.p_no3_a07 = v[497];
-    mod.p_no3_a08 = v[498];
-    mod.p_no3_cw01 = v[499];
-    mod.p_no3_cw02 = v[500];
-    mod.p_no3_cw03 = v[501];
-    mod.p_no3_cw04 = v[502];
-    mod.p_no3_cw05 = v[503];
-    mod.p_no3_cw06 = v[504];
-    mod.p_no3_cw07 = v[505];
-    mod.p_no3_cw08 = v[506];
-    mod.p_num_a01 = v[507];
-    mod.p_num_a02 = v[508];
-    mod.p_num_a03 = v[509];
-    mod.p_num_a04 = v[510];
-    mod.p_num_a05 = v[511];
-    mod.p_num_a06 = v[512];
-    mod.p_num_a07 = v[513];
-    mod.p_num_a08 = v[514];
-    mod.p_num_cw01 = v[515];
-    mod.p_num_cw02 = v[516];
-    mod.p_num_cw03 = v[517];
-    mod.p_num_cw04 = v[518];
-    mod.p_num_cw05 = v[519];
-    mod.p_num_cw06 = v[520];
-    mod.p_num_cw07 = v[521];
-    mod.p_num_cw08 = v[522];
-    mod.p_o3 = v[523];
-    mod.p_oc_a01 = v[524];
-    mod.p_oc_a02 = v[525];
-    mod.p_oc_a03 = v[526];
-    mod.p_oc_a04 = v[527];
-    mod.p_oc_a05 = v[528];
-    mod.p_oc_a06 = v[529];
-    mod.p_oc_a07 = v[530];
-    mod.p_oc_a08 = v[531];
-    mod.p_oc_cw01 = v[532];
-    mod.p_oc_cw02 = v[533];
-    mod.p_oc_cw03 = v[534];
-    mod.p_oc_cw04 = v[535];
-    mod.p_oc_cw05 = v[536];
-    mod.p_oc_cw06 = v[537];
-    mod.p_oc_cw07 = v[538];
-    mod.p_oc_cw08 = v[539];
-    mod.p_oin_a01 = v[540];
-    mod.p_oin_a02 = v[541];
-    mod.p_oin_a03 = v[542];
-    mod.p_oin_a04 = v[543];
-    mod.p_oin_a05 = v[544];
-    mod.p_oin_a06 = v[545];
-    mod.p_oin_a07 = v[546];
-    mod.p_oin_a08 = v[547];
-    mod.p_oin_cw01 = v[548];
-    mod.p_oin_cw02 = v[549];
-    mod.p_oin_cw03 = v[550];
-    mod.p_oin_cw04 = v[551];
-    mod.p_oin_cw05 = v[552];
-    mod.p_oin_cw06 = v[553];
-    mod.p_oin_cw07 = v[554];
-    mod.p_oin_cw08 = v[555];
-    mod.p_op1 = v[556];
-    mod.p_opcg1_b_c = v[557];
-    mod.p_opcg1_b_c_a01 = v[558];
-    mod.p_opcg1_b_c_a02 = v[559];
-    mod.p_opcg1_b_c_a03 = v[560];
-    mod.p_opcg1_b_c_a04 = v[561];
-    mod.p_opcg1_b_c_a05 = v[562];
-    mod.p_opcg1_b_c_a06 = v[563];
-    mod.p_opcg1_b_c_a07 = v[564];
-    mod.p_opcg1_b_c_a08 = v[565];
-    mod.p_opcg1_b_c_cw01 = v[566];
-    mod.p_opcg1_b_c_cw02 = v[567];
-    mod.p_opcg1_b_c_cw03 = v[568];
-    mod.p_opcg1_b_c_cw04 = v[569];
-    mod.p_opcg1_b_c_cw05 = v[570];
-    mod.p_opcg1_b_c_cw06 = v[571];
-    mod.p_opcg1_b_c_cw07 = v[572];
-    mod.p_opcg1_b_c_cw08 = v[573];
-    mod.p_opcg1_b_o = v[574];
-    mod.p_opcg1_b_o_a01 = v[575];
-    mod.p_opcg1_b_o_a02 = v[576];
-    mod.p_opcg1_b_o_a03 = v[577];
-    mod.p_opcg1_b_o_a04 = v[578];
-    mod.p_opcg1_b_o_a05 = v[579];
-    mod.p_opcg1_b_o_a06 = v[580];
-    mod.p_opcg1_b_o_a07 = v[581];
-    mod.p_opcg1_b_o_a08 = v[582];
-    mod.p_opcg1_b_o_cw01 = v[583];
-    mod.p_opcg1_b_o_cw02 = v[584];
-    mod.p_opcg1_b_o_cw03 = v[585];
-    mod.p_opcg1_b_o_cw04 = v[586];
-    mod.p_opcg1_b_o_cw05 = v[587];
-    mod.p_opcg1_b_o_cw06 = v[588];
-    mod.p_opcg1_b_o_cw07 = v[589];
-    mod.p_opcg1_b_o_cw08 = v[590];
-    mod.p_opcg1_f_c = v[591];
-    mod.p_opcg1_f_c_a01 = v[592];
-    mod.p_opcg1_f_c_a02 = v[593];
-    mod.p_opcg1_f_c_a03 = v[594];
-    mod.p_opcg1_f_c_a04 = v[595];
-    mod.p_opcg1_f_c_a05 = v[596];
-    mod.p_opcg1_f_c_a06 = v[597];
-    mod.p_opcg1_f_c_a07 = v[598];
-    mod.p_opcg1_f_c_a08 = v[599];
-    mod.p_opcg1_f_c_cw01 = v[600];
-    mod.p_opcg1_f_c_cw02 = v[601];
-    mod.p_opcg1_f_c_cw03 = v[602];
-    mod.p_opcg1_f_c_cw04 = v[603];
-    mod.p_opcg1_f_c_cw05 = v[604];
-    mod.p_opcg1_f_c_cw06 = v[605];
-    mod.p_opcg1_f_c_cw07 = v[606];
-    mod.p_opcg1_f_c_cw08 = v[607];
-    mod.p_opcg1_f_o = v[608];
-    mod.p_opcg1_f_o_a01 = v[609];
-    mod.p_opcg1_f_o_a02 = v[610];
-    mod.p_opcg1_f_o_a03 = v[611];
-    mod.p_opcg1_f_o_a04 = v[612];
-    mod.p_opcg1_f_o_a05 = v[613];
-    mod.p_opcg1_f_o_a06 = v[614];
-    mod.p_opcg1_f_o_a07 = v[615];
-    mod.p_opcg1_f_o_a08 = v[616];
-    mod.p_opcg1_f_o_cw01 = v[617];
-    mod.p_opcg1_f_o_cw02 = v[618];
-    mod.p_opcg1_f_o_cw03 = v[619];
-    mod.p_opcg1_f_o_cw04 = v[620];
-    mod.p_opcg1_f_o_cw05 = v[621];
-    mod.p_opcg1_f_o_cw06 = v[622];
-    mod.p_opcg1_f_o_cw07 = v[623];
-    mod.p_opcg1_f_o_cw08 = v[624];
-    mod.p_opcg2_b_c = v[625];
-    mod.p_opcg2_b_c_a01 = v[626];
-    mod.p_opcg2_b_c_a02 = v[627];
-    mod.p_opcg2_b_c_a03 = v[628];
-    mod.p_opcg2_b_c_a04 = v[629];
-    mod.p_opcg2_b_c_a05 = v[630];
-    mod.p_opcg2_b_c_a06 = v[631];
-    mod.p_opcg2_b_c_a07 = v[632];
-    mod.p_opcg2_b_c_a08 = v[633];
-    mod.p_opcg2_b_o = v[634];
-    mod.p_opcg2_b_o_a01 = v[635];
-    mod.p_opcg2_b_o_a02 = v[636];
-    mod.p_opcg2_b_o_a03 = v[637];
-    mod.p_opcg2_b_o_a04 = v[638];
-    mod.p_opcg2_b_o_a05 = v[639];
-    mod.p_opcg2_b_o_a06 = v[640];
-    mod.p_opcg2_b_o_a07 = v[641];
-    mod.p_opcg2_b_o_a08 = v[642];
-    mod.p_opcg2_f_c = v[643];
-    mod.p_opcg2_f_c_a01 = v[644];
-    mod.p_opcg2_f_c_a02 = v[645];
-    mod.p_opcg2_f_c_a03 = v[646];
-    mod.p_opcg2_f_c_a04 = v[647];
-    mod.p_opcg2_f_c_a05 = v[648];
-    mod.p_opcg2_f_c_a06 = v[649];
-    mod.p_opcg2_f_c_a07 = v[650];
-    mod.p_opcg2_f_c_a08 = v[651];
-    mod.p_opcg2_f_o = v[652];
-    mod.p_opcg2_f_o_a01 = v[653];
-    mod.p_opcg2_f_o_a02 = v[654];
-    mod.p_opcg2_f_o_a03 = v[655];
-    mod.p_opcg2_f_o_a04 = v[656];
-    mod.p_opcg2_f_o_a05 = v[657];
-    mod.p_opcg2_f_o_a06 = v[658];
-    mod.p_opcg2_f_o_a07 = v[659];
-    mod.p_opcg2_f_o_a08 = v[660];
-    mod.p_opcg3_b_c = v[661];
-    mod.p_opcg3_b_c_a01 = v[662];
-    mod.p_opcg3_b_c_a02 = v[663];
-    mod.p_opcg3_b_c_a03 = v[664];
-    mod.p_opcg3_b_c_a04 = v[665];
-    mod.p_opcg3_b_c_a05 = v[666];
-    mod.p_opcg3_b_c_a06 = v[667];
-    mod.p_opcg3_b_c_a07 = v[668];
-    mod.p_opcg3_b_c_a08 = v[669];
-    mod.p_opcg3_b_o = v[670];
-    mod.p_opcg3_b_o_a01 = v[671];
-    mod.p_opcg3_b_o_a02 = v[672];
-    mod.p_opcg3_b_o_a03 = v[673];
-    mod.p_opcg3_b_o_a04 = v[674];
-    mod.p_opcg3_b_o_a05 = v[675];
-    mod.p_opcg3_b_o_a06 = v[676];
-    mod.p_opcg3_b_o_a07 = v[677];
-    mod.p_opcg3_b_o_a08 = v[678];
-    mod.p_opcg3_f_c = v[679];
-    mod.p_opcg3_f_c_a01 = v[680];
-    mod.p_opcg3_f_c_a02 = v[681];
-    mod.p_opcg3_f_c_a03 = v[682];
-    mod.p_opcg3_f_c_a04 = v[683];
-    mod.p_opcg3_f_c_a05 = v[684];
-    mod.p_opcg3_f_c_a06 = v[685];
-    mod.p_opcg3_f_c_a07 = v[686];
-    mod.p_opcg3_f_c_a08 = v[687];
-    mod.p_opcg3_f_o = v[688];
-    mod.p_opcg3_f_o_a01 = v[689];
-    mod.p_opcg3_f_o_a02 = v[690];
-    mod.p_opcg3_f_o_a03 = v[691];
-    mod.p_opcg3_f_o_a04 = v[692];
-    mod.p_opcg3_f_o_a05 = v[693];
-    mod.p_opcg3_f_o_a06 = v[694];
-    mod.p_opcg3_f_o_a07 = v[695];
-    mod.p_opcg3_f_o_a08 = v[696];
-    mod.p_opcg4_b_c = v[697];
-    mod.p_opcg4_b_c_a01 = v[698];
-    mod.p_opcg4_b_c_a02 = v[699];
-    mod.p_opcg4_b_c_a03 = v[700];
-    mod.p_opcg4_b_c_a04 = v[701];
-    mod.p_opcg4_b_c_a05 = v[702];
-    mod.p_opcg4_b_c_a06 = v[703];
-    mod.p_opcg4_b_c_a07 = v[704];
-    mod.p_opcg4_b_c_a08 = v[705];
-    mod.p_opcg4_b_o = v[706];
-    mod.p_opcg4_b_o_a01 = v[707];
-    mod.p_opcg4_b_o_a02 = v[708];
-    mod.p_opcg4_b_o_a03 = v[709];
-    mod.p_opcg4_b_o_a04 = v[710];
-    mod.p_opcg4_b_o_a05 = v[711];
-    mod.p_opcg4_b_o_a06 = v[712];
-    mod.p_opcg4_b_o_a07 = v[713];
-    mod.p_opcg4_b_o_a08 = v[714];
-    mod.p_opcg4_f_c = v[715];
-    mod.p_opcg4_f_c_a01 = v[716];
-    mod.p_opcg4_f_c_a02 = v[717];
-    mod.p_opcg4_f_c_a03 = v[718];
-    mod.p_opcg4_f_c_a04 = v[719];
-    mod.p_opcg4_f_c_a05 = v[720];
-    mod.p_opcg4_f_c_a06 = v[721];
-    mod.p_opcg4_f_c_a07 = v[722];
-    mod.p_opcg4_f_c_a08 = v[723];
-    mod.p_opcg4_f_o = v[724];
-    mod.p_opcg4_f_o_a01 = v[725];
-    mod.p_opcg4_f_o_a02 = v[726];
-    mod.p_opcg4_f_o_a03 = v[727];
-    mod.p_opcg4_f_o_a04 = v[728];
-    mod.p_opcg4_f_o_a05 = v[729];
-    mod.p_opcg4_f_o_a06 = v[730];
-    mod.p_opcg4_f_o_a07 = v[731];
-    mod.p_opcg4_f_o_a08 = v[732];
-    mod.p_opcg5_b_c = v[733];
-    mod.p_opcg5_b_c_a01 = v[734];
-    mod.p_opcg5_b_c_a02 = v[735];
-    mod.p_opcg5_b_c_a03 = v[736];
-    mod.p_opcg5_b_c_a04 = v[737];
-    mod.p_opcg5_b_c_a05 = v[738];
-    mod.p_opcg5_b_c_a06 = v[739];
-    mod.p_opcg5_b_c_a07 = v[740];
-    mod.p_opcg5_b_c_a08 = v[741];
-    mod.p_opcg5_b_o = v[742];
-    mod.p_opcg5_b_o_a01 = v[743];
-    mod.p_opcg5_b_o_a02 = v[744];
-    mod.p_opcg5_b_o_a03 = v[745];
-    mod.p_opcg5_b_o_a04 = v[746];
-    mod.p_opcg5_b_o_a05 = v[747];
-    mod.p_opcg5_b_o_a06 = v[748];
-    mod.p_opcg5_b_o_a07 = v[749];
-    mod.p_opcg5_b_o_a08 = v[750];
-    mod.p_opcg5_f_c = v[751];
-    mod.p_opcg5_f_c_a01 = v[752];
-    mod.p_opcg5_f_c_a02 = v[753];
-    mod.p_opcg5_f_c_a03 = v[754];
-    mod.p_opcg5_f_c_a04 = v[755];
-    mod.p_opcg5_f_c_a05 = v[756];
-    mod.p_opcg5_f_c_a06 = v[757];
-    mod.p_opcg5_f_c_a07 = v[758];
-    mod.p_opcg5_f_c_a08 = v[759];
-    mod.p_opcg5_f_o = v[760];
-    mod.p_opcg5_f_o_a01 = v[761];
-    mod.p_opcg5_f_o_a02 = v[762];
-    mod.p_opcg5_f_o_a03 = v[763];
-    mod.p_opcg5_f_o_a04 = v[764];
-    mod.p_opcg5_f_o_a05 = v[765];
-    mod.p_opcg5_f_o_a06 = v[766];
-    mod.p_opcg5_f_o_a07 = v[767];
-    mod.p_opcg5_f_o_a08 = v[768];
-    mod.p_opcg6_b_c = v[769];
-    mod.p_opcg6_b_c_a01 = v[770];
-    mod.p_opcg6_b_c_a02 = v[771];
-    mod.p_opcg6_b_c_a03 = v[772];
-    mod.p_opcg6_b_c_a04 = v[773];
-    mod.p_opcg6_b_c_a05 = v[774];
-    mod.p_opcg6_b_c_a06 = v[775];
-    mod.p_opcg6_b_c_a07 = v[776];
-    mod.p_opcg6_b_c_a08 = v[777];
-    mod.p_opcg6_b_o = v[778];
-    mod.p_opcg6_b_o_a01 = v[779];
-    mod.p_opcg6_b_o_a02 = v[780];
-    mod.p_opcg6_b_o_a03 = v[781];
-    mod.p_opcg6_b_o_a04 = v[782];
-    mod.p_opcg6_b_o_a05 = v[783];
-    mod.p_opcg6_b_o_a06 = v[784];
-    mod.p_opcg6_b_o_a07 = v[785];
-    mod.p_opcg6_b_o_a08 = v[786];
-    mod.p_opcg6_f_c = v[787];
-    mod.p_opcg6_f_c_a01 = v[788];
-    mod.p_opcg6_f_c_a02 = v[789];
-    mod.p_opcg6_f_c_a03 = v[790];
-    mod.p_opcg6_f_c_a04 = v[791];
-    mod.p_opcg6_f_c_a05 = v[792];
-    mod.p_opcg6_f_c_a06 = v[793];
-    mod.p_opcg6_f_c_a07 = v[794];
-    mod.p_opcg6_f_c_a08 = v[795];
-    mod.p_opcg6_f_o = v[796];
-    mod.p_opcg6_f_o_a01 = v[797];
-    mod.p_opcg6_f_o_a02 = v[798];
-    mod.p_opcg6_f_o_a03 = v[799];
-    mod.p_opcg6_f_o_a04 = v[800];
-    mod.p_opcg6_f_o_a05 = v[801];
-    mod.p_opcg6_f_o_a06 = v[802];
-    mod.p_opcg6_f_o_a07 = v[803];
-    mod.p_opcg6_f_o_a08 = v[804];
-    mod.p_opcg7_b_c = v[805];
-    mod.p_opcg7_b_c_a01 = v[806];
-    mod.p_opcg7_b_c_a02 = v[807];
-    mod.p_opcg7_b_c_a03 = v[808];
-    mod.p_opcg7_b_c_a04 = v[809];
-    mod.p_opcg7_b_c_a05 = v[810];
-    mod.p_opcg7_b_c_a06 = v[811];
-    mod.p_opcg7_b_c_a07 = v[812];
-    mod.p_opcg7_b_c_a08 = v[813];
-    mod.p_opcg7_b_o = v[814];
-    mod.p_opcg7_b_o_a01 = v[815];
-    mod.p_opcg7_b_o_a02 = v[816];
-    mod.p_opcg7_b_o_a03 = v[817];
-    mod.p_opcg7_b_o_a04 = v[818];
-    mod.p_opcg7_b_o_a05 = v[819];
-    mod.p_opcg7_b_o_a06 = v[820];
-    mod.p_opcg7_b_o_a07 = v[821];
-    mod.p_opcg7_b_o_a08 = v[822];
-    mod.p_opcg7_f_c = v[823];
-    mod.p_opcg7_f_c_a01 = v[824];
-    mod.p_opcg7_f_c_a02 = v[825];
-    mod.p_opcg7_f_c_a03 = v[826];
-    mod.p_opcg7_f_c_a04 = v[827];
-    mod.p_opcg7_f_c_a05 = v[828];
-    mod.p_opcg7_f_c_a06 = v[829];
-    mod.p_opcg7_f_c_a07 = v[830];
-    mod.p_opcg7_f_c_a08 = v[831];
-    mod.p_opcg7_f_o = v[832];
-    mod.p_opcg7_f_o_a01 = v[833];
-    mod.p_opcg7_f_o_a02 = v[834];
-    mod.p_opcg7_f_o_a03 = v[835];
-    mod.p_opcg7_f_o_a04 = v[836];
-    mod.p_opcg7_f_o_a05 = v[837];
-    mod.p_opcg7_f_o_a06 = v[838];
-    mod.p_opcg7_f_o_a07 = v[839];
-    mod.p_opcg7_f_o_a08 = v[840];
-    mod.p_opcg8_b_c = v[841];
-    mod.p_opcg8_b_c_a01 = v[842];
-    mod.p_opcg8_b_c_a02 = v[843];
-    mod.p_opcg8_b_c_a03 = v[844];
-    mod.p_opcg8_b_c_a04 = v[845];
-    mod.p_opcg8_b_c_a05 = v[846];
-    mod.p_opcg8_b_c_a06 = v[847];
-    mod.p_opcg8_b_c_a07 = v[848];
-    mod.p_opcg8_b_c_a08 = v[849];
-    mod.p_opcg8_b_o = v[850];
-    mod.p_opcg8_b_o_a01 = v[851];
-    mod.p_opcg8_b_o_a02 = v[852];
-    mod.p_opcg8_b_o_a03 = v[853];
-    mod.p_opcg8_b_o_a04 = v[854];
-    mod.p_opcg8_b_o_a05 = v[855];
-    mod.p_opcg8_b_o_a06 = v[856];
-    mod.p_opcg8_b_o_a07 = v[857];
-    mod.p_opcg8_b_o_a08 = v[858];
-    mod.p_opcg8_f_c = v[859];
-    mod.p_opcg8_f_c_a01 = v[860];
-    mod.p_opcg8_f_c_a02 = v[861];
-    mod.p_opcg8_f_c_a03 = v[862];
-    mod.p_opcg8_f_c_a04 = v[863];
-    mod.p_opcg8_f_c_a05 = v[864];
-    mod.p_opcg8_f_c_a06 = v[865];
-    mod.p_opcg8_f_c_a07 = v[866];
-    mod.p_opcg8_f_c_a08 = v[867];
-    mod.p_opcg8_f_o = v[868];
-    mod.p_opcg8_f_o_a01 = v[869];
-    mod.p_opcg8_f_o_a02 = v[870];
-    mod.p_opcg8_f_o_a03 = v[871];
-    mod.p_opcg8_f_o_a04 = v[872];
-    mod.p_opcg8_f_o_a05 = v[873];
-    mod.p_opcg8_f_o_a06 = v[874];
-    mod.p_opcg8_f_o_a07 = v[875];
-    mod.p_opcg8_f_o_a08 = v[876];
-    mod.p_ora1 = v[877];
-    mod.p_pan = v[878];
-    mod.p_pcg1_b_c = v[879];
-    mod.p_pcg1_b_c_a01 = v[880];
-    mod.p_pcg1_b_c_a02 = v[881];
-    mod.p_pcg1_b_c_a03 = v[882];
-    mod.p_pcg1_b_c_a04 = v[883];
-    mod.p_pcg1_b_c_a05 = v[884];
-    mod.p_pcg1_b_c_a06 = v[885];
-    mod.p_pcg1_b_c_a07 = v[886];
-    mod.p_pcg1_b_c_a08 = v[887];
-    mod.p_pcg1_b_c_cw01 = v[888];
-    mod.p_pcg1_b_c_cw02 = v[889];
-    mod.p_pcg1_b_c_cw03 = v[890];
-    mod.p_pcg1_b_c_cw04 = v[891];
-    mod.p_pcg1_b_c_cw05 = v[892];
-    mod.p_pcg1_b_c_cw06 = v[893];
-    mod.p_pcg1_b_c_cw07 = v[894];
-    mod.p_pcg1_b_c_cw08 = v[895];
-    mod.p_pcg1_b_o = v[896];
-    mod.p_pcg1_b_o_a01 = v[897];
-    mod.p_pcg1_b_o_a02 = v[898];
-    mod.p_pcg1_b_o_a03 = v[899];
-    mod.p_pcg1_b_o_a04 = v[900];
-    mod.p_pcg1_b_o_a05 = v[901];
-    mod.p_pcg1_b_o_a06 = v[902];
-    mod.p_pcg1_b_o_a07 = v[903];
-    mod.p_pcg1_b_o_a08 = v[904];
-    mod.p_pcg1_b_o_cw01 = v[905];
-    mod.p_pcg1_b_o_cw02 = v[906];
-    mod.p_pcg1_b_o_cw03 = v[907];
-    mod.p_pcg1_b_o_cw04 = v[908];
-    mod.p_pcg1_b_o_cw05 = v[909];
-    mod.p_pcg1_b_o_cw06 = v[910];
-    mod.p_pcg1_b_o_cw07 = v[911];
-    mod.p_pcg1_b_o_cw08 = v[912];
-    mod.p_pcg1_f_c = v[913];
-    mod.p_pcg1_f_c_a01 = v[914];
-    mod.p_pcg1_f_c_a02 = v[915];
-    mod.p_pcg1_f_c_a03 = v[916];
-    mod.p_pcg1_f_c_a04 = v[917];
-    mod.p_pcg1_f_c_a05 = v[918];
-    mod.p_pcg1_f_c_a06 = v[919];
-    mod.p_pcg1_f_c_a07 = v[920];
-    mod.p_pcg1_f_c_a08 = v[921];
-    mod.p_pcg1_f_c_cw01 = v[922];
-    mod.p_pcg1_f_c_cw02 = v[923];
-    mod.p_pcg1_f_c_cw03 = v[924];
-    mod.p_pcg1_f_c_cw04 = v[925];
-    mod.p_pcg1_f_c_cw05 = v[926];
-    mod.p_pcg1_f_c_cw06 = v[927];
-    mod.p_pcg1_f_c_cw07 = v[928];
-    mod.p_pcg1_f_c_cw08 = v[929];
-    mod.p_pcg1_f_o = v[930];
-    mod.p_pcg1_f_o_a01 = v[931];
-    mod.p_pcg1_f_o_a02 = v[932];
-    mod.p_pcg1_f_o_a03 = v[933];
-    mod.p_pcg1_f_o_a04 = v[934];
-    mod.p_pcg1_f_o_a05 = v[935];
-    mod.p_pcg1_f_o_a06 = v[936];
-    mod.p_pcg1_f_o_a07 = v[937];
-    mod.p_pcg1_f_o_a08 = v[938];
-    mod.p_pcg1_f_o_cw01 = v[939];
-    mod.p_pcg1_f_o_cw02 = v[940];
-    mod.p_pcg1_f_o_cw03 = v[941];
-    mod.p_pcg1_f_o_cw04 = v[942];
-    mod.p_pcg1_f_o_cw05 = v[943];
-    mod.p_pcg1_f_o_cw06 = v[944];
-    mod.p_pcg1_f_o_cw07 = v[945];
-    mod.p_pcg1_f_o_cw08 = v[946];
-    mod.p_pcg2_b_c = v[947];
-    mod.p_pcg2_b_c_a01 = v[948];
-    mod.p_pcg2_b_c_a02 = v[949];
-    mod.p_pcg2_b_c_a03 = v[950];
-    mod.p_pcg2_b_c_a04 = v[951];
-    mod.p_pcg2_b_c_a05 = v[952];
-    mod.p_pcg2_b_c_a06 = v[953];
-    mod.p_pcg2_b_c_a07 = v[954];
-    mod.p_pcg2_b_c_a08 = v[955];
-    mod.p_pcg2_b_o = v[956];
-    mod.p_pcg2_b_o_a01 = v[957];
-    mod.p_pcg2_b_o_a02 = v[958];
-    mod.p_pcg2_b_o_a03 = v[959];
-    mod.p_pcg2_b_o_a04 = v[960];
-    mod.p_pcg2_b_o_a05 = v[961];
-    mod.p_pcg2_b_o_a06 = v[962];
-    mod.p_pcg2_b_o_a07 = v[963];
-    mod.p_pcg2_b_o_a08 = v[964];
-    mod.p_pcg2_f_c = v[965];
-    mod.p_pcg2_f_c_a01 = v[966];
-    mod.p_pcg2_f_c_a02 = v[967];
-    mod.p_pcg2_f_c_a03 = v[968];
-    mod.p_pcg2_f_c_a04 = v[969];
-    mod.p_pcg2_f_c_a05 = v[970];
-    mod.p_pcg2_f_c_a06 = v[971];
-    mod.p_pcg2_f_c_a07 = v[972];
-    mod.p_pcg2_f_c_a08 = v[973];
-    mod.p_pcg2_f_o = v[974];
-    mod.p_pcg2_f_o_a01 = v[975];
-    mod.p_pcg2_f_o_a02 = v[976];
-    mod.p_pcg2_f_o_a03 = v[977];
-    mod.p_pcg2_f_o_a04 = v[978];
-    mod.p_pcg2_f_o_a05 = v[979];
-    mod.p_pcg2_f_o_a06 = v[980];
-    mod.p_pcg2_f_o_a07 = v[981];
-    mod.p_pcg2_f_o_a08 = v[982];
-    mod.p_pcg3_b_c = v[983];
-    mod.p_pcg3_b_c_a01 = v[984];
-    mod.p_pcg3_b_c_a02 = v[985];
-    mod.p_pcg3_b_c_a03 = v[986];
-    mod.p_pcg3_b_c_a04 = v[987];
-    mod.p_pcg3_b_c_a05 = v[988];
-    mod.p_pcg3_b_c_a06 = v[989];
-    mod.p_pcg3_b_c_a07 = v[990];
-    mod.p_pcg3_b_c_a08 = v[991];
-    mod.p_pcg3_b_o = v[992];
-    mod.p_pcg3_b_o_a01 = v[993];
-    mod.p_pcg3_b_o_a02 = v[994];
-    mod.p_pcg3_b_o_a03 = v[995];
-    mod.p_pcg3_b_o_a04 = v[996];
-    mod.p_pcg3_b_o_a05 = v[997];
-    mod.p_pcg3_b_o_a06 = v[998];
-    mod.p_pcg3_b_o_a07 = v[999];
-    mod.p_pcg3_b_o_a08 = v[1000];
-    mod.p_pcg3_f_c = v[1001];
-    mod.p_pcg3_f_c_a01 = v[1002];
-    mod.p_pcg3_f_c_a02 = v[1003];
-    mod.p_pcg3_f_c_a03 = v[1004];
-    mod.p_pcg3_f_c_a04 = v[1005];
-    mod.p_pcg3_f_c_a05 = v[1006];
-    mod.p_pcg3_f_c_a06 = v[1007];
-    mod.p_pcg3_f_c_a07 = v[1008];
-    mod.p_pcg3_f_c_a08 = v[1009];
-    mod.p_pcg3_f_o = v[1010];
-    mod.p_pcg3_f_o_a01 = v[1011];
-    mod.p_pcg3_f_o_a02 = v[1012];
-    mod.p_pcg3_f_o_a03 = v[1013];
-    mod.p_pcg3_f_o_a04 = v[1014];
-    mod.p_pcg3_f_o_a05 = v[1015];
-    mod.p_pcg3_f_o_a06 = v[1016];
-    mod.p_pcg3_f_o_a07 = v[1017];
-    mod.p_pcg3_f_o_a08 = v[1018];
-    mod.p_pcg4_b_c = v[1019];
-    mod.p_pcg4_b_c_a01 = v[1020];
-    mod.p_pcg4_b_c_a02 = v[1021];
-    mod.p_pcg4_b_c_a03 = v[1022];
-    mod.p_pcg4_b_c_a04 = v[1023];
-    mod.p_pcg4_b_c_a05 = v[1024];
-    mod.p_pcg4_b_c_a06 = v[1025];
-    mod.p_pcg4_b_c_a07 = v[1026];
-    mod.p_pcg4_b_c_a08 = v[1027];
-    mod.p_pcg4_b_o = v[1028];
-    mod.p_pcg4_b_o_a01 = v[1029];
-    mod.p_pcg4_b_o_a02 = v[1030];
-    mod.p_pcg4_b_o_a03 = v[1031];
-    mod.p_pcg4_b_o_a04 = v[1032];
-    mod.p_pcg4_b_o_a05 = v[1033];
-    mod.p_pcg4_b_o_a06 = v[1034];
-    mod.p_pcg4_b_o_a07 = v[1035];
-    mod.p_pcg4_b_o_a08 = v[1036];
-    mod.p_pcg4_f_c = v[1037];
-    mod.p_pcg4_f_c_a01 = v[1038];
-    mod.p_pcg4_f_c_a02 = v[1039];
-    mod.p_pcg4_f_c_a03 = v[1040];
-    mod.p_pcg4_f_c_a04 = v[1041];
-    mod.p_pcg4_f_c_a05 = v[1042];
-    mod.p_pcg4_f_c_a06 = v[1043];
-    mod.p_pcg4_f_c_a07 = v[1044];
-    mod.p_pcg4_f_c_a08 = v[1045];
-    mod.p_pcg4_f_o = v[1046];
-    mod.p_pcg4_f_o_a01 = v[1047];
-    mod.p_pcg4_f_o_a02 = v[1048];
-    mod.p_pcg4_f_o_a03 = v[1049];
-    mod.p_pcg4_f_o_a04 = v[1050];
-    mod.p_pcg4_f_o_a05 = v[1051];
-    mod.p_pcg4_f_o_a06 = v[1052];
-    mod.p_pcg4_f_o_a07 = v[1053];
-    mod.p_pcg4_f_o_a08 = v[1054];
-    mod.p_pcg5_b_c = v[1055];
-    mod.p_pcg5_b_c_a01 = v[1056];
-    mod.p_pcg5_b_c_a02 = v[1057];
-    mod.p_pcg5_b_c_a03 = v[1058];
-    mod.p_pcg5_b_c_a04 = v[1059];
-    mod.p_pcg5_b_c_a05 = v[1060];
-    mod.p_pcg5_b_c_a06 = v[1061];
-    mod.p_pcg5_b_c_a07 = v[1062];
-    mod.p_pcg5_b_c_a08 = v[1063];
-    mod.p_pcg5_b_o = v[1064];
-    mod.p_pcg5_b_o_a01 = v[1065];
-    mod.p_pcg5_b_o_a02 = v[1066];
-    mod.p_pcg5_b_o_a03 = v[1067];
-    mod.p_pcg5_b_o_a04 = v[1068];
-    mod.p_pcg5_b_o_a05 = v[1069];
-    mod.p_pcg5_b_o_a06 = v[1070];
-    mod.p_pcg5_b_o_a07 = v[1071];
-    mod.p_pcg5_b_o_a08 = v[1072];
-    mod.p_pcg5_f_c = v[1073];
-    mod.p_pcg5_f_c_a01 = v[1074];
-    mod.p_pcg5_f_c_a02 = v[1075];
-    mod.p_pcg5_f_c_a03 = v[1076];
-    mod.p_pcg5_f_c_a04 = v[1077];
-    mod.p_pcg5_f_c_a05 = v[1078];
-    mod.p_pcg5_f_c_a06 = v[1079];
-    mod.p_pcg5_f_c_a07 = v[1080];
-    mod.p_pcg5_f_c_a08 = v[1081];
-    mod.p_pcg5_f_o = v[1082];
-    mod.p_pcg5_f_o_a01 = v[1083];
-    mod.p_pcg5_f_o_a02 = v[1084];
-    mod.p_pcg5_f_o_a03 = v[1085];
-    mod.p_pcg5_f_o_a04 = v[1086];
-    mod.p_pcg5_f_o_a05 = v[1087];
-    mod.p_pcg5_f_o_a06 = v[1088];
-    mod.p_pcg5_f_o_a07 = v[1089];
-    mod.p_pcg5_f_o_a08 = v[1090];
-    mod.p_pcg6_b_c = v[1091];
-    mod.p_pcg6_b_c_a01 = v[1092];
-    mod.p_pcg6_b_c_a02 = v[1093];
-    mod.p_pcg6_b_c_a03 = v[1094];
-    mod.p_pcg6_b_c_a04 = v[1095];
-    mod.p_pcg6_b_c_a05 = v[1096];
-    mod.p_pcg6_b_c_a06 = v[1097];
-    mod.p_pcg6_b_c_a07 = v[1098];
-    mod.p_pcg6_b_c_a08 = v[1099];
-    mod.p_pcg6_b_o = v[1100];
-    mod.p_pcg6_b_o_a01 = v[1101];
-    mod.p_pcg6_b_o_a02 = v[1102];
-    mod.p_pcg6_b_o_a03 = v[1103];
-    mod.p_pcg6_b_o_a04 = v[1104];
-    mod.p_pcg6_b_o_a05 = v[1105];
-    mod.p_pcg6_b_o_a06 = v[1106];
-    mod.p_pcg6_b_o_a07 = v[1107];
-    mod.p_pcg6_b_o_a08 = v[1108];
-    mod.p_pcg6_f_c = v[1109];
-    mod.p_pcg6_f_c_a01 = v[1110];
-    mod.p_pcg6_f_c_a02 = v[1111];
-    mod.p_pcg6_f_c_a03 = v[1112];
-    mod.p_pcg6_f_c_a04 = v[1113];
-    mod.p_pcg6_f_c_a05 = v[1114];
-    mod.p_pcg6_f_c_a06 = v[1115];
-    mod.p_pcg6_f_c_a07 = v[1116];
-    mod.p_pcg6_f_c_a08 = v[1117];
-    mod.p_pcg6_f_o = v[1118];
-    mod.p_pcg6_f_o_a01 = v[1119];
-    mod.p_pcg6_f_o_a02 = v[1120];
-    mod.p_pcg6_f_o_a03 = v[1121];
-    mod.p_pcg6_f_o_a04 = v[1122];
-    mod.p_pcg6_f_o_a05 = v[1123];
-    mod.p_pcg6_f_o_a06 = v[1124];
-    mod.p_pcg6_f_o_a07 = v[1125];
-    mod.p_pcg6_f_o_a08 = v[1126];
-    mod.p_pcg7_b_c = v[1127];
-    mod.p_pcg7_b_c_a01 = v[1128];
-    mod.p_pcg7_b_c_a02 = v[1129];
-    mod.p_pcg7_b_c_a03 = v[1130];
-    mod.p_pcg7_b_c_a04 = v[1131];
-    mod.p_pcg7_b_c_a05 = v[1132];
-    mod.p_pcg7_b_c_a06 = v[1133];
-    mod.p_pcg7_b_c_a07 = v[1134];
-    mod.p_pcg7_b_c_a08 = v[1135];
-    mod.p_pcg7_b_o = v[1136];
-    mod.p_pcg7_b_o_a01 = v[1137];
-    mod.p_pcg7_b_o_a02 = v[1138];
-    mod.p_pcg7_b_o_a03 = v[1139];
-    mod.p_pcg7_b_o_a04 = v[1140];
-    mod.p_pcg7_b_o_a05 = v[1141];
-    mod.p_pcg7_b_o_a06 = v[1142];
-    mod.p_pcg7_b_o_a07 = v[1143];
-    mod.p_pcg7_b_o_a08 = v[1144];
-    mod.p_pcg7_f_c = v[1145];
-    mod.p_pcg7_f_c_a01 = v[1146];
-    mod.p_pcg7_f_c_a02 = v[1147];
-    mod.p_pcg7_f_c_a03 = v[1148];
-    mod.p_pcg7_f_c_a04 = v[1149];
-    mod.p_pcg7_f_c_a05 = v[1150];
-    mod.p_pcg7_f_c_a06 = v[1151];
-    mod.p_pcg7_f_c_a07 = v[1152];
-    mod.p_pcg7_f_c_a08 = v[1153];
-    mod.p_pcg7_f_o = v[1154];
-    mod.p_pcg7_f_o_a01 = v[1155];
-    mod.p_pcg7_f_o_a02 = v[1156];
-    mod.p_pcg7_f_o_a03 = v[1157];
-    mod.p_pcg7_f_o_a04 = v[1158];
-    mod.p_pcg7_f_o_a05 = v[1159];
-    mod.p_pcg7_f_o_a06 = v[1160];
-    mod.p_pcg7_f_o_a07 = v[1161];
-    mod.p_pcg7_f_o_a08 = v[1162];
-    mod.p_pcg8_b_c = v[1163];
-    mod.p_pcg8_b_c_a01 = v[1164];
-    mod.p_pcg8_b_c_a02 = v[1165];
-    mod.p_pcg8_b_c_a03 = v[1166];
-    mod.p_pcg8_b_c_a04 = v[1167];
-    mod.p_pcg8_b_c_a05 = v[1168];
-    mod.p_pcg8_b_c_a06 = v[1169];
-    mod.p_pcg8_b_c_a07 = v[1170];
-    mod.p_pcg8_b_c_a08 = v[1171];
-    mod.p_pcg8_b_o = v[1172];
-    mod.p_pcg8_b_o_a01 = v[1173];
-    mod.p_pcg8_b_o_a02 = v[1174];
-    mod.p_pcg8_b_o_a03 = v[1175];
-    mod.p_pcg8_b_o_a04 = v[1176];
-    mod.p_pcg8_b_o_a05 = v[1177];
-    mod.p_pcg8_b_o_a06 = v[1178];
-    mod.p_pcg8_b_o_a07 = v[1179];
-    mod.p_pcg8_b_o_a08 = v[1180];
-    mod.p_pcg8_f_c = v[1181];
-    mod.p_pcg8_f_c_a01 = v[1182];
-    mod.p_pcg8_f_c_a02 = v[1183];
-    mod.p_pcg8_f_c_a03 = v[1184];
-    mod.p_pcg8_f_c_a04 = v[1185];
-    mod.p_pcg8_f_c_a05 = v[1186];
-    mod.p_pcg8_f_c_a06 = v[1187];
-    mod.p_pcg8_f_c_a07 = v[1188];
-    mod.p_pcg8_f_c_a08 = v[1189];
-    mod.p_pcg8_f_o = v[1190];
-    mod.p_pcg8_f_o_a01 = v[1191];
-    mod.p_pcg8_f_o_a02 = v[1192];
-    mod.p_pcg8_f_o_a03 = v[1193];
-    mod.p_pcg8_f_o_a04 = v[1194];
-    mod.p_pcg8_f_o_a05 = v[1195];
-    mod.p_pcg8_f_o_a06 = v[1196];
-    mod.p_pcg8_f_o_a07 = v[1197];
-    mod.p_pcg8_f_o_a08 = v[1198];
-    mod.p_pcg9_b_c = v[1199];
-    mod.p_pcg9_b_c_a01 = v[1200];
-    mod.p_pcg9_b_c_a02 = v[1201];
-    mod.p_pcg9_b_c_a03 = v[1202];
-    mod.p_pcg9_b_c_a04 = v[1203];
-    mod.p_pcg9_b_c_a05 = v[1204];
-    mod.p_pcg9_b_c_a06 = v[1205];
-    mod.p_pcg9_b_c_a07 = v[1206];
-    mod.p_pcg9_b_c_a08 = v[1207];
-    mod.p_pcg9_b_o = v[1208];
-    mod.p_pcg9_b_o_a01 = v[1209];
-    mod.p_pcg9_b_o_a02 = v[1210];
-    mod.p_pcg9_b_o_a03 = v[1211];
-    mod.p_pcg9_b_o_a04 = v[1212];
-    mod.p_pcg9_b_o_a05 = v[1213];
-    mod.p_pcg9_b_o_a06 = v[1214];
-    mod.p_pcg9_b_o_a07 = v[1215];
-    mod.p_pcg9_b_o_a08 = v[1216];
-    mod.p_pcg9_f_c = v[1217];
-    mod.p_pcg9_f_c_a01 = v[1218];
-    mod.p_pcg9_f_c_a02 = v[1219];
-    mod.p_pcg9_f_c_a03 = v[1220];
-    mod.p_pcg9_f_c_a04 = v[1221];
-    mod.p_pcg9_f_c_a05 = v[1222];
-    mod.p_pcg9_f_c_a06 = v[1223];
-    mod.p_pcg9_f_c_a07 = v[1224];
-    mod.p_pcg9_f_c_a08 = v[1225];
-    mod.p_pcg9_f_o = v[1226];
-    mod.p_pcg9_f_o_a01 = v[1227];
-    mod.p_pcg9_f_o_a02 = v[1228];
-    mod.p_pcg9_f_o_a03 = v[1229];
-    mod.p_pcg9_f_o_a04 = v[1230];
-    mod.p_pcg9_f_o_a05 = v[1231];
-    mod.p_pcg9_f_o_a06 = v[1232];
-    mod.p_pcg9_f_o_a07 = v[1233];
-    mod.p_pcg9_f_o_a08 = v[1234];
-    mod.p_qc = v[1235];
-    mod.p_qv = v[1236];
-    mod.p_smpa = v[1237];
-    mod.p_smpa_a01 = v[1238];
-    mod.p_smpa_a02 = v[1239];
-    mod.p_smpa_a03 = v[1240];
-    mod.p_smpa_a04 = v[1241];
-    mod.p_smpbb = v[1242];
-    mod.p_smpbb_a01 = v[1243];
-    mod.p_smpbb_a02 = v[1244];
-    mod.p_smpbb_a03 = v[1245];
-    mod.p_smpbb_a04 = v[1246];
-    mod.p_so2 = v[1247];
-    mod.p_so4_a01 = v[1248];
-    mod.p_so4_a02 = v[1249];
-    mod.p_so4_a03 = v[1250];
-    mod.p_so4_a04 = v[1251];
-    mod.p_so4_a05 = v[1252];
-    mod.p_so4_a06 = v[1253];
-    mod.p_so4_a07 = v[1254];
-    mod.p_so4_a08 = v[1255];
-    mod.p_so4_cw01 = v[1256];
-    mod.p_so4_cw02 = v[1257];
-    mod.p_so4_cw03 = v[1258];
-    mod.p_so4_cw04 = v[1259];
-    mod.p_so4_cw05 = v[1260];
-    mod.p_so4_cw06 = v[1261];
-    mod.p_so4_cw07 = v[1262];
-    mod.p_so4_cw08 = v[1263];
-    mod.p_so4aj = v[1264];
-    mod.p_sulf = v[1265];
-    mod.p_water_a01 = v[1266];
-    mod.p_water_a02 = v[1267];
-    mod.p_water_a03 = v[1268];
-    mod.p_water_a04 = v[1269];
-    mod.p_water_a05 = v[1270];
-    mod.p_water_a06 = v[1271];
-    mod.p_water_a07 = v[1272];
-    mod.p_water_a08 = v[1273];
-    mod.num_chem = v[1274];
-    mod.num_moist = v[1275];
-    mod.num_emis_ant = v[1276];
-    mod.num_ebu = v[1277];
-    mod.num_emis_dust = v[1278];
-    mod.num_soil_layers = v[1279];
+    mod.p_msa = v[437];
+    mod.p_msa_a01 = v[438];
+    mod.p_msa_a02 = v[439];
+    mod.p_msa_a03 = v[440];
+    mod.p_msa_a04 = v[441];
+    mod.p_msa_a05 = v[442];
+    mod.p_msa_a06 = v[443];
+    mod.p_msa_a07 = v[444];
+    mod.p_msa_a08 = v[445];
+    mod.p_msa_cw01 = v[446];
+    mod.p_msa_cw02 = v[447];
+    mod.p_msa_cw03 = v[448];
+    mod.p_msa_cw04 = v[449];
+    mod.p_msa_cw05 = v[450];
+    mod.p_msa_cw06 = v[451];
+    mod.p_msa_cw07 = v[452];
+    mod.p_msa_cw08 = v[453];
+    mod.p_mtf = v[454];
+    mod.p_n2o5 = v[455];
+    mod.p_na_a01 = v[456];
+    mod.p_na_a02 = v[457];
+    mod.p_na_a03 = v[458];
+    mod.p_na_a04 = v[459];
+    mod.p_na_a05 = v[460];
+    mod.p_na_a06 = v[461];
+    mod.p_na_a07 = v[462];
+    mod.p_na_a08 = v[463];
+    mod.p_na_cw01 = v[464];
+    mod.p_na_cw02 = v[465];
+    mod.p_na_cw03 = v[466];
+    mod.p_na_cw04 = v[467];
+    mod.p_na_cw05 = v[468];
+    mod.p_na_cw06 = v[469];
+    mod.p_na_cw07 = v[470];
+    mod.p_na_cw08 = v[471];
+    mod.p_nh3 = v[472];
+    mod.p_nh4_a01 = v[473];
+    mod.p_nh4_a02 = v[474];
+    mod.p_nh4_a03 = v[475];
+    mod.p_nh4_a04 = v[476];
+    mod.p_nh4_a05 = v[477];
+    mod.p_nh4_a06 = v[478];
+    mod.p_nh4_a07 = v[479];
+    mod.p_nh4_a08 = v[480];
+    mod.p_nh4_cw01 = v[481];
+    mod.p_nh4_cw02 = v[482];
+    mod.p_nh4_cw03 = v[483];
+    mod.p_nh4_cw04 = v[484];
+    mod.p_nh4_cw05 = v[485];
+    mod.p_nh4_cw06 = v[486];
+    mod.p_nh4_cw07 = v[487];
+    mod.p_nh4_cw08 = v[488];
+    mod.p_no = v[489];
+    mod.p_no2 = v[490];
+    mod.p_no3 = v[491];
+    mod.p_no3_a01 = v[492];
+    mod.p_no3_a02 = v[493];
+    mod.p_no3_a03 = v[494];
+    mod.p_no3_a04 = v[495];
+    mod.p_no3_a05 = v[496];
+    mod.p_no3_a06 = v[497];
+    mod.p_no3_a07 = v[498];
+    mod.p_no3_a08 = v[499];
+    mod.p_no3_cw01 = v[500];
+    mod.p_no3_cw02 = v[501];
+    mod.p_no3_cw03 = v[502];
+    mod.p_no3_cw04 = v[503];
+    mod.p_no3_cw05 = v[504];
+    mod.p_no3_cw06 = v[505];
+    mod.p_no3_cw07 = v[506];
+    mod.p_no3_cw08 = v[507];
+    mod.p_num_a01 = v[508];
+    mod.p_num_a02 = v[509];
+    mod.p_num_a03 = v[510];
+    mod.p_num_a04 = v[511];
+    mod.p_num_a05 = v[512];
+    mod.p_num_a06 = v[513];
+    mod.p_num_a07 = v[514];
+    mod.p_num_a08 = v[515];
+    mod.p_num_cw01 = v[516];
+    mod.p_num_cw02 = v[517];
+    mod.p_num_cw03 = v[518];
+    mod.p_num_cw04 = v[519];
+    mod.p_num_cw05 = v[520];
+    mod.p_num_cw06 = v[521];
+    mod.p_num_cw07 = v[522];
+    mod.p_num_cw08 = v[523];
+    mod.p_o3 = v[524];
+    mod.p_oc_a01 = v[525];
+    mod.p_oc_a02 = v[526];
+    mod.p_oc_a03 = v[527];
+    mod.p_oc_a04 = v[528];
+    mod.p_oc_a05 = v[529];
+    mod.p_oc_a06 = v[530];
+    mod.p_oc_a07 = v[531];
+    mod.p_oc_a08 = v[532];
+    mod.p_oc_cw01 = v[533];
+    mod.p_oc_cw02 = v[534];
+    mod.p_oc_cw03 = v[535];
+    mod.p_oc_cw04 = v[536];
+    mod.p_oc_cw05 = v[537];
+    mod.p_oc_cw06 = v[538];
+    mod.p_oc_cw07 = v[539];
+    mod.p_oc_cw08 = v[540];
+    mod.p_oin_a01 = v[541];
+    mod.p_oin_a02 = v[542];
+    mod.p_oin_a03 = v[543];
+    mod.p_oin_a04 = v[544];
+    mod.p_oin_a05 = v[545];
+    mod.p_oin_a06 = v[546];
+    mod.p_oin_a07 = v[547];
+    mod.p_oin_a08 = v[548];
+    mod.p_oin_cw01 = v[549];
+    mod.p_oin_cw02 = v[550];
+    mod.p_oin_cw03 = v[551];
+    mod.p_oin_cw04 = v[552];
+    mod.p_oin_cw05 = v[553];
+    mod.p_oin_cw06 = v[554];
+    mod.p_oin_cw07 = v[555];
+    mod.p_oin_cw08 = v[556];
+    mod.p_op1 = v[557];
+    mod.p_opcg1_b_c = v[558];
+    mod.p_opcg1_b_c_a01 = v[559];
+    mod.p_opcg1_b_c_a02 = v[560];
+    mod.p_opcg1_b_c_a03 = v[561];
+    mod.p_opcg1_b_c_a04 = v[562];
+    mod.p_opcg1_b_c_a05 = v[563];
+    mod.p_opcg1_b_c_a06 = v[564];
+    mod.p_opcg1_b_c_a07 = v[565];
+    mod.p_opcg1_b_c_a08 = v[566];
+    mod.p_opcg1_b_c_cw01 = v[567];
+    mod.p_opcg1_b_c_cw02 = v[568];
+    mod.p_opcg1_b_c_cw03 = v[569];
+    mod.p_opcg1_b_c_cw04 = v[570];
+    mod.p_opcg1_b_c_cw05 = v[571];
+    mod.p_opcg1_b_c_cw06 = v[572];
+    mod.p_opcg1_b_c_cw07 = v[573];
+    mod.p_opcg1_b_c_cw08 = v[574];
+    mod.p_opcg1_b_o = v[575];
+    mod.p_opcg1_b_o_a01 = v[576];
+    mod.p_opcg1_b_o_a02 = v[577];
+    mod.p_opcg1_b_o_a03 = v[578];
+    mod.p_opcg1_b_o_a04 = v[579];
+    mod.p_opcg1_b_o_a05 = v[580];
+    mod.p_opcg1_b_o_a06 = v[581];
+    mod.p_opcg1_b_o_a07 = v[582];
+    mod.p_opcg1_b_o_a08 = v[583];
+    mod.p_opcg1_b_o_cw01 = v[584];
+    mod.p_opcg1_b_o_cw02 = v[585];
+    mod.p_opcg1_b_o_cw03 = v[586];
+    mod.p_opcg1_b_o_cw04 = v[587];
+    mod.p_opcg1_b_o_cw05 = v[588];
+    mod.p_opcg1_b_o_cw06 = v[589];
+    mod.p_opcg1_b_o_cw07 = v[590];
+    mod.p_opcg1_b_o_cw08 = v[591];
+    mod.p_opcg1_f_c = v[592];
+    mod.p_opcg1_f_c_a01 = v[593];
+    mod.p_opcg1_f_c_a02 = v[594];
+    mod.p_opcg1_f_c_a03 = v[595];
+    mod.p_opcg1_f_c_a04 = v[596];
+    mod.p_opcg1_f_c_a05 = v[597];
+    mod.p_opcg1_f_c_a06 = v[598];
+    mod.p_opcg1_f_c_a07 = v[599];
+    mod.p_opcg1_f_c_a08 = v[600];
+    mod.p_opcg1_f_c_cw01 = v[601];
+    mod.p_opcg1_f_c_cw02 = v[602];
+    mod.p_opcg1_f_c_cw03 = v[603];
+    mod.p_opcg1_f_c_cw04 = v[604];
+    mod.p_opcg1_f_c_cw05 = v[605];
+    mod.p_opcg1_f_c_cw06 = v[606];
+    mod.p_opcg1_f_c_cw07 = v[607];
+    mod.p_opcg1_f_c_cw08 = v[608];
+    mod.p_opcg1_f_o = v[609];
+    mod.p_opcg1_f_o_a01 = v[610];
+    mod.p_opcg1_f_o_a02 = v[611];
+    mod.p_opcg1_f_o_a03 = v[612];
+    mod.p_opcg1_f_o_a04 = v[613];
+    mod.p_opcg1_f_o_a05 = v[614];
+    mod.p_opcg1_f_o_a06 = v[615];
+    mod.p_opcg1_f_o_a07 = v[616];
+    mod.p_opcg1_f_o_a08 = v[617];
+    mod.p_opcg1_f_o_cw01 = v[618];
+    mod.p_opcg1_f_o_cw02 = v[619];
+    mod.p_opcg1_f_o_cw03 = v[620];
+    mod.p_opcg1_f_o_cw04 = v[621];
+    mod.p_opcg1_f_o_cw05 = v[622];
+    mod.p_opcg1_f_o_cw06 = v[623];
+    mod.p_opcg1_f_o_cw07 = v[624];
+    mod.p_opcg1_f_o_cw08 = v[625];
+    mod.p_opcg2_b_c = v[626];
+    mod.p_opcg2_b_c_a01 = v[627];
+    mod.p_opcg2_b_c_a02 = v[628];
+    mod.p_opcg2_b_c_a03 = v[629];
+    mod.p_opcg2_b_c_a04 = v[630];
+    mod.p_opcg2_b_c_a05 = v[631];
+    mod.p_opcg2_b_c_a06 = v[632];
+    mod.p_opcg2_b_c_a07 = v[633];
+    mod.p_opcg2_b_c_a08 = v[634];
+    mod.p_opcg2_b_o = v[635];
+    mod.p_opcg2_b_o_a01 = v[636];
+    mod.p_opcg2_b_o_a02 = v[637];
+    mod.p_opcg2_b_o_a03 = v[638];
+    mod.p_opcg2_b_o_a04 = v[639];
+    mod.p_opcg2_b_o_a05 = v[640];
+    mod.p_opcg2_b_o_a06 = v[641];
+    mod.p_opcg2_b_o_a07 = v[642];
+    mod.p_opcg2_b_o_a08 = v[643];
+    mod.p_opcg2_f_c = v[644];
+    mod.p_opcg2_f_c_a01 = v[645];
+    mod.p_opcg2_f_c_a02 = v[646];
+    mod.p_opcg2_f_c_a03 = v[647];
+    mod.p_opcg2_f_c_a04 = v[648];
+    mod.p_opcg2_f_c_a05 = v[649];
+    mod.p_opcg2_f_c_a06 = v[650];
+    mod.p_opcg2_f_c_a07 = v[651];
+    mod.p_opcg2_f_c_a08 = v[652];
+    mod.p_opcg2_f_o = v[653];
+    mod.p_opcg2_f_o_a01 = v[654];
+    mod.p_opcg2_f_o_a02 = v[655];
+    mod.p_opcg2_f_o_a03 = v[656];
+    mod.p_opcg2_f_o_a04 = v[657];
+    mod.p_opcg2_f_o_a05 = v[658];
+    mod.p_opcg2_f_o_a06 = v[659];
+    mod.p_opcg2_f_o_a07 = v[660];
+    mod.p_opcg2_f_o_a08 = v[661];
+    mod.p_opcg3_b_c = v[662];
+    mod.p_opcg3_b_c_a01 = v[663];
+    mod.p_opcg3_b_c_a02 = v[664];
+    mod.p_opcg3_b_c_a03 = v[665];
+    mod.p_opcg3_b_c_a04 = v[666];
+    mod.p_opcg3_b_c_a05 = v[667];
+    mod.p_opcg3_b_c_a06 = v[668];
+    mod.p_opcg3_b_c_a07 = v[669];
+    mod.p_opcg3_b_c_a08 = v[670];
+    mod.p_opcg3_b_o = v[671];
+    mod.p_opcg3_b_o_a01 = v[672];
+    mod.p_opcg3_b_o_a02 = v[673];
+    mod.p_opcg3_b_o_a03 = v[674];
+    mod.p_opcg3_b_o_a04 = v[675];
+    mod.p_opcg3_b_o_a05 = v[676];
+    mod.p_opcg3_b_o_a06 = v[677];
+    mod.p_opcg3_b_o_a07 = v[678];
+    mod.p_opcg3_b_o_a08 = v[679];
+    mod.p_opcg3_f_c = v[680];
+    mod.p_opcg3_f_c_a01 = v[681];
+    mod.p_opcg3_f_c_a02 = v[682];
+    mod.p_opcg3_f_c_a03 = v[683];
+    mod.p_opcg3_f_c_a04 = v[684];
+    mod.p_opcg3_f_c_a05 = v[685];
+    mod.p_opcg3_f_c_a06 = v[686];
+    mod.p_opcg3_f_c_a07 = v[687];
+    mod.p_opcg3_f_c_a08 = v[688];
+    mod.p_opcg3_f_o = v[689];
+    mod.p_opcg3_f_o_a01 = v[690];
+    mod.p_opcg3_f_o_a02 = v[691];
+    mod.p_opcg3_f_o_a03 = v[692];
+    mod.p_opcg3_f_o_a04 = v[693];
+    mod.p_opcg3_f_o_a05 = v[694];
+    mod.p_opcg3_f_o_a06 = v[695];
+    mod.p_opcg3_f_o_a07 = v[696];
+    mod.p_opcg3_f_o_a08 = v[697];
+    mod.p_opcg4_b_c = v[698];
+    mod.p_opcg4_b_c_a01 = v[699];
+    mod.p_opcg4_b_c_a02 = v[700];
+    mod.p_opcg4_b_c_a03 = v[701];
+    mod.p_opcg4_b_c_a04 = v[702];
+    mod.p_opcg4_b_c_a05 = v[703];
+    mod.p_opcg4_b_c_a06 = v[704];
+    mod.p_opcg4_b_c_a07 = v[705];
+    mod.p_opcg4_b_c_a08 = v[706];
+    mod.p_opcg4_b_o = v[707];
+    mod.p_opcg4_b_o_a01 = v[708];
+    mod.p_opcg4_b_o_a02 = v[709];
+    mod.p_opcg4_b_o_a03 = v[710];
+    mod.p_opcg4_b_o_a04 = v[711];
+    mod.p_opcg4_b_o_a05 = v[712];
+    mod.p_opcg4_b_o_a06 = v[713];
+    mod.p_opcg4_b_o_a07 = v[714];
+    mod.p_opcg4_b_o_a08 = v[715];
+    mod.p_opcg4_f_c = v[716];
+    mod.p_opcg4_f_c_a01 = v[717];
+    mod.p_opcg4_f_c_a02 = v[718];
+    mod.p_opcg4_f_c_a03 = v[719];
+    mod.p_opcg4_f_c_a04 = v[720];
+    mod.p_opcg4_f_c_a05 = v[721];
+    mod.p_opcg4_f_c_a06 = v[722];
+    mod.p_opcg4_f_c_a07 = v[723];
+    mod.p_opcg4_f_c_a08 = v[724];
+    mod.p_opcg4_f_o = v[725];
+    mod.p_opcg4_f_o_a01 = v[726];
+    mod.p_opcg4_f_o_a02 = v[727];
+    mod.p_opcg4_f_o_a03 = v[728];
+    mod.p_opcg4_f_o_a04 = v[729];
+    mod.p_opcg4_f_o_a05 = v[730];
+    mod.p_opcg4_f_o_a06 = v[731];
+    mod.p_opcg4_f_o_a07 = v[732];
+    mod.p_opcg4_f_o_a08 = v[733];
+    mod.p_opcg5_b_c = v[734];
+    mod.p_opcg5_b_c_a01 = v[735];
+    mod.p_opcg5_b_c_a02 = v[736];
+    mod.p_opcg5_b_c_a03 = v[737];
+    mod.p_opcg5_b_c_a04 = v[738];
+    mod.p_opcg5_b_c_a05 = v[739];
+    mod.p_opcg5_b_c_a06 = v[740];
+    mod.p_opcg5_b_c_a07 = v[741];
+    mod.p_opcg5_b_c_a08 = v[742];
+    mod.p_opcg5_b_o = v[743];
+    mod.p_opcg5_b_o_a01 = v[744];
+    mod.p_opcg5_b_o_a02 = v[745];
+    mod.p_opcg5_b_o_a03 = v[746];
+    mod.p_opcg5_b_o_a04 = v[747];
+    mod.p_opcg5_b_o_a05 = v[748];
+    mod.p_opcg5_b_o_a06 = v[749];
+    mod.p_opcg5_b_o_a07 = v[750];
+    mod.p_opcg5_b_o_a08 = v[751];
+    mod.p_opcg5_f_c = v[752];
+    mod.p_opcg5_f_c_a01 = v[753];
+    mod.p_opcg5_f_c_a02 = v[754];
+    mod.p_opcg5_f_c_a03 = v[755];
+    mod.p_opcg5_f_c_a04 = v[756];
+    mod.p_opcg5_f_c_a05 = v[757];
+    mod.p_opcg5_f_c_a06 = v[758];
+    mod.p_opcg5_f_c_a07 = v[759];
+    mod.p_opcg5_f_c_a08 = v[760];
+    mod.p_opcg5_f_o = v[761];
+    mod.p_opcg5_f_o_a01 = v[762];
+    mod.p_opcg5_f_o_a02 = v[763];
+    mod.p_opcg5_f_o_a03 = v[764];
+    mod.p_opcg5_f_o_a04 = v[765];
+    mod.p_opcg5_f_o_a05 = v[766];
+    mod.p_opcg5_f_o_a06 = v[767];
+    mod.p_opcg5_f_o_a07 = v[768];
+    mod.p_opcg5_f_o_a08 = v[769];
+    mod.p_opcg6_b_c = v[770];
+    mod.p_opcg6_b_c_a01 = v[771];
+    mod.p_opcg6_b_c_a02 = v[772];
+    mod.p_opcg6_b_c_a03 = v[773];
+    mod.p_opcg6_b_c_a04 = v[774];
+    mod.p_opcg6_b_c_a05 = v[775];
+    mod.p_opcg6_b_c_a06 = v[776];
+    mod.p_opcg6_b_c_a07 = v[777];
+    mod.p_opcg6_b_c_a08 = v[778];
+    mod.p_opcg6_b_o = v[779];
+    mod.p_opcg6_b_o_a01 = v[780];
+    mod.p_opcg6_b_o_a02 = v[781];
+    mod.p_opcg6_b_o_a03 = v[782];
+    mod.p_opcg6_b_o_a04 = v[783];
+    mod.p_opcg6_b_o_a05 = v[784];
+    mod.p_opcg6_b_o_a06 = v[785];
+    mod.p_opcg6_b_o_a07 = v[786];
+    mod.p_opcg6_b_o_a08 = v[787];
+    mod.p_opcg6_f_c = v[788];
+    mod.p_opcg6_f_c_a01 = v[789];
+    mod.p_opcg6_f_c_a02 = v[790];
+    mod.p_opcg6_f_c_a03 = v[791];
+    mod.p_opcg6_f_c_a04 = v[792];
+    mod.p_opcg6_f_c_a05 = v[793];
+    mod.p_opcg6_f_c_a06 = v[794];
+    mod.p_opcg6_f_c_a07 = v[795];
+    mod.p_opcg6_f_c_a08 = v[796];
+    mod.p_opcg6_f_o = v[797];
+    mod.p_opcg6_f_o_a01 = v[798];
+    mod.p_opcg6_f_o_a02 = v[799];
+    mod.p_opcg6_f_o_a03 = v[800];
+    mod.p_opcg6_f_o_a04 = v[801];
+    mod.p_opcg6_f_o_a05 = v[802];
+    mod.p_opcg6_f_o_a06 = v[803];
+    mod.p_opcg6_f_o_a07 = v[804];
+    mod.p_opcg6_f_o_a08 = v[805];
+    mod.p_opcg7_b_c = v[806];
+    mod.p_opcg7_b_c_a01 = v[807];
+    mod.p_opcg7_b_c_a02 = v[808];
+    mod.p_opcg7_b_c_a03 = v[809];
+    mod.p_opcg7_b_c_a04 = v[810];
+    mod.p_opcg7_b_c_a05 = v[811];
+    mod.p_opcg7_b_c_a06 = v[812];
+    mod.p_opcg7_b_c_a07 = v[813];
+    mod.p_opcg7_b_c_a08 = v[814];
+    mod.p_opcg7_b_o = v[815];
+    mod.p_opcg7_b_o_a01 = v[816];
+    mod.p_opcg7_b_o_a02 = v[817];
+    mod.p_opcg7_b_o_a03 = v[818];
+    mod.p_opcg7_b_o_a04 = v[819];
+    mod.p_opcg7_b_o_a05 = v[820];
+    mod.p_opcg7_b_o_a06 = v[821];
+    mod.p_opcg7_b_o_a07 = v[822];
+    mod.p_opcg7_b_o_a08 = v[823];
+    mod.p_opcg7_f_c = v[824];
+    mod.p_opcg7_f_c_a01 = v[825];
+    mod.p_opcg7_f_c_a02 = v[826];
+    mod.p_opcg7_f_c_a03 = v[827];
+    mod.p_opcg7_f_c_a04 = v[828];
+    mod.p_opcg7_f_c_a05 = v[829];
+    mod.p_opcg7_f_c_a06 = v[830];
+    mod.p_opcg7_f_c_a07 = v[831];
+    mod.p_opcg7_f_c_a08 = v[832];
+    mod.p_opcg7_f_o = v[833];
+    mod.p_opcg7_f_o_a01 = v[834];
+    mod.p_opcg7_f_o_a02 = v[835];
+    mod.p_opcg7_f_o_a03 = v[836];
+    mod.p_opcg7_f_o_a04 = v[837];
+    mod.p_opcg7_f_o_a05 = v[838];
+    mod.p_opcg7_f_o_a06 = v[839];
+    mod.p_opcg7_f_o_a07 = v[840];
+    mod.p_opcg7_f_o_a08 = v[841];
+    mod.p_opcg8_b_c = v[842];
+    mod.p_opcg8_b_c_a01 = v[843];
+    mod.p_opcg8_b_c_a02 = v[844];
+    mod.p_opcg8_b_c_a03 = v[845];
+    mod.p_opcg8_b_c_a04 = v[846];
+    mod.p_opcg8_b_c_a05 = v[847];
+    mod.p_opcg8_b_c_a06 = v[848];
+    mod.p_opcg8_b_c_a07 = v[849];
+    mod.p_opcg8_b_c_a08 = v[850];
+    mod.p_opcg8_b_o = v[851];
+    mod.p_opcg8_b_o_a01 = v[852];
+    mod.p_opcg8_b_o_a02 = v[853];
+    mod.p_opcg8_b_o_a03 = v[854];
+    mod.p_opcg8_b_o_a04 = v[855];
+    mod.p_opcg8_b_o_a05 = v[856];
+    mod.p_opcg8_b_o_a06 = v[857];
+    mod.p_opcg8_b_o_a07 = v[858];
+    mod.p_opcg8_b_o_a08 = v[859];
+    mod.p_opcg8_f_c = v[860];
+    mod.p_opcg8_f_c_a01 = v[861];
+    mod.p_opcg8_f_c_a02 = v[862];
+    mod.p_opcg8_f_c_a03 = v[863];
+    mod.p_opcg8_f_c_a04 = v[864];
+    mod.p_opcg8_f_c_a05 = v[865];
+    mod.p_opcg8_f_c_a06 = v[866];
+    mod.p_opcg8_f_c_a07 = v[867];
+    mod.p_opcg8_f_c_a08 = v[868];
+    mod.p_opcg8_f_o = v[869];
+    mod.p_opcg8_f_o_a01 = v[870];
+    mod.p_opcg8_f_o_a02 = v[871];
+    mod.p_opcg8_f_o_a03 = v[872];
+    mod.p_opcg8_f_o_a04 = v[873];
+    mod.p_opcg8_f_o_a05 = v[874];
+    mod.p_opcg8_f_o_a06 = v[875];
+    mod.p_opcg8_f_o_a07 = v[876];
+    mod.p_opcg8_f_o_a08 = v[877];
+    mod.p_ora1 = v[878];
+    mod.p_pan = v[879];
+    mod.p_pcg1_b_c = v[880];
+    mod.p_pcg1_b_c_a01 = v[881];
+    mod.p_pcg1_b_c_a02 = v[882];
+    mod.p_pcg1_b_c_a03 = v[883];
+    mod.p_pcg1_b_c_a04 = v[884];
+    mod.p_pcg1_b_c_a05 = v[885];
+    mod.p_pcg1_b_c_a06 = v[886];
+    mod.p_pcg1_b_c_a07 = v[887];
+    mod.p_pcg1_b_c_a08 = v[888];
+    mod.p_pcg1_b_c_cw01 = v[889];
+    mod.p_pcg1_b_c_cw02 = v[890];
+    mod.p_pcg1_b_c_cw03 = v[891];
+    mod.p_pcg1_b_c_cw04 = v[892];
+    mod.p_pcg1_b_c_cw05 = v[893];
+    mod.p_pcg1_b_c_cw06 = v[894];
+    mod.p_pcg1_b_c_cw07 = v[895];
+    mod.p_pcg1_b_c_cw08 = v[896];
+    mod.p_pcg1_b_o = v[897];
+    mod.p_pcg1_b_o_a01 = v[898];
+    mod.p_pcg1_b_o_a02 = v[899];
+    mod.p_pcg1_b_o_a03 = v[900];
+    mod.p_pcg1_b_o_a04 = v[901];
+    mod.p_pcg1_b_o_a05 = v[902];
+    mod.p_pcg1_b_o_a06 = v[903];
+    mod.p_pcg1_b_o_a07 = v[904];
+    mod.p_pcg1_b_o_a08 = v[905];
+    mod.p_pcg1_b_o_cw01 = v[906];
+    mod.p_pcg1_b_o_cw02 = v[907];
+    mod.p_pcg1_b_o_cw03 = v[908];
+    mod.p_pcg1_b_o_cw04 = v[909];
+    mod.p_pcg1_b_o_cw05 = v[910];
+    mod.p_pcg1_b_o_cw06 = v[911];
+    mod.p_pcg1_b_o_cw07 = v[912];
+    mod.p_pcg1_b_o_cw08 = v[913];
+    mod.p_pcg1_f_c = v[914];
+    mod.p_pcg1_f_c_a01 = v[915];
+    mod.p_pcg1_f_c_a02 = v[916];
+    mod.p_pcg1_f_c_a03 = v[917];
+    mod.p_pcg1_f_c_a04 = v[918];
+    mod.p_pcg1_f_c_a05 = v[919];
+    mod.p_pcg1_f_c_a06 = v[920];
+    mod.p_pcg1_f_c_a07 = v[921];
+    mod.p_pcg1_f_c_a08 = v[922];
+    mod.p_pcg1_f_c_cw01 = v[923];
+    mod.p_pcg1_f_c_cw02 = v[924];
+    mod.p_pcg1_f_c_cw03 = v[925];
+    mod.p_pcg1_f_c_cw04 = v[926];
+    mod.p_pcg1_f_c_cw05 = v[927];
+    mod.p_pcg1_f_c_cw06 = v[928];
+    mod.p_pcg1_f_c_cw07 = v[929];
+    mod.p_pcg1_f_c_cw08 = v[930];
+    mod.p_pcg1_f_o = v[931];
+    mod.p_pcg1_f_o_a01 = v[932];
+    mod.p_pcg1_f_o_a02 = v[933];
+    mod.p_pcg1_f_o_a03 = v[934];
+    mod.p_pcg1_f_o_a04 = v[935];
+    mod.p_pcg1_f_o_a05 = v[936];
+    mod.p_pcg1_f_o_a06 = v[937];
+    mod.p_pcg1_f_o_a07 = v[938];
+    mod.p_pcg1_f_o_a08 = v[939];
+    mod.p_pcg1_f_o_cw01 = v[940];
+    mod.p_pcg1_f_o_cw02 = v[941];
+    mod.p_pcg1_f_o_cw03 = v[942];
+    mod.p_pcg1_f_o_cw04 = v[943];
+    mod.p_pcg1_f_o_cw05 = v[944];
+    mod.p_pcg1_f_o_cw06 = v[945];
+    mod.p_pcg1_f_o_cw07 = v[946];
+    mod.p_pcg1_f_o_cw08 = v[947];
+    mod.p_pcg2_b_c = v[948];
+    mod.p_pcg2_b_c_a01 = v[949];
+    mod.p_pcg2_b_c_a02 = v[950];
+    mod.p_pcg2_b_c_a03 = v[951];
+    mod.p_pcg2_b_c_a04 = v[952];
+    mod.p_pcg2_b_c_a05 = v[953];
+    mod.p_pcg2_b_c_a06 = v[954];
+    mod.p_pcg2_b_c_a07 = v[955];
+    mod.p_pcg2_b_c_a08 = v[956];
+    mod.p_pcg2_b_o = v[957];
+    mod.p_pcg2_b_o_a01 = v[958];
+    mod.p_pcg2_b_o_a02 = v[959];
+    mod.p_pcg2_b_o_a03 = v[960];
+    mod.p_pcg2_b_o_a04 = v[961];
+    mod.p_pcg2_b_o_a05 = v[962];
+    mod.p_pcg2_b_o_a06 = v[963];
+    mod.p_pcg2_b_o_a07 = v[964];
+    mod.p_pcg2_b_o_a08 = v[965];
+    mod.p_pcg2_f_c = v[966];
+    mod.p_pcg2_f_c_a01 = v[967];
+    mod.p_pcg2_f_c_a02 = v[968];
+    mod.p_pcg2_f_c_a03 = v[969];
+    mod.p_pcg2_f_c_a04 = v[970];
+    mod.p_pcg2_f_c_a05 = v[971];
+    mod.p_pcg2_f_c_a06 = v[972];
+    mod.p_pcg2_f_c_a07 = v[973];
+    mod.p_pcg2_f_c_a08 = v[974];
+    mod.p_pcg2_f_o = v[975];
+    mod.p_pcg2_f_o_a01 = v[976];
+    mod.p_pcg2_f_o_a02 = v[977];
+    mod.p_pcg2_f_o_a03 = v[978];
+    mod.p_pcg2_f_o_a04 = v[979];
+    mod.p_pcg2_f_o_a05 = v[980];
+    mod.p_pcg2_f_o_a06 = v[981];
+    mod.p_pcg2_f_o_a07 = v[982];
+    mod.p_pcg2_f_o_a08 = v[983];
+    mod.p_pcg3_b_c = v[984];
+    mod.p_pcg3_b_c_a01 = v[985];
+    mod.p_pcg3_b_c_a02 = v[986];
+    mod.p_pcg3_b_c_a03 = v[987];
+    mod.p_pcg3_b_c_a04 = v[988];
+    mod.p_pcg3_b_c_a05 = v[989];
+    mod.p_pcg3_b_c_a06 = v[990];
+    mod.p_pcg3_b_c_a07 = v[991];
+    mod.p_pcg3_b_c_a08 = v[992];
+    mod.p_pcg3_b_o = v[993];
+    mod.p_pcg3_b_o_a01 = v[994];
+    mod.p_pcg3_b_o_a02 = v[995];
+    mod.p_pcg3_b_o_a03 = v[996];
+    mod.p_pcg3_b_o_a04 = v[997];
+    mod.p_pcg3_b_o_a05 = v[998];
+    mod.p_pcg3_b_o_a06 = v[999];
+    mod.p_pcg3_b_o_a07 = v[1000];
+    mod.p_pcg3_b_o_a08 = v[1001];
+    mod.p_pcg3_f_c = v[1002];
+    mod.p_pcg3_f_c_a01 = v[1003];
+    mod.p_pcg3_f_c_a02 = v[1004];
+    mod.p_pcg3_f_c_a03 = v[1005];
+    mod.p_pcg3_f_c_a04 = v[1006];
+    mod.p_pcg3_f_c_a05 = v[1007];
+    mod.p_pcg3_f_c_a06 = v[1008];
+    mod.p_pcg3_f_c_a07 = v[1009];
+    mod.p_pcg3_f_c_a08 = v[1010];
+    mod.p_pcg3_f_o = v[1011];
+    mod.p_pcg3_f_o_a01 = v[1012];
+    mod.p_pcg3_f_o_a02 = v[1013];
+    mod.p_pcg3_f_o_a03 = v[1014];
+    mod.p_pcg3_f_o_a04 = v[1015];
+    mod.p_pcg3_f_o_a05 = v[1016];
+    mod.p_pcg3_f_o_a06 = v[1017];
+    mod.p_pcg3_f_o_a07 = v[1018];
+    mod.p_pcg3_f_o_a08 = v[1019];
+    mod.p_pcg4_b_c = v[1020];
+    mod.p_pcg4_b_c_a01 = v[1021];
+    mod.p_pcg4_b_c_a02 = v[1022];
+    mod.p_pcg4_b_c_a03 = v[1023];
+    mod.p_pcg4_b_c_a04 = v[1024];
+    mod.p_pcg4_b_c_a05 = v[1025];
+    mod.p_pcg4_b_c_a06 = v[1026];
+    mod.p_pcg4_b_c_a07 = v[1027];
+    mod.p_pcg4_b_c_a08 = v[1028];
+    mod.p_pcg4_b_o = v[1029];
+    mod.p_pcg4_b_o_a01 = v[1030];
+    mod.p_pcg4_b_o_a02 = v[1031];
+    mod.p_pcg4_b_o_a03 = v[1032];
+    mod.p_pcg4_b_o_a04 = v[1033];
+    mod.p_pcg4_b_o_a05 = v[1034];
+    mod.p_pcg4_b_o_a06 = v[1035];
+    mod.p_pcg4_b_o_a07 = v[1036];
+    mod.p_pcg4_b_o_a08 = v[1037];
+    mod.p_pcg4_f_c = v[1038];
+    mod.p_pcg4_f_c_a01 = v[1039];
+    mod.p_pcg4_f_c_a02 = v[1040];
+    mod.p_pcg4_f_c_a03 = v[1041];
+    mod.p_pcg4_f_c_a04 = v[1042];
+    mod.p_pcg4_f_c_a05 = v[1043];
+    mod.p_pcg4_f_c_a06 = v[1044];
+    mod.p_pcg4_f_c_a07 = v[1045];
+    mod.p_pcg4_f_c_a08 = v[1046];
+    mod.p_pcg4_f_o = v[1047];
+    mod.p_pcg4_f_o_a01 = v[1048];
+    mod.p_pcg4_f_o_a02 = v[1049];
+    mod.p_pcg4_f_o_a03 = v[1050];
+    mod.p_pcg4_f_o_a04 = v[1051];
+    mod.p_pcg4_f_o_a05 = v[1052];
+    mod.p_pcg4_f_o_a06 = v[1053];
+    mod.p_pcg4_f_o_a07 = v[1054];
+    mod.p_pcg4_f_o_a08 = v[1055];
+    mod.p_pcg5_b_c = v[1056];
+    mod.p_pcg5_b_c_a01 = v[1057];
+    mod.p_pcg5_b_c_a02 = v[1058];
+    mod.p_pcg5_b_c_a03 = v[1059];
+    mod.p_pcg5_b_c_a04 = v[1060];
+    mod.p_pcg5_b_c_a05 = v[1061];
+    mod.p_pcg5_b_c_a06 = v[1062];
+    mod.p_pcg5_b_c_a07 = v[1063];
+    mod.p_pcg5_b_c_a08 = v[1064];
+    mod.p_pcg5_b_o = v[1065];
+    mod.p_pcg5_b_o_a01 = v[1066];
+    mod.p_pcg5_b_o_a02 = v[1067];
+    mod.p_pcg5_b_o_a03 = v[1068];
+    mod.p_pcg5_b_o_a04 = v[1069];
+    mod.p_pcg5_b_o_a05 = v[1070];
+    mod.p_pcg5_b_o_a06 = v[1071];
+    mod.p_pcg5_b_o_a07 = v[1072];
+    mod.p_pcg5_b_o_a08 = v[1073];
+    mod.p_pcg5_f_c = v[1074];
+    mod.p_pcg5_f_c_a01 = v[1075];
+    mod.p_pcg5_f_c_a02 = v[1076];
+    mod.p_pcg5_f_c_a03 = v[1077];
+    mod.p_pcg5_f_c_a04 = v[1078];
+    mod.p_pcg5_f_c_a05 = v[1079];
+    mod.p_pcg5_f_c_a06 = v[1080];
+    mod.p_pcg5_f_c_a07 = v[1081];
+    mod.p_pcg5_f_c_a08 = v[1082];
+    mod.p_pcg5_f_o = v[1083];
+    mod.p_pcg5_f_o_a01 = v[1084];
+    mod.p_pcg5_f_o_a02 = v[1085];
+    mod.p_pcg5_f_o_a03 = v[1086];
+    mod.p_pcg5_f_o_a04 = v[1087];
+    mod.p_pcg5_f_o_a05 = v[1088];
+    mod.p_pcg5_f_o_a06 = v[1089];
+    mod.p_pcg5_f_o_a07 = v[1090];
+    mod.p_pcg5_f_o_a08 = v[1091];
+    mod.p_pcg6_b_c = v[1092];
+    mod.p_pcg6_b_c_a01 = v[1093];
+    mod.p_pcg6_b_c_a02 = v[1094];
+    mod.p_pcg6_b_c_a03 = v[1095];
+    mod.p_pcg6_b_c_a04 = v[1096];
+    mod.p_pcg6_b_c_a05 = v[1097];
+    mod.p_pcg6_b_c_a06 = v[1098];
+    mod.p_pcg6_b_c_a07 = v[1099];
+    mod.p_pcg6_b_c_a08 = v[1100];
+    mod.p_pcg6_b_o = v[1101];
+    mod.p_pcg6_b_o_a01 = v[1102];
+    mod.p_pcg6_b_o_a02 = v[1103];
+    mod.p_pcg6_b_o_a03 = v[1104];
+    mod.p_pcg6_b_o_a04 = v[1105];
+    mod.p_pcg6_b_o_a05 = v[1106];
+    mod.p_pcg6_b_o_a06 = v[1107];
+    mod.p_pcg6_b_o_a07 = v[1108];
+    mod.p_pcg6_b_o_a08 = v[1109];
+    mod.p_pcg6_f_c = v[1110];
+    mod.p_pcg6_f_c_a01 = v[1111];
+    mod.p_pcg6_f_c_a02 = v[1112];
+    mod.p_pcg6_f_c_a03 = v[1113];
+    mod.p_pcg6_f_c_a04 = v[1114];
+    mod.p_pcg6_f_c_a05 = v[1115];
+    mod.p_pcg6_f_c_a06 = v[1116];
+    mod.p_pcg6_f_c_a07 = v[1117];
+    mod.p_pcg6_f_c_a08 = v[1118];
+    mod.p_pcg6_f_o = v[1119];
+    mod.p_pcg6_f_o_a01 = v[1120];
+    mod.p_pcg6_f_o_a02 = v[1121];
+    mod.p_pcg6_f_o_a03 = v[1122];
+    mod.p_pcg6_f_o_a04 = v[1123];
+    mod.p_pcg6_f_o_a05 = v[1124];
+    mod.p_pcg6_f_o_a06 = v[1125];
+    mod.p_pcg6_f_o_a07 = v[1126];
+    mod.p_pcg6_f_o_a08 = v[1127];
+    mod.p_pcg7_b_c = v[1128];
+    mod.p_pcg7_b_c_a01 = v[1129];
+    mod.p_pcg7_b_c_a02 = v[1130];
+    mod.p_pcg7_b_c_a03 = v[1131];
+    mod.p_pcg7_b_c_a04 = v[1132];
+    mod.p_pcg7_b_c_a05 = v[1133];
+    mod.p_pcg7_b_c_a06 = v[1134];
+    mod.p_pcg7_b_c_a07 = v[1135];
+    mod.p_pcg7_b_c_a08 = v[1136];
+    mod.p_pcg7_b_o = v[1137];
+    mod.p_pcg7_b_o_a01 = v[1138];
+    mod.p_pcg7_b_o_a02 = v[1139];
+    mod.p_pcg7_b_o_a03 = v[1140];
+    mod.p_pcg7_b_o_a04 = v[1141];
+    mod.p_pcg7_b_o_a05 = v[1142];
+    mod.p_pcg7_b_o_a06 = v[1143];
+    mod.p_pcg7_b_o_a07 = v[1144];
+    mod.p_pcg7_b_o_a08 = v[1145];
+    mod.p_pcg7_f_c = v[1146];
+    mod.p_pcg7_f_c_a01 = v[1147];
+    mod.p_pcg7_f_c_a02 = v[1148];
+    mod.p_pcg7_f_c_a03 = v[1149];
+    mod.p_pcg7_f_c_a04 = v[1150];
+    mod.p_pcg7_f_c_a05 = v[1151];
+    mod.p_pcg7_f_c_a06 = v[1152];
+    mod.p_pcg7_f_c_a07 = v[1153];
+    mod.p_pcg7_f_c_a08 = v[1154];
+    mod.p_pcg7_f_o = v[1155];
+    mod.p_pcg7_f_o_a01 = v[1156];
+    mod.p_pcg7_f_o_a02 = v[1157];
+    mod.p_pcg7_f_o_a03 = v[1158];
+    mod.p_pcg7_f_o_a04 = v[1159];
+    mod.p_pcg7_f_o_a05 = v[1160];
+    mod.p_pcg7_f_o_a06 = v[1161];
+    mod.p_pcg7_f_o_a07 = v[1162];
+    mod.p_pcg7_f_o_a08 = v[1163];
+    mod.p_pcg8_b_c = v[1164];
+    mod.p_pcg8_b_c_a01 = v[1165];
+    mod.p_pcg8_b_c_a02 = v[1166];
+    mod.p_pcg8_b_c_a03 = v[1167];
+    mod.p_pcg8_b_c_a04 = v[1168];
+    mod.p_pcg8_b_c_a05 = v[1169];
+    mod.p_pcg8_b_c_a06 = v[1170];
+    mod.p_pcg8_b_c_a07 = v[1171];
+    mod.p_pcg8_b_c_a08 = v[1172];
+    mod.p_pcg8_b_o = v[1173];
+    mod.p_pcg8_b_o_a01 = v[1174];
+    mod.p_pcg8_b_o_a02 = v[1175];
+    mod.p_pcg8_b_o_a03 = v[1176];
+    mod.p_pcg8_b_o_a04 = v[1177];
+    mod.p_pcg8_b_o_a05 = v[1178];
+    mod.p_pcg8_b_o_a06 = v[1179];
+    mod.p_pcg8_b_o_a07 = v[1180];
+    mod.p_pcg8_b_o_a08 = v[1181];
+    mod.p_pcg8_f_c = v[1182];
+    mod.p_pcg8_f_c_a01 = v[1183];
+    mod.p_pcg8_f_c_a02 = v[1184];
+    mod.p_pcg8_f_c_a03 = v[1185];
+    mod.p_pcg8_f_c_a04 = v[1186];
+    mod.p_pcg8_f_c_a05 = v[1187];
+    mod.p_pcg8_f_c_a06 = v[1188];
+    mod.p_pcg8_f_c_a07 = v[1189];
+    mod.p_pcg8_f_c_a08 = v[1190];
+    mod.p_pcg8_f_o = v[1191];
+    mod.p_pcg8_f_o_a01 = v[1192];
+    mod.p_pcg8_f_o_a02 = v[1193];
+    mod.p_pcg8_f_o_a03 = v[1194];
+    mod.p_pcg8_f_o_a04 = v[1195];
+    mod.p_pcg8_f_o_a05 = v[1196];
+    mod.p_pcg8_f_o_a06 = v[1197];
+    mod.p_pcg8_f_o_a07 = v[1198];
+    mod.p_pcg8_f_o_a08 = v[1199];
+    mod.p_pcg9_b_c = v[1200];
+    mod.p_pcg9_b_c_a01 = v[1201];
+    mod.p_pcg9_b_c_a02 = v[1202];
+    mod.p_pcg9_b_c_a03 = v[1203];
+    mod.p_pcg9_b_c_a04 = v[1204];
+    mod.p_pcg9_b_c_a05 = v[1205];
+    mod.p_pcg9_b_c_a06 = v[1206];
+    mod.p_pcg9_b_c_a07 = v[1207];
+    mod.p_pcg9_b_c_a08 = v[1208];
+    mod.p_pcg9_b_o = v[1209];
+    mod.p_pcg9_b_o_a01 = v[1210];
+    mod.p_pcg9_b_o_a02 = v[1211];
+    mod.p_pcg9_b_o_a03 = v[1212];
+    mod.p_pcg9_b_o_a04 = v[1213];
+    mod.p_pcg9_b_o_a05 = v[1214];
+    mod.p_pcg9_b_o_a06 = v[1215];
+    mod.p_pcg9_b_o_a07 = v[1216];
+    mod.p_pcg9_b_o_a08 = v[1217];
+    mod.p_pcg9_f_c = v[1218];
+    mod.p_pcg9_f_c_a01 = v[1219];
+    mod.p_pcg9_f_c_a02 = v[1220];
+    mod.p_pcg9_f_c_a03 = v[1221];
+    mod.p_pcg9_f_c_a04 = v[1222];
+    mod.p_pcg9_f_c_a05 = v[1223];
+    mod.p_pcg9_f_c_a06 = v[1224];
+    mod.p_pcg9_f_c_a07 = v[1225];
+    mod.p_pcg9_f_c_a08 = v[1226];
+    mod.p_pcg9_f_o = v[1227];
+    mod.p_pcg9_f_o_a01 = v[1228];
+    mod.p_pcg9_f_o_a02 = v[1229];
+    mod.p_pcg9_f_o_a03 = v[1230];
+    mod.p_pcg9_f_o_a04 = v[1231];
+    mod.p_pcg9_f_o_a05 = v[1232];
+    mod.p_pcg9_f_o_a06 = v[1233];
+    mod.p_pcg9_f_o_a07 = v[1234];
+    mod.p_pcg9_f_o_a08 = v[1235];
+    mod.p_qc = v[1236];
+    mod.p_qv = v[1237];
+    mod.p_smpa = v[1238];
+    mod.p_smpa_a01 = v[1239];
+    mod.p_smpa_a02 = v[1240];
+    mod.p_smpa_a03 = v[1241];
+    mod.p_smpa_a04 = v[1242];
+    mod.p_smpbb = v[1243];
+    mod.p_smpbb_a01 = v[1244];
+    mod.p_smpbb_a02 = v[1245];
+    mod.p_smpbb_a03 = v[1246];
+    mod.p_smpbb_a04 = v[1247];
+    mod.p_so2 = v[1248];
+    mod.p_so4_a01 = v[1249];
+    mod.p_so4_a02 = v[1250];
+    mod.p_so4_a03 = v[1251];
+    mod.p_so4_a04 = v[1252];
+    mod.p_so4_a05 = v[1253];
+    mod.p_so4_a06 = v[1254];
+    mod.p_so4_a07 = v[1255];
+    mod.p_so4_a08 = v[1256];
+    mod.p_so4_cw01 = v[1257];
+    mod.p_so4_cw02 = v[1258];
+    mod.p_so4_cw03 = v[1259];
+    mod.p_so4_cw04 = v[1260];
+    mod.p_so4_cw05 = v[1261];
+    mod.p_so4_cw06 = v[1262];
+    mod.p_so4_cw07 = v[1263];
+    mod.p_so4_cw08 = v[1264];
+    mod.p_so4aj = v[1265];
+    mod.p_sulf = v[1266];
+    mod.p_water_a01 = v[1267];
+    mod.p_water_a02 = v[1268];
+    mod.p_water_a03 = v[1269];
+    mod.p_water_a04 = v[1270];
+    mod.p_water_a05 = v[1271];
+    mod.p_water_a06 = v[1272];
+    mod.p_water_a07 = v[1273];
+    mod.p_water_a08 = v[1274];
+    mod.num_chem = v[1275];
+    mod.num_moist = v[1276];
+    mod.num_emis_ant = v[1277];
+    mod.num_ebu = v[1278];
+    mod.num_emis_dust = v[1279];
+    mod.num_soil_layers = v[1280];
 }
-#define MO_RUNTIME_N 1280
+#define MO_RUNTIME_N 1281
 // END GENERATED
 
 #define MO_WS_F 65536
@@ -34896,6 +35837,8 @@ extern "C" __global__ void wrfchem_pnnl_mosaic_init(MosaicModule *tmpl, const in
     for (int l = 0; l < 256; ++l) flags[l] = false;
     mo_init_data_mosaic_asect(mod, 1, 0, vbs_nbin, flags);
     for (int l = 0; l < mod.num_chem && l < 256; ++l) is_aerosol[l] = flags[l] ? 1 : 0;
+    // module_dep_simple's is_aerosol, which chemics_init fills from the same flags (the wet scavenging reads it)
+    for (int l = 0; l < 256; ++l) mod.is_aerosol[l] = l < mod.num_chem ? flags[l] : false;
     status[0] = mod.f2cu_fatal;
 }
 
@@ -34924,5 +35867,34 @@ extern "C" __global__ void wrfchem_pnnl_mosaic_cloudchem(MosaicModule *mods, con
     mo_mosaic_cloudchem_driver(mod, 1, ipar[3], ipar[4], fpar[0], 0, p_phy + c * nk, t_phy + c * nk, rho_phy + c * nk,
                                alt + c * nk, cldfra + c * nk, ph_no2 + c * nk, moist + c * nm * nk, chem + c * nc * nk,
                                ph_cw + c * nk, gas_aqfrac + c * ngas * nk, ngas, MO_DIMS(nk));
+    status[c] = mod.f2cu_fatal;
+}
+
+// The column dimensions of the wet scavenging, which reads p8w one level above the top (p8w(k+1) at k = kte): memory
+// kms = 1 .. kme = nk + 1, levels kts = 1 .. kte = nk.
+#define MO_DIMS_W(nk) 1, 2, 1, 2, 1, (nk) + 1, 1, 1, 1, 1, 1, (nk) + 1, 1, 1, 1, 1, 1, (nk)
+
+// The wet scavenging on each column (wetscav_cbmz_mosaic): chem (ncol, num_chem, nk + 1) in/out; alt, t_phy, p8w,
+// t8w, p_phy, rho_phy, cldfra, qlsink, precr, preci, precs, precg (ncol, 12, nk + 1); gas_aqfrac (ncol,
+// numgas_aqfrac, nk + 1); qsrflx (ncol, num_chem) out.  ipar: nk, ncol, offset, ktau, ktauc, numgas_aqfrac.
+// fpar: dtstep, dtstepc.
+extern "C" __global__ void wrfchem_pnnl_mosaic_wetscav(MosaicModule *mods, const MosaicModule *tmpl, float *chem,
+                                                       const float *cols, const float *gas_aqfrac, float *qsrflx,
+                                                       float *wf, double *wd, int *wi, const int *ipar,
+                                                       const float *fpar, int *status)
+{
+    const int nk = ipar[0], ncol = ipar[1], offset = ipar[2], ngas = ipar[5], nw = nk + 1;
+    const int t = blockIdx.x * blockDim.x + threadIdx.x;
+    const long c = offset + t;
+    if (c >= ncol) return;
+    MosaicModule &mod = mods[t];
+    mo_copy(mod, *tmpl);
+    mo_workspace(mod, wf, wd, wi, t);
+    const int nc = mod.num_chem;
+    const float *f = cols + c * 12 * nw;
+    mo_wetscav_cbmz_mosaic(mod, 1, ipar[3], fpar[0], ipar[4], 0, fpar[1], f, f + nw, f + 2 * nw, f + 3 * nw,
+                           f + 4 * nw, chem + c * nc * nw, f + 5 * nw, f + 6 * nw, f + 7 * nw, f + 8 * nw,
+                           f + 9 * nw, f + 10 * nw, f + 11 * nw, qsrflx + c * nc, gas_aqfrac + c * ngas * nw, ngas,
+                           MO_DIMS_W(nk));
     status[c] = mod.f2cu_fatal;
 }

@@ -378,6 +378,30 @@ class Setup:
         return (cp.asnumpy(d[0]).reshape(ncol, nc, nk), cp.asnumpy(ph_cw).reshape(ncol, nk),
                 cp.asnumpy(aqfrac).reshape(ncol, numgas_aqfrac, nk))
 
+    #: wetscav's per-level inputs, in the kernel's order
+    WETSCAV_FIELDS = ("alt", "t_phy", "p8w", "t8w", "p_phy", "rho_phy", "cldfra", "qlsink", "precr", "preci", "precs",
+                      "precg")
+
+    def wetscav(self, chem, fields, gas_aqfrac, dtstep, dtstepc, *, ktau=1, ktauc=1):
+        """``wetscav_cbmz_mosaic`` on each column (the cloud-chemistry unit's Setup only): chem (ncol, num_chem, nk +
+        1), fields {WETSCAV_FIELDS: (ncol, nk + 1)} (p8w and t8w on the nk + 1 interfaces, the rest on levels with a
+        spare top), gas_aqfrac (ncol, numgas_aqfrac, nk + 1).  Returns (chem after, qsrflx (ncol, num_chem))."""
+        import cupy as cp
+        if self.kernel.name != CLOUDCHEM_KERNEL.name:
+            raise ValueError("wetscav runs on the cloud-chemistry unit: Setup(runtime, kernel=CLOUDCHEM_KERNEL)")
+        chem = np.ascontiguousarray(chem, np.float32)
+        ncol, nc, nw = chem.shape
+        cols = np.stack([np.asarray(fields[k], np.float32) for k in self.WETSCAV_FIELDS], axis=1)
+        d = [cp.asarray(np.ascontiguousarray(a, np.float32).ravel()) for a in (chem, cols, gas_aqfrac)]
+        qsrflx = cp.full(ncol * nc, -7.0, cp.float32)
+        ngas = np.asarray(gas_aqfrac).shape[1]
+        fpar = cp.asarray(np.array([dtstep, dtstepc], np.float32))
+        args = lambda off, mods, wf, wd, wi, st: (
+            mods, self.template, d[0], d[1], d[2], qsrflx, wf, wd, wi,
+            cp.asarray(np.array([nw - 1, ncol, off, ktau, ktauc, ngas], np.int32)), fpar, st)
+        self._run("wrfchem_pnnl_mosaic_wetscav", ncol, args)
+        return cp.asnumpy(d[0]).reshape(ncol, nc, nw), cp.asnumpy(qsrflx).reshape(ncol, nc)
+
     def member(self, name):
         """The set-up's module member ``name`` (host NumPy, flat, Fortran order), read from ``template``."""
         import cupy as cp

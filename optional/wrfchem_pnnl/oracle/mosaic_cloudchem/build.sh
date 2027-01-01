@@ -7,7 +7,8 @@
 # oracle/mosaic_driver's build (its SOURCES.sha256, gen_state.py, stubs.F90, compositions) for chem_opt = 9
 # (CBMZ_MOSAIC_4BIN_AQ), plus YOUR chem/module_data_cmu_bulkaqchem.F, module_cmu_dvode_solver.F,
 # module_cmu_bulkaqchem.F and module_mosaic_cloudchem.F compiled whole and unchanged.  run_mosaic_cloudchem.F90 runs
-# WRF's own init_data_mosaic_asect, then mosaic_cloudchem_driver on one 20-level column per case (fresh process).
+# WRF's own init_data_mosaic_asect, then on one 20-level column per case (fresh process) mosaic_cloudchem_driver
+# (mode c) or wetscav_cbmz_mosaic (mode w, with YOUR chem/module_mosaic_wetscav.F, whose initwet the set-up runs).
 # Nothing of WRF is committed.  -O0 -finit-local-zero; the libmvec guard as there.
 set -euo pipefail
 if [[ $# -lt 2 ]]; then
@@ -69,11 +70,16 @@ extract() {  # print routine $2 of file $1 from its header line to its END line
 python3 -I "${here}/../mosaic_driver/gen_state.py" "${src}/Registry" cbmz_mosaic_4bin_aq ecbmz_mosaic driver_extract.F90 \
     "${src}/chem/module_mosaic_drydep.F" "${src}/chem/module_mosaic_addemiss.F" "${src}/chem/module_gocart_dust.F" \
     "${src}/chem/module_mosaic_therm.F" "${src}/chem/module_mosaic_cloudchem.F" "${src}/chem/module_cmu_bulkaqchem.F" \
-    "${src}/chem/module_data_cmu_bulkaqchem.F" "${here}/runtime_values.inc" "${here}/run_mosaic_cloudchem.F90" > stub_state.F90
+    "${src}/chem/module_data_cmu_bulkaqchem.F" "${src}/chem/module_mosaic_wetscav.F" "${here}/runtime_values.inc" "${here}/run_mosaic_cloudchem.F90" > stub_state.F90
 objs=()
 compile() { local o; o=$(basename "${1%.*}").o; ${fc} -o "${o}" "$1"; guard "${o}"; objs+=("${o}"); }
 compile stub_state.F90
-compile "${here}/../mosaic_driver/stubs.F90"
+# the driver oracle's stubs, less its initwet stand-in: the real one (module_mosaic_wetscav.F) runs in the set-up
+sed '/^module module_mosaic_wetscav/,/^end module module_mosaic_wetscav/d' "${here}/../mosaic_driver/stubs.F90" > stubs_aq.F90
+printf '%s\n' "! module_dep_simple's is_aerosol, which chemics_init fills from init_data_mosaic_asect's flags" \
+    'module module_dep_simple' '  use module_state_description, only: num_chem' '  logical, save :: is_aerosol(num_chem)' \
+    'end module module_dep_simple' >> stubs_aq.F90
+compile stubs_aq.F90
 compile "${here}/../activate/oracle_io.F90"
 for rel in share/module_model_constants.F phys/module_data_gocart_dust.F chem/module_gocart_dust.F \
            chem/module_data_mosaic_kind.F chem/module_data_mosaic_aero.F chem/module_data_mosaic_asect.F \
@@ -82,6 +88,7 @@ for rel in share/module_model_constants.F phys/module_data_gocart_dust.F chem/mo
            chem/module_mosaic_therm.F chem/module_mosaic_newnuc.F chem/module_mosaic_coag.F; do
     compile "${src}/${rel}"
 done
+compile "${src}/chem/module_mosaic_wetscav.F"
 compile driver_extract.F90
 compile "${src}/chem/module_mosaic_drydep.F"
 compile "${src}/chem/module_mosaic_addemiss.F"
@@ -95,19 +102,22 @@ nm -u control.o | grep -q '_ZGV' || {
     echo "libmvec positive control produced no _ZGV symbol; the guard is vacuous" >&2; exit 5; }
 ${fc} -o run_mosaic_cloudchem.o "${here}/run_mosaic_cloudchem.F90"; guard run_mosaic_cloudchem.o
 gfortran ${ORACLE_COVERAGE:+--coverage} -o run_mosaic_cloudchem "${objs[@]}" run_mosaic_cloudchem.o
-rm -rf "${fixtures:?}/c" boxes
-mkdir -p boxes "${fixtures}/c"
+rm -rf "${fixtures:?}/c" "${fixtures:?}/w" boxes
+mkdir -p boxes
 : > run-stdout.txt
 ncase=28
-for c in $(seq 1 "${ncase}"); do
-    ./run_mosaic_cloudchem boxes "${c}" >> run-stdout.txt 2>&1
+for mode in c w; do
+    mkdir -p "${fixtures}/${mode}"
+    for c in $(seq 1 "${ncase}"); do
+        ./run_mosaic_cloudchem boxes "${c}" "${mode}" >> run-stdout.txt 2>&1
+    done
+    : > "${fixtures}/${mode}/MANIFEST.txt"
+    while read -r name kind rank dims; do
+        cat boxes/${mode}*/"${name}.bin" > "${fixtures}/${mode}/${name}.bin"
+        echo "${name} ${kind} $((rank + 1)) ${dims:+${dims} }${ncase}" >> "${fixtures}/${mode}/MANIFEST.txt"
+    done < boxes/${mode}001/MANIFEST.txt
 done
-: > "${fixtures}/c/MANIFEST.txt"
-while read -r name kind rank dims; do
-    cat boxes/c*/"${name}.bin" > "${fixtures}/c/${name}.bin"
-    echo "${name} ${kind} $((rank + 1)) ${dims:+${dims} }${ncase}" >> "${fixtures}/c/MANIFEST.txt"
-done < boxes/c001/MANIFEST.txt
-(cd "${fixtures}" && find c \( -name '*.bin' -o -name MANIFEST.txt \) | LC_ALL=C sort | xargs sha256sum \
+(cd "${fixtures}" && find c w \( -name '*.bin' -o -name MANIFEST.txt \) | LC_ALL=C sort | xargs sha256sum \
     > oracle-sha256sums.txt)
 {
     echo "# gfortran: $(gfortran --version | head -1)"
