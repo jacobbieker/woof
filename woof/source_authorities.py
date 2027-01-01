@@ -1423,19 +1423,19 @@ _PACKAGED_PROFILES = MappingProxyType({
 _PACKAGED_MEMBER_GRAMMARS = MappingProxyType({
     "rrfs-ops-subset-grib2-members-v1": MappingProxyType({
         "file": "rw-wps-rrfs-ops-subset-grib2.members.json",
-        "sha256": "2924d472498e298b01cf3a34fe876a950803b1007be8a22e7b639c13a82ad217",
+        "sha256": "e336218bc20ae0199bb2e059c84783888c40a0964aa53b428eecd87ae6ec627e",
     }),
     "rrfs-ops-subset-ak-grib2-members-v1": MappingProxyType({
         "file": "rw-wps-rrfs-ops-subset-ak-grib2.members.json",
-        "sha256": "288d6ba7a6bc895a6b38e8a13ae8322884f091a6928667d4fe595b517946501e",
+        "sha256": "b170290ab1bfd97694378bedbb993024ea58305b2ade4ebf9c8298f894b8948e",
     }),
     "rrfs-ops-subset-hi-grib2-members-v1": MappingProxyType({
         "file": "rw-wps-rrfs-ops-subset-hi-grib2.members.json",
-        "sha256": "24d58b5234d5cd8befaa41f05de7b2de74342f44c09e70f01722d94f35805fc2",
+        "sha256": "87cb6fd68be6e844dd8b938c64b6009cf57e559cd0fbdbc2226a8b9fadfce09b",
     }),
     "rrfs-ops-subset-pr-grib2-members-v1": MappingProxyType({
         "file": "rw-wps-rrfs-ops-subset-pr-grib2.members.json",
-        "sha256": "a52c9dbbcbb943308eb115122027c70ca81b4f2c5df7b6e4b3b709b93ca6d3d7",
+        "sha256": "1499d08f8959b542f53d7d7d0da420dc2c0a1740b92b25f667dd00a4e7ba19c1",
     }),
     "ecmwf-ens-open-grib2-members-v1": MappingProxyType({
         "file": "rw-wps-ecmwf-ens-open-grib2.members.json",
@@ -1461,7 +1461,7 @@ _PACKAGED_MEMBER_GRAMMARS = MappingProxyType({
     "gefs-ensemble-grib2-members-v1": MappingProxyType({
         "file": "rw-wps-gefs-ensemble-grib2.members.json",
         "sha256": (
-            "7342f58bb0c01c5c8a6b051a7d7619245a2f48743e3760cbfcff64de28f6ca7c"
+            "b1ad3a52bcef357158205bd17eb70404c30f1774536b667f2b40a34b560ca52e"
         ),
     }),
     # NCEP AIGEFS (Project EAGLE), the operational AI global ensemble:
@@ -1478,7 +1478,7 @@ _PACKAGED_MEMBER_GRAMMARS = MappingProxyType({
     "aigefs-ensemble-grib2-members-v1": MappingProxyType({
         "file": "rw-wps-aigefs-ensemble-grib2.members.json",
         "sha256": (
-            "7d8237d0ad3d5010380527beaeea9ea8f68c3b4154a37bb4394dc0e71d21795c"
+            "cfcaf66a1ab450dce060e897446653e00ea11b64b0b3ff6ea1116d9bd8a806f2"
         ),
     }),
 })

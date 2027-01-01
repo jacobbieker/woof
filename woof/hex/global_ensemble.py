@@ -2762,10 +2762,8 @@ class ZoomEnsemble:
         # RTX PRO 6000s, 192 cores, queue box, 10 Dec 2026): up to 24 live draws and 24 maps passes ran at once, each
         # renderer on all 176 of the job's threads, load average 3,753, and the cards sat at 0-18 % while 29 of 36
         # forecasts waited on the host.  The forecasts keep the caller's own thread count.
-        try:
-            cores = len(os.sched_getaffinity(0))
-        except (AttributeError, OSError):
-            cores = os.cpu_count() or 1
+        from woof.hex.cpu_budget import affinity_cpus
+        cores = affinity_cpus()
         queues = max(1, len(forecast_devices(args.devices)) // max(1, int(args.cards_per_member)))
         draw_threads = max(2, cores // (2 * queues))
         products_jobs = max(1, min(len(planned), queues))

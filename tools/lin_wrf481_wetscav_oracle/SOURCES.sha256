@@ -1,0 +1,4 @@
+# WRF v4.8.1 files the Lin wet-scavenging oracle compiles
+5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062  share/module_model_constants.F
+fa5e06a4d64bbc32089a1357bfa5c57e6c682e5b68c706842698c2b0f292e68e  phys/module_mp_radar.F
+bb9d0b99ab4ecd5ed6ce566e20f8f0b74b496410f47b4a9211a51501224f4b69  phys/module_mp_lin.F

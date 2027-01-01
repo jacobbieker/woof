@@ -95,20 +95,27 @@ def _snow_only(mapping):
 def test_the_profile_binds_ifs_sd_as_snow_water_at_water_density():
     mapping = _mapping()
     field = mapping["fields"]["snow_water_equivalent"]
-    assert field["units"] == {"source": "m", "target": "kg m-2",
-                              "scale": 1000.0}
+    # The field is in kg m-2; each IFS sd selector carries its own metres ->
+    # kg m-2 scale (water density), and WMO's 0/1/60 is already kg m-2.
+    assert field["units"] == {"source": "kg m-2", "target": "kg m-2"}
     assert field["location"] == "surface"
-    (selector,) = field["selectors"]
-    assert (selector["discipline"], selector["category"],
-            selector["parameter"]) == (0, 1, 254)
-    assert (selector["center"], selector["local_table_version"]) == (98, 1)
+    *ifs_sd, wmo = field["selectors"]
+    assert [selector["master_table_version"] for selector in ifs_sd] == [32, 34]
+    for selector in ifs_sd:
+        assert (selector["discipline"], selector["category"],
+                selector["parameter"]) == (0, 1, 254)
+        assert (selector["center"], selector["local_table_version"]) == (98, 1)
+        assert selector["scale"] == 1000.0
+    assert (wmo["discipline"], wmo["category"], wmo["parameter"]) == (0, 1, 60)
+    assert "scale" not in wmo
     target = mapping["target"]
     # Not required: an earlier publication without sd still prepares, as
     # every frame without a non-required field does.
     assert "snow_water_equivalent" not in {
         row["name"] for row in target["required_fields"]}
     policies = target["initialization_policies"]
-    assert policies["snow_water_equivalent"].startswith("bound_as_")
+    assert policies["snow_water_equivalent"] == (
+        "published_or_from_companion_analysis")
     assert "snow_depth" not in mapping["fields"]
     # IFS publishes sea-ice thickness, not an area fraction: the fraction
     # is the composition's, borrowed from the companion analysis (1.1.5).

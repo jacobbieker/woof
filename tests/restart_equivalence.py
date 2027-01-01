@@ -16,6 +16,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 
 
@@ -589,12 +590,46 @@ def check_extra(args, original, resumed, row):
         row["differences"] += sum(r[2] for r in fields.values())
 
 
+def _pidfd_calls():
+    """``(pidfd_open, pidfd_send_signal)``, from the os/signal modules or the kernel.
+
+    Some Python builds (conda-forge's free-threaded 3.14 on the CPU CI
+    runners) expose neither wrapper although the kernel has both system
+    calls; there they are called by number, which is the same on every
+    Linux architecture (pidfd_send_signal 424, pidfd_open 434).
+    """
+    import signal
+
+    if hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal"):
+        return os.pidfd_open, signal.pidfd_send_signal
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.syscall.restype = ctypes.c_long
+
+    def call(number, *arguments):
+        result = libc.syscall(ctypes.c_long(number), *arguments)
+        if result < 0:
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error))
+        return result
+
+    def pidfd_open(pid):
+        return int(call(434, ctypes.c_int(pid), ctypes.c_uint(0)))
+
+    def pidfd_send_signal(fd, sig):
+        call(424, ctypes.c_int(fd), ctypes.c_int(int(sig)), ctypes.c_void_p(None), ctypes.c_uint(0))
+
+    return pidfd_open, pidfd_send_signal
+
+
 def stop_roster(process):
     """Stop only this launch's new Linux session, using one pinned PID at a time."""
     import signal
 
-    if not hasattr(os, "pidfd_open"):
+    if not sys.platform.startswith("linux"):
         raise RuntimeError("the interruption probe needs Linux pidfds")
+    pidfd_open, pidfd_send_signal = _pidfd_calls()
     sid = process.pid
     handles = {}
     try:
@@ -602,13 +637,13 @@ def stop_roster(process):
             if pid in handles:
                 return
             try:
-                fd = os.pidfd_open(pid)
+                fd = pidfd_open(pid)
             except ProcessLookupError:
                 return
             try:
                 if os.getsid(pid) != sid:
                     return
-                signal.pidfd_send_signal(fd, signal.SIGSTOP)
+                pidfd_send_signal(fd, signal.SIGSTOP)
                 handles[pid] = fd
             except ProcessLookupError:
                 return
@@ -631,7 +666,7 @@ def stop_roster(process):
     finally:
         for fd in reversed(handles.values()):
             try:
-                signal.pidfd_send_signal(fd, signal.SIGKILL)
+                pidfd_send_signal(fd, signal.SIGKILL)
             except ProcessLookupError:
                 pass
             finally:

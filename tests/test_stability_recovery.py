@@ -454,9 +454,15 @@ def test_the_step_gates_raise_the_typed_failure():
     """Both per-step gates (the inline one and the deferred ledger one)
     raise StepStabilityError, so the recovery sees them."""
     import inspect
-    from woof.core import model as model_module, streaming
+    from woof.core import lagged_health, model as model_module, streaming
+    # The strict (inline) and lagged gates share one verdict,
+    # lagged_health.stability_error, which builds the typed failure; the
+    # executor raises what it returns, re-typed when it adds stop advice.
     inline = inspect.getsource(model_module.execute_experiment)
-    assert inline.count("raise StepStabilityError(") == 2
+    assert "lagged_health.stability_error(" in inline
+    assert "raise failure" in inline
+    assert "return StepStabilityError(" in inspect.getsource(lagged_health.stability_error)
+    assert "stability_error(" in inspect.getsource(lagged_health.LaggedHealthMonitor)
     assert "StepStabilityError(" in inspect.getsource(streaming.defer_step_health)
 
 

@@ -85,8 +85,9 @@ def load_fixture(variant: str, tag: str, fixture_dir: Path = DEFAULT_FIXTURE_DIR
     return meta, inputs, expected
 
 
-def run_port(meta, inputs):
-    """Run the GPU port on one fixture; returns host float32 outputs."""
+def run_port(meta, inputs, wet=False):
+    """Run the GPU port on one fixture; returns host float32 outputs (with ``wet``, also the five WRF-Chem
+    wet-scavenging planes, launch_morrison_aero's ``wet``, as qlsink .. precg)."""
     import cupy as cp
     from woof.core.morrison_aero import launch_morrison_aero
     from woof.core.morrison_aero import launch_refl_morrison_aero
@@ -98,6 +99,7 @@ def run_port(meta, inputs):
     rad = {name: cp.zeros(shape, dtype=cp.float32)
            for name in ("efcg", "efig", "efsg", "wact")}
     aercu = meta["aercu_opt"]
+    planes = cp.full((5,) + shape, -9.0, dtype=cp.float32) if wet else None
     scratch = launch_morrison_aero(
         d["th"], d["qv"], d["qc"], d["qr"], d["qi"], d["qs"], d["qg"],
         d["ni"], d["ns"], d["nr"], d["ng"], d["nc"], d["pii"], d["p"],
@@ -106,7 +108,7 @@ def run_port(meta, inputs):
         morr_rimed_ice=meta["rimed"], aercu_opt=aercu, activation_temperature=meta["activation_temperature"], w=d["w"],
         kzh_up=d["kzh_up"], aerocu=aero, qrcuten=d["qrcuten"],
         qscuten=d["qscuten"], qicuten=d["qicuten"],
-        ccn=ccn if aercu > 0 else None,
+        ccn=ccn if aercu > 0 else None, wet=planes,
         **({k: v for k, v in rad.items()} if aercu > 0 else {}))
     refl = cp.zeros(shape, dtype=cp.float32)
     temperature = cp.ascontiguousarray(scratch[0])
@@ -120,6 +122,9 @@ def run_port(meta, inputs):
     out.update({name: cp.asnumpy(v) for name, v in rad.items()})
     for s in range(7):
         out[f"ccn{s + 1}"] = cp.asnumpy(ccn[s])
+    if wet:
+        for k, name in enumerate(("qlsink", "precr", "preci", "precs", "precg")):
+            out[name] = cp.asnumpy(planes[k])
     return out
 
 

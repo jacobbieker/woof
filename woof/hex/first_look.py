@@ -233,10 +233,8 @@ def _cores() -> int:
     test host, 9 Dec 2026, hex-region r600 on woof hex 0.7.6 held to 8 of the host's 24 cores): the floor counted the
     host's 24 cores (6 draws) and the share the process's 8, so each draw after the first look ran on 8 // 6 = 1
     thread and took 5.5 s, against 2.0 s for the same draws on 8 threads."""
-    try:
-        return len(os.sched_getaffinity(0)) or 1
-    except (AttributeError, OSError):
-        return os.cpu_count() or 1
+    from woof.hex.cpu_budget import affinity_cpus
+    return affinity_cpus()
 
 
 def available_memory_bytes() -> int | None:
@@ -1351,10 +1349,8 @@ class HostRoom:
     resident set). ``sample`` returns None where /proc cannot be read: then no draw is started above the floor."""
 
     def __init__(self):
-        try:
-            self.cpus = len(os.sched_getaffinity(0))
-        except (AttributeError, OSError):
-            self.cpus = os.cpu_count() or 1
+        from woof.hex.cpu_budget import affinity_cpus
+        self.cpus = affinity_cpus()
         try:
             self.tick, self.page = os.sysconf("SC_CLK_TCK"), os.sysconf("SC_PAGE_SIZE")
         except (AttributeError, ValueError, OSError):

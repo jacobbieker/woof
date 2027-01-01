@@ -352,8 +352,10 @@ def test_static_jobs_cover_the_moving_tree_forecast_compile_events():
     jobs = kernel_prewarm.static_jobs(experiment)
     # The corrected physics mode warms the KF unit with the capped-downdraft
     # rain floor define (FQ11), which the job label carries as a suffix.
-    suffix = kernel_prewarm._KF_RAIN_FLOOR_LABEL
-    jobs = [(label.replace(suffix, ""), factory, args) for label, factory, args in jobs]
+    # So does the convective snow ratio define (FQ27, the KF unit under Noah).
+    suffixes = (kernel_prewarm._KF_RAIN_FLOOR_LABEL, kernel_prewarm._KF_SNOW_RATIO_LABEL)
+    jobs = [(label.replace(suffixes[0], "").replace(suffixes[1], ""), factory, args)
+            for label, factory, args in jobs]
     labels = {label for label, _, _ in jobs}
     assert jobs[0][0] == "sfclay"  # an 8 s serial tail when queued behind short units
     assert next(factory for label, factory, _ in jobs if label == "kf") is kernel_prewarm._warm_kf

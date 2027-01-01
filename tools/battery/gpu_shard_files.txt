@@ -135,6 +135,7 @@ tests/test_anelastic_cbl.py
 tests/test_anelastic_leaf.py
 tests/test_anelastic_poisson.py
 tests/test_anelastic_taylor_green.py
+tests/test_anelastic_walls.py
 tests/test_diffusive_damping_layer.py
 tests/test_ensemble_native_decline_gpu.py
 tests/test_ensemble_member_release_gpu.py
@@ -2940,6 +2941,7 @@ tests/test_var_radar.py
 tests/test_windfarm_fitch_cells_480.py
 tests/test_wrfchem_pnnl_cbmz_parity.py
 tests/test_wrfchem_pnnl_mosaic_cloudchem_parity.py
+tests/test_ifs_spp_ntiedtke.py
 tests/test_wrfchem_pnnl_mosaic_column_parity.py
 tests/test_wrfchem_pnnl_mosaic_driver_parity.py
 tests/test_wrfchem_pnnl_mosaic_mixactivate_parity.py

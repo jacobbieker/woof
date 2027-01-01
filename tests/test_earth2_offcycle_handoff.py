@@ -75,7 +75,8 @@ def test_the_donor_is_the_floor_hour_and_says_so(monkeypatch, tmp_path):
 def test_publish_handoffs_writes_the_minute_cycle(tmp_path):
     receipt = {"source": "earth2-aida", "cycle": "2026-11-05T07:40:00", "members": [0], "forecast_start_hour": 0,
                "runner": {"files": [{"member": 0, "lead_hours": 0, "path": str(tmp_path / "f.nc")}]},
-               "donor": {"supplements": {"physical_analysis_surface_data": str(tmp_path / "d.grib")}}}
+               "donor": {"analysis": str(tmp_path / "d.grib"),
+                         "supplements": {"physical_analysis_surface_data": str(tmp_path / "d.grib")}}}
     earth2_run.publish_handoffs(receipt, tmp_path)
     assert json.loads((tmp_path / "prep-arguments.json").read_text())["cycle"] == MINUTE
 

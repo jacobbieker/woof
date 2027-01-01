@@ -96,9 +96,12 @@ def test_namelist_import_full_mp40_pair(tmp_path):
 #: hashes are those of the files at 4123f1916e (morrison.cu, refl.cu) and
 #: 502e26f2c4 (morrison.py); 3.0.12 pinned them as hashes because a public
 #: checkout does not carry those commits, and the git read failed there.
+#: morrison.py moved again at 743907875 (#1772): an optional fallout_state
+#: hands partial-depth bands the sediment WORK planes; with none (every MP10
+#: run without partial-depth bands) the launch is the one pinned before.
 MP10_SOURCE_SHA256 = {
     "woof/core/kernels/morrison.cu": "8012dea1283096e4f97540100cc993d3a8a0b1e126a0fcbde3ce943234038e9e",
-    "woof/core/morrison.py": "23734292e46c971ade27c99652908d646b909bf787f77fb3623d0a0635cfe9c4",
+    "woof/core/morrison.py": "b94ab58533bd7d438098d96eaa59d4e6a5d53acb9dbf13696ef18ad45c6fb187",
     "woof/core/kernels/refl.cu": "1e2c45699a721b4b042769f9f868d85d8a6eb4960fc547ce9affb59b69f43f66",
 }
 

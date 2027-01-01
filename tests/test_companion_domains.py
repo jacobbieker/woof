@@ -830,7 +830,7 @@ def test_every_option_carries_the_registrys_own_couplings():
     shcu_microphysics = {
         "ferrier-aligo-advect-mp15", "goddard4ice-mp7", "gsfcgce-mp97",
         "ishmael-mp55", "kessler-mp1", "madwrf-mp96", "morrison-aero-mp40",
-        "p3-mp51", "p3-mp53", "thompson-graupel-hail-mp38", "udm-mp27",
+        "p3-mp51", "p3-mp52", "p3-mp53", "thompson-graupel-hail-mp38", "udm-mp27",
         "wdm5-mp14", "wdm7-mp26", "wsm3-mp3", "rcon-mp29"}
     pbl_options = {"acm2", "boulac", "ccpp-tke-edmf", "eeps", "gbm", "gfs",
                    "keps", "mrf", "myj", "mynn", "off", "qnse", "sase",

@@ -36,7 +36,7 @@ What is pinned here:
   and is reported above that surface (AGL).  Real columns differ with
   temperature and terrain by a few per cent; the numbers are a design
   statement, not a forecast.
-* **Physics.**  The level count is held to the dynamical core's 256 by
+* **Physics.**  The level count is held to the dynamical core's 1024 by
   :func:`woof.domain_wizard.validate_eta_ladder`, and every emitted domain
   to its physics rows by :func:`check_physics_levels` (the
   ``woof.physics_compat`` gate ``woof check`` runs, with the radiation
