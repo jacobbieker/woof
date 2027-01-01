@@ -2812,7 +2812,11 @@ _LIN_WET_BLOCK = """    if (wet) {
 """
 _LIN_MAXC = """// amax1(0.0, q) of a plain species q: gfortran -O0 returns the variable on equality (amax1(0.0, -0.0) is -0.0,
 // checked with gfortran 13.3, the oracle's compiler).
-__device__ float lin_maxc(float variable, float constant) { return constant > variable ? constant : variable; }
+// A bitwise select, so that no compiler turns it into a max that drops the zero's sign (Metal's did).
+__device__ float lin_maxc(float variable, float constant) {
+    const int pick = constant > variable;
+    return __int_as_float((__float_as_int(constant) & -pick) | (__float_as_int(variable) & (pick - 1)));
+}
 """
 
 
