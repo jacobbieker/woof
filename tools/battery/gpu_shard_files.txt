@@ -131,6 +131,7 @@
 #   member's entry must equal the second member's entry, to the byte.
 # Both read WOOF_TEST_WRF_REAL_DIRECTORY (SHARD 1w names a development machine's copy)
 # and skip without it, so the leg must export it.
+tests/test_anelastic_cbl.py
 tests/test_anelastic_leaf.py
 tests/test_anelastic_poisson.py
 tests/test_anelastic_taylor_green.py
