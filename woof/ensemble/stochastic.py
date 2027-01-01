@@ -54,6 +54,8 @@ _UINT32_MAX = (1 << 32) - 1
 _STREAMS = {
     "sppt": 1, "skebs_psi": 2, "skebs_theta": 3,
     "spp_conv": 4, "spp_pbl": 5, "spp_lsm": 6,
+    # IFS SPP (woof.ensemble.ifs_spp): each perturbation draws on stream 2**31 + its IFS seed offset.
+    "ifs_spp": 7,
 }
 
 
