@@ -2909,6 +2909,7 @@ tests/test_noah_soil_layers_gpu.py
 tests/test_noahmp_dvic_corrections.py
 tests/test_obstacle_diffusion.py
 tests/test_obstacle_facets.py
+tests/test_obstacle_facets_split.py
 tests/test_partial_nest_fall.py
 tests/test_partial_nest_memory.py
 tests/test_physics_cell_dx.py
@@ -2932,6 +2933,7 @@ tests/test_windfarm_fitch_cells_480.py
 tests/test_wrfchem_pnnl_cbmz_parity.py
 tests/test_wrfchem_pnnl_mosaic_column_parity.py
 tests/test_wrfchem_pnnl_mosaic_driver_parity.py
+tests/test_wrfchem_pnnl_mosaic_mixactivate_parity.py
 tests/test_wrfchem_pnnl_mosaic_parity.py
 tests/test_wrfsolar_eps_tke_bounds.py
 
