@@ -2033,6 +2033,23 @@ SPP table and law (spp_def_mod, spp_gen_mod; tests/data/ifs_spp_oracle
 with tools/ifs_spp_oracle). OpenIFS's Apache-2.0 licence and NOTICE are
 retained in licenses/LICENSE-OpenIFS-Apache-2.0.txt and
 licenses/NOTICE-ECMWF-OpenIFS.txt for these ports.
+ECMWF ecRad radiation scheme (oracle)
+-------------------------------------
+The oracle fixtures under tests/data/ecrad_oracle (with tools/ecrad_oracle)
+are output words of ecRad 1.8.0 (github.com/ecmwf-ifs/ecrad, commit
+16cdc967, (C) Copyright 2014- ECMWF, Apache-2.0), its standalone driver
+built and run outside this tree. woof/core/kernels/ecrad_tripleclouds.cu
+(with woof/core/ecrad.py) transcribes ecRad's Tripleclouds solvers and
+the routines they call (radiation_regions, radiation_overlap,
+radiation_two_stream, radiation_adding_ica_lw, radiation_lw_derivatives,
+radiation_tripleclouds_lw/_sw; (C) ECMWF). ecRad's gas
+optics (ifsrrtm, data/RADRRTM and data/RADSRTM) are a modified RRTMG
+from Atmospheric & Environmental Research, Inc. (AER), 3-clause BSD.
+ecRad's licence and NOTICE are retained in
+licenses/LICENSE-ecRad-Apache-2.0.txt and licenses/NOTICE-ECMWF-ecRad.txt,
+and its copy of the AER licence in
+licenses/LICENSE-AER-RRTMG-BSD-3-Clause-ecRad.txt, for the ecRad ports
+that grade against these fixtures.
 Independently written snow optics and layered snow/ice transfer
 ---------------------------------------------------------------
 Written from papers, not bitwise to WRF. New code uses Apache-2.0.

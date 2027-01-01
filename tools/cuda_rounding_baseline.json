@@ -2940,6 +2940,14 @@
     "factory_sha256": "2701c19e81ca8d6f8460d42ded7913e9976395fcc1eda46a582f0a0e5e3d7677",
     "file": "woof/ocean/replay.py",
     "status": "unresolved"
+   },
+   {
+    "call_sha256": "d2172f4ff8fa9ea312e9e48e3f1191d8c7bd0acf154be240c5b44d826881c925",
+    "constructor": "RawModule",
+    "factory": "_module",
+    "factory_sha256": "1c25912a8fad49068a2a46245b2307647a55562711402d6222dd7d882d3966e7",
+    "file": "woof/core/ecrad.py",
+    "status": "unresolved"
    }
   ],
   "cuda_files": [
@@ -3994,6 +4002,10 @@
    {
     "file": "woof/core/kernels/dyn_lightning.cu",
     "sha256": "165d37168e5a92462600d3feab781f9d56514643653cdb2d66f5c3142944ff34"
+   },
+   {
+    "file": "woof/core/kernels/ecrad_tripleclouds.cu",
+    "sha256": "239739761f58f922f43b082c6f2f2ca03b0d53ebbdd8ed3d076d1234bd55d6ad"
    },
    {
     "file": "woof/core/kernels/eeps.cu",
@@ -6590,6 +6602,10 @@
     "sha256": "64315c13c04a03a0a0edefc2bbe0e424004db60aeebaa405dbfb5478ff7b930f"
    },
    {
+    "file": "woof/core/ecrad.py",
+    "sha256": "65c9f096d2b586dfc78ed1e0aba12c958dc4cde61422fa0012d51b3a7118bc2d"
+   },
+   {
     "file": "woof/core/etanew.py",
     "sha256": "f96f7f48654542fe172d9bdad3616457e89711962bbdf4e9db459b0851cfad7c"
    },
@@ -6703,7 +6719,7 @@
    },
    {
     "file": "woof/core/kernel_frame_recordings.py",
-    "sha256": "e226f3342d784cc202eb672f90a10076ca10f67341be371d9ce277cc2fe4e55d"
+    "sha256": "ecc94b184093fd3cdfa15c7240587263bab75ad9c86f64c45a37e89eab892b5c"
    },
    {
     "file": "woof/core/kernels/__init__.py",
@@ -6867,7 +6883,7 @@
    },
    {
     "file": "woof/core/physics.py",
-    "sha256": "8e7ec0d86ac1f258c90c34447aba16be53a53b7a965fe5a96bcafc1d533fdd2a"
+    "sha256": "da1773e21e9d915c6936887c78017da693e0ac2e24b914294006b2116594c792"
    },
    {
     "file": "woof/core/physics_fast.py",
@@ -6875,7 +6891,7 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "20f93b27a5b014935aff21cbab6d66e2be53107c274417b620d2b79114b6f95f"
+    "sha256": "5ddf3905ee9062cd7d277cd414b60ee928a0bbebc3bbb62d5879b17993d34657"
    },
    {
     "file": "woof/core/refl.py",
