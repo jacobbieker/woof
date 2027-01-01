@@ -624,6 +624,31 @@ both):
 | mixed-layer theta | 300.514 K | 300.507 K |
 | resolved w'theta' at 0.3 zi / Q | 0.570 | 0.616 |
 
+**Resolved obstacles and tracers.** `AnelasticLeaf.build(cfg, solid=mask)`
+takes an `(nz, ny, nx)` mask of obstacle cells. Every face of a solid cell
+is a wall:
+
+- The projection
+  (`woof.core.anelastic.poisson.MaskedProjection`) closes the walls before
+  it solves. The masked operator is solved on the fluid cells by conjugate
+  gradients, preconditioned by the DFT solver, which is exact away from the
+  walls. The flux through a wall is exactly zero after it: the walls do
+  not leak.
+- Sub-grid fluxes through walls are zero.
+- The ground under a building takes no surface heat.
+- Walls are free-slip: there is no wall stress yet.
+
+Passive tracers (`tracers`, `tracer_sources`) are transported and mixed as
+theta' is. Checkpoints carry them and bind the obstacle mask's sha256.
+
+Checks (`tests/test_anelastic_walls.py`):
+
+- The masked solver meets its operator to 2e-6 in 7 iterations.
+- A projection closes every wall exactly and leaves the fluid's divergence
+  at 2e-6 of the start.
+- Flow past a block for 40 steps keeps every wall shut and the tracer out
+  of the building. The tracer mass equals the source's to 1e-7.
+
 The same boundary layer within the gate's bands (zi 15%, var(w) 30%,
 theta 0.3 K), not the same words. The equations, the lid and the SGS
 details differ.

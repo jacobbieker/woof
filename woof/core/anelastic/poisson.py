@@ -173,4 +173,118 @@ class AnelasticPoisson:
         return pi
 
 
-__all__ = ["AnelasticPoisson"]
+class MaskedProjection:
+    """The projection with solid cells (resolved obstacles): every face of a
+    solid cell is a wall, so the flux through it is zero before and after
+    the projection, and the walls do not leak.
+
+    The masked operator ``L_m pi = div(rho0 M grad pi)`` (``M`` zero on the
+    walls) is solved on the fluid cells by preconditioned conjugate
+    gradients; a solid cell's row is ``d pi`` (``d`` the operator's largest
+    diagonal), so the matrix stays symmetric and the solid pi stays 0.  The
+    preconditioner is the unmasked solver (:class:`AnelasticPoisson`, the
+    DFT-tridiagonal inverse of L), which is exact away from the walls.  The
+    fluid cells' constant (the Neumann null space) is removed from every
+    residual.  Array expressions only (CUDA and Metal alike).
+    """
+
+    def __init__(self, poisson: AnelasticPoisson, solid, *, tol=1e-6, max_iter=200):
+        import cupy as cp
+        self.p = poisson
+        self.solid = cp.asarray(solid).astype(bool)
+        self.fluid = ~self.solid
+        nf = float(self.fluid.sum())
+        if nf == 0:
+            raise ValueError("every cell is solid")
+        self.n_fluid = nf
+        s = self.solid
+        # Open faces: u at i (between i-1 and i), v at j, w at levels 1..nz-1.
+        self.open_u = ~(s | cp.roll(s, 1, 2))
+        self.open_v = ~(s | cp.roll(s, 1, 1))
+        self.open_w = cp.zeros((s.shape[0] + 1,) + s.shape[1:], bool)
+        self.open_w[1:-1] = ~(s[1:] | s[:-1])
+        p = poisson
+        self.diag = float(cp.asnumpy(
+            p.rho * (2.0 / p.dx ** 2 + 2.0 / p.dy ** 2) + p.lower + p.upper).max())
+        self.tol = float(tol)
+        self.max_iter = int(max_iter)
+        self.iterations = 0
+
+    def mask(self, u, v, w):
+        """Zero the flux through every wall (in place)."""
+        u *= self.open_u
+        v *= self.open_v
+        w *= self.open_w
+
+    def _grad(self, pi):
+        import cupy as cp
+        p = self.p
+        gu = (pi - cp.roll(pi, 1, 2)) / np.float32(p.dx) * self.open_u
+        gv = (pi - cp.roll(pi, 1, 1)) / np.float32(p.dy) * self.open_v
+        gw = cp.zeros_like(self.open_w, dtype=cp.float32)
+        gw[1:-1] = (pi[1:] - pi[:-1]) / p.dzw[1:-1, None, None] * self.open_w[1:-1]
+        return gu, gv, gw
+
+    def apply(self, pi):
+        """-L_m pi on the fluid cells, d pi on the solid ones (SPD)."""
+        import cupy as cp
+        gu, gv, gw = self._grad(pi)
+        out = -self.p.divergence(gu, gv, gw)
+        return cp.where(self.solid, np.float32(self.diag) * pi, out)
+
+    def _deflate(self, r):
+        import cupy as cp
+        mean = cp.sum(cp.where(self.fluid, r, 0.0)) / np.float32(self.n_fluid)
+        return cp.where(self.fluid, r - mean, 0.0)
+
+    def _precondition(self, r):
+        import cupy as cp
+        z = -self.p.solve(self._deflate(r))
+        return cp.where(self.solid, r / np.float32(self.diag), self._deflate(z))
+
+    def solve(self, rhs):
+        """pi with L_m pi = rhs on the fluid cells (pi = 0 in the solids,
+        mean 0 over the fluid)."""
+        import cupy as cp
+        b = self._deflate(-rhs)
+        x = cp.zeros_like(b)
+        r = b.copy()
+        norm_b = float(cp.sqrt(cp.sum(b * b)))
+        self.iterations = 0
+        if norm_b == 0.0:
+            return x
+        z = self._precondition(r)
+        d = z.copy()
+        rz = cp.sum(r * z)
+        for it in range(self.max_iter):
+            ad = self.apply(d)
+            alpha = rz / cp.sum(d * ad)
+            x += alpha * d
+            r -= alpha * ad
+            r = cp.where(self.solid, r, self._deflate(r))
+            self.iterations = it + 1
+            if float(cp.sqrt(cp.sum(r * r))) <= self.tol * norm_b:
+                break
+            z = self._precondition(r)
+            rz_new = cp.sum(r * z)
+            d = z + (rz_new / rz) * d
+            rz = rz_new
+        self.residual = float(cp.sqrt(cp.sum(r * r))) / norm_b
+        return x
+
+    def project(self, u, v, w, dt):
+        """The walls closed, then u = u* - dt M grad pi with
+        div(rho0 u) = 0 on the fluid cells.  Returns pi."""
+        import cupy as cp
+        self.mask(u, v, w)
+        dt = np.float32(dt)
+        rhs = cp.where(self.fluid, self.p.divergence(u, v, w) / dt, 0.0)
+        pi = self.solve(rhs)
+        gu, gv, gw = self._grad(pi)
+        u -= dt * gu
+        v -= dt * gv
+        w -= dt * gw
+        return pi
+
+
+__all__ = ["AnelasticPoisson", "MaskedProjection"]

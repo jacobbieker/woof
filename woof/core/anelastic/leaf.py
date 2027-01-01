@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from woof.core.anelastic.poisson import AnelasticPoisson
+from woof.core.anelastic.poisson import AnelasticPoisson, MaskedProjection
 
 G = 9.81
 CP = 1004.0
@@ -68,6 +68,11 @@ class AnelasticConfig:
     #: kinematic stress Cd |V| u over its thickness (WRF's isfflx = 0
     #: tke_drag_coefficient); 0 = a free-slip ground.
     drag_coefficient: float = 0.0
+    #: Passive tracers (mixing ratios, per kg of air) and their sources:
+    #: ``(tracer, k, j, i, rate)``, rate in mixing ratio per second in that
+    #: cell.  Transported and mixed as theta' is.
+    tracers: int = 0
+    tracer_sources: tuple = ()
 
     def __post_init__(self):
         from woof.correct_mode import exact_run
@@ -115,6 +120,7 @@ class AnelasticState:
     w: object           # (nz + 1, ny, nx) w levels
     theta: object       # (nz, ny, nx) theta'
     pi: object          # (nz, ny, nx) the last stage's pressure
+    tracer: object = None   # (ntracer, nz, ny, nx) or None
     time: float = 0.0
     steps: int = 0
 
@@ -160,9 +166,15 @@ class AnelasticLeaf:
     dzw: object
     dthdz: object
     receipt: dict = field(default_factory=dict)
+    #: The projection: the unmasked solver, or a MaskedProjection with
+    #: resolved obstacles (solid cells, walls that do not leak).
+    projection: object = None
+    solid: object = None
+    solid_sha256: str = ""
 
     @classmethod
-    def build(cls, cfg: AnelasticConfig):
+    def build(cls, cfg: AnelasticConfig, solid=None):
+        """``solid`` an optional (nz, ny, nx) bool mask of obstacle cells."""
         import cupy as cp
         th, rho, thw, rhow = base_state(cfg)
         z_w = np.asarray(cfg.z_w, np.float64)
@@ -174,18 +186,34 @@ class AnelasticLeaf:
             dthdz = np.gradient(th, zm)
         f = lambda a: cp.asarray(np.ascontiguousarray(a, np.float32))
         poisson = AnelasticPoisson.build(cfg.nx, cfg.ny, cfg.dx, cfg.dy, z_w, rho, rhow)
-        return cls(cfg=cfg, poisson=poisson, rho=f(rho), rhow=f(rhow), theta0=f(th),
+        leaf = cls(cfg=cfg, poisson=poisson, rho=f(rho), rhow=f(rhow), theta0=f(th),
                    theta0w=f(thw), dz=f(np.diff(z_w)), dzw=f(dzw), dthdz=f(dthdz),
                    receipt=dict(equations="anelastic (Lipps-Hemler), dry",
                                 advection="5th/3rd-order upwind flux form",
-                                mixing="Smagorinsky-Lilly" if cfg.sgs else "none"))
+                                mixing="Smagorinsky-Lilly" if cfg.sgs else "none"),
+                   projection=poisson)
+        if solid is not None:
+            import hashlib
+            mask = np.ascontiguousarray(np.asarray(solid, bool))
+            if mask.shape != (z_w.size - 1, cfg.ny, cfg.nx):
+                raise AnelasticRefused(f"the solid mask is {mask.shape}, the grid "
+                                       f"{(z_w.size - 1, cfg.ny, cfg.nx)}")
+            if mask.any():
+                leaf.projection = MaskedProjection(poisson, mask)
+                leaf.solid = cp.asarray(mask)
+                leaf.solid_sha256 = hashlib.sha256(mask.tobytes()).hexdigest()
+                leaf.receipt["solid_cells"] = int(mask.sum())
+        return leaf
 
     def zeros(self) -> AnelasticState:
         import cupy as cp
         c = self.cfg
         nz = len(c.z_w) - 1
         z = lambda n: cp.zeros((n, c.ny, c.nx), cp.float32)
-        return AnelasticState(u=z(nz), v=z(nz), w=z(nz + 1), theta=z(nz), pi=z(nz))
+        tracer = (cp.zeros((c.tracers, nz, c.ny, c.nx), cp.float32)
+                  if c.tracers else None)
+        return AnelasticState(u=z(nz), v=z(nz), w=z(nz + 1), theta=z(nz), pi=z(nz),
+                              tracer=tracer)
 
     # ---- tendencies ----------------------------------------------------------
     def _flux_div_h(self, cp, q_x, q_y, ux, vy):
@@ -195,6 +223,27 @@ class AnelasticLeaf:
         c = self.cfg
         return -((cp.roll(ux * q_x, -1, 2) - ux * q_x) / np.float32(c.dx)
                  + (cp.roll(vy * q_y, -1, 1) - vy * q_y) / np.float32(c.dy))
+
+    def _advect_scalar(self, cp, phi, u, v, w):
+        """-(1/rho0) div(rho0 u phi), 5th/3rd-order upwind flux form."""
+        nz = phi.shape[0]
+        out = self._flux_div_h(cp, _upwind5(cp, phi, u, 2), _upwind5(cp, phi, v, 1), u, v)
+        fz = cp.zeros((nz + 1,) + phi.shape[1:], cp.float32)
+        fz[1:-1] = self.rhow[1:-1, None, None] * w[1:-1] * _upwind3_vertical(cp, phi, w[1:-1])
+        return out - (fz[1:] - fz[:-1]) / (self.dz[:, None, None] * self.rho[:, None, None])
+
+    def tracer_tendencies(self, s: AnelasticState):
+        """The tracers' advection, mixing (theta's diffusivity) and sources."""
+        import cupy as cp
+        c = self.cfg
+        out = cp.stack([self._advect_scalar(cp, q, s.u, s.v, s.w) for q in s.tracer])
+        kh = getattr(self, "_kh", None)
+        if kh is not None:
+            for n in range(c.tracers):
+                out[n] += self._diffuse(cp, s.tracer[n], kh)
+        for n, k, j, i, rate in c.tracer_sources:
+            out[int(n), int(k), int(j), int(i)] += np.float32(rate)
+        return out
 
     def tendencies(self, s: AnelasticState):
         import cupy as cp
@@ -208,11 +257,9 @@ class AnelasticLeaf:
         half = np.float32(0.5)
 
         # Scalars (theta') on the mass points: faces u (x), v (y), w (z).
-        tth = self._flux_div_h(cp, _upwind5(cp, th, u, 2), _upwind5(cp, th, v, 1), u, v)
-        fz = cp.zeros((nz + 1,) + th.shape[1:], cp.float32)
-        fz[1:-1] = rhow[1:-1] * w[1:-1] * _upwind3_vertical(cp, th, w[1:-1])
-        tth -= (fz[1:] - fz[:-1]) / (dz * rho)
+        tth = self._advect_scalar(cp, th, u, v, w)
         tth -= half * (w[1:] + w[:-1]) * self.dthdz[:, None, None]
+        fz = cp.zeros((nz + 1,) + th.shape[1:], cp.float32)
 
         # u on the x faces: fluxes at the mass points (x), corners (y), and
         # the (x-face, w-level) edges (z).
@@ -262,7 +309,35 @@ class AnelasticLeaf:
     def _surface(self, cp, tth):
         c = self.cfg
         if c.surface_heat_flux:
-            tth[0] += np.float32(c.surface_heat_flux) * self.rhow[0] / (self.rho[0] * self.dz[0])
+            heat = np.float32(c.surface_heat_flux) * self.rhow[0] / (self.rho[0] * self.dz[0])
+            if self.solid is not None:
+                heat = heat * (~self.solid[0])     # the ground under a building is not heated
+            tth[0] += heat
+
+    def _diffuse(self, cp, phi, k):
+        """div(K grad phi) for a mass-point field (periodic x, y), no flux
+        through the ground, the lid or a wall."""
+        c = self.cfg
+        half = np.float32(0.5)
+        dx, dy = np.float32(c.dx), np.float32(c.dy)
+        rho = self.rho[:, None, None]
+        rhow = self.rhow[:, None, None]
+        dz = self.dz[:, None, None]
+        dzw = self.dzw[:, None, None]
+        kx = half * (k + cp.roll(k, 1, 2))
+        ky = half * (k + cp.roll(k, 1, 1))
+        fx = kx * (phi - cp.roll(phi, 1, 2)) / dx
+        fy = ky * (phi - cp.roll(phi, 1, 1)) / dy
+        kz = half * (k[1:] + k[:-1])
+        fz = cp.zeros((phi.shape[0] + 1,) + phi.shape[1:], cp.float32)
+        fz[1:-1] = rhow[1:-1] * kz * (phi[1:] - phi[:-1]) / dzw[1:-1]
+        if self.solid is not None:
+            m = self.projection
+            fx = fx * m.open_u
+            fy = fy * m.open_v
+            fz = fz * m.open_w
+        out = (cp.roll(fx, -1, 2) - fx) / dx + (cp.roll(fy, -1, 1) - fy) / dy
+        return out + (fz[1:] - fz[:-1]) / (dz * rho)
 
     def _drag(self, cp, s, tu, tv):
         """The constant-Cd surface stress on the lowest layer's u and v."""
@@ -302,22 +377,10 @@ class AnelasticLeaf:
             km = cp.full(th.shape, np.float32(c.viscosity), cp.float32)
         kh = km / np.float32(c.prandtl)
 
-        def diffuse(phi, k, lid_zero=True):
-            """div(K grad phi) for a mass-point field (periodic x, y)."""
-            kx = half * (k + cp.roll(k, 1, 2))
-            ky = half * (k + cp.roll(k, 1, 1))
-            fx = kx * (phi - cp.roll(phi, 1, 2)) / dx
-            fy = ky * (phi - cp.roll(phi, 1, 1)) / dy
-            out = (cp.roll(fx, -1, 2) - fx) / dx + (cp.roll(fy, -1, 1) - fy) / dy
-            kz = half * (k[1:] + k[:-1])
-            fz = cp.zeros((phi.shape[0] + 1,) + phi.shape[1:], cp.float32)
-            fz[1:-1] = rhow[1:-1] * kz * (phi[1:] - phi[:-1]) / dzw[1:-1]
-            out += (fz[1:] - fz[:-1]) / (dz * rho)
-            return out
-
+        diffuse = lambda phi, k: self._diffuse(cp, phi, k)
+        self._kh = kh
         tth += diffuse(th, kh)
-        if c.surface_heat_flux:
-            tth[0] += np.float32(c.surface_heat_flux) * self.rhow[0] / (self.rho[0] * self.dz[0])
+        self._surface(cp, tth)
         tu += diffuse(u, half * (km + cp.roll(km, 1, 2)))
         tv += diffuse(v, half * (km + cp.roll(km, 1, 1)))
         if c.drag_coefficient:
@@ -339,31 +402,38 @@ class AnelasticLeaf:
         dt = float(self.cfg.dt)
         for _ in range(n):
             u0, v0, w0, t0 = s.u.copy(), s.v.copy(), s.w.copy(), s.theta.copy()
+            q0 = None if s.tracer is None else s.tracer.copy()
             for frac in (1.0 / 3.0, 0.5, 1.0):
+                self._kh = None
                 tu, tv, tw, tth = self.tendencies(s)
+                tq = None if s.tracer is None else self.tracer_tendencies(s)
                 h = np.float32(frac * dt)
                 s.u = u0 + h * tu
                 s.v = v0 + h * tv
                 s.w = w0 + h * tw
                 s.theta = t0 + h * tth
+                if tq is not None:
+                    s.tracer = q0 + h * tq
                 s.w[0] = 0.0
                 s.w[-1] = 0.0
-                s.pi = self.poisson.project(s.u, s.v, s.w, frac * dt)
+                s.pi = self.projection.project(s.u, s.v, s.w, frac * dt)
             s.time += dt
             s.steps += 1
         return s
 
     # ---- checkpoints ------------------------------------------------------------
-    CHECKPOINT_FIELDS = ("u", "v", "w", "theta", "pi")
+    CHECKPOINT_FIELDS = ("u", "v", "w", "theta", "pi", "tracer")
 
     def checkpoint(self, s: AnelasticState) -> dict:
         """The state's words and clock, with the settings it ran under."""
         import dataclasses
 
         import cupy as cp
-        out = {name: cp.asnumpy(getattr(s, name)) for name in self.CHECKPOINT_FIELDS}
+        out = {name: cp.asnumpy(getattr(s, name)) for name in self.CHECKPOINT_FIELDS
+               if getattr(s, name) is not None}
         out.update(time=np.float64(s.time), steps=np.int64(s.steps),
-                   config=np.asarray(repr(dataclasses.asdict(self.cfg))))
+                   config=np.asarray(repr(dataclasses.asdict(self.cfg))),
+                   solid=np.asarray(self.solid_sha256))
         return out
 
     def restore(self, saved: dict) -> AnelasticState:
@@ -374,8 +444,13 @@ class AnelasticLeaf:
         if str(np.asarray(saved["config"])) != repr(dataclasses.asdict(self.cfg)):
             raise AnelasticRefused("the checkpoint was written under other anelastic "
                                    "settings; a resume continues the run it was written by")
+        if str(np.asarray(saved.get("solid", ""))) != self.solid_sha256:
+            raise AnelasticRefused("the checkpoint was written with other obstacles "
+                                   "(another solid mask)")
         s = self.zeros()
         for name in self.CHECKPOINT_FIELDS:
+            if getattr(s, name) is None:
+                continue
             value = np.asarray(saved[name])
             if value.shape != getattr(s, name).shape or value.dtype != np.float32:
                 raise AnelasticRefused(f"checkpoint field {name!r} is {value.dtype}{value.shape}")
@@ -392,7 +467,11 @@ class AnelasticLeaf:
             return self.restore({k: saved[k] for k in saved.files})
 
     def divergence(self, s: AnelasticState):
-        return self.poisson.divergence(s.u, s.v, s.w)
+        div = self.poisson.divergence(s.u, s.v, s.w)
+        if self.solid is not None:
+            import cupy as cp
+            div = cp.where(self.solid, 0.0, div)
+        return div
 
     def theta_content(self, s: AnelasticState) -> float:
         """sum(rho0 theta' dV) (kg K), float64 on the host."""
