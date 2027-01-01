@@ -2035,7 +2035,11 @@ ECMWF ecRad radiation scheme (oracle)
 The oracle fixtures under tests/data/ecrad_oracle (with tools/ecrad_oracle)
 are output words of ecRad 1.8.0 (github.com/ecmwf-ifs/ecrad, commit
 16cdc967, (C) Copyright 2014- ECMWF, Apache-2.0), its standalone driver
-built and run outside this tree; no ecRad source is copied. ecRad's gas
+built and run outside this tree. woof/core/kernels/ecrad_tripleclouds.cu
+(with woof/core/ecrad.py) transcribes ecRad's Tripleclouds solvers and
+the routines they call (radiation_regions, radiation_overlap,
+radiation_two_stream, radiation_adding_ica_lw, radiation_lw_derivatives,
+radiation_tripleclouds_lw/_sw; (C) ECMWF). ecRad's gas
 optics (ifsrrtm, data/RADRRTM and data/RADSRTM) are a modified RRTMG
 from Atmospheric & Environmental Research, Inc. (AER), 3-clause BSD.
 ecRad's licence and NOTICE are retained in
