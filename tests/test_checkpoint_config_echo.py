@@ -437,6 +437,8 @@ DEFAULT_OFF = frozenset({
     "box_perturbation_box_cells", "box_perturbation_depth",
     "box_perturbation_richardson", "box_perturbation_theta_ref",
     "box_perturbation_intensity",
+    # The IFS gravity-wave drag: absent while off.
+    "ifs_gwd",
     "mfshconv",  # Read only by the active QNSE (PBL=4) package.
     "use_theta_m",
     # Added port controls are absent while their scheme or forcing is off.
