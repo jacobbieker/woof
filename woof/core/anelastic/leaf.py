@@ -64,6 +64,10 @@ class AnelasticConfig:
     #: A constant kinematic viscosity (m2/s) in place of Smagorinsky-Lilly
     #: (the verification cases; 0 = Smagorinsky), diffusivity viscosity / Pr.
     viscosity: float = 0.0
+    #: A constant surface drag coefficient: the lowest layer loses the
+    #: kinematic stress Cd |V| u over its thickness (WRF's isfflx = 0
+    #: tke_drag_coefficient); 0 = a free-slip ground.
+    drag_coefficient: float = 0.0
 
     def __post_init__(self):
         from woof.correct_mode import exact_run
@@ -260,6 +264,18 @@ class AnelasticLeaf:
         if c.surface_heat_flux:
             tth[0] += np.float32(c.surface_heat_flux) * self.rhow[0] / (self.rho[0] * self.dz[0])
 
+    def _drag(self, cp, s, tu, tv):
+        """The constant-Cd surface stress on the lowest layer's u and v."""
+        half = np.float32(0.5)
+        u0, v0 = s.u[0], s.v[0]
+        vu = half * half * (v0 + cp.roll(v0, -1, 0) + cp.roll(v0, 1, 1)
+                            + cp.roll(cp.roll(v0, -1, 0), 1, 1))       # v at the u faces
+        uv = half * half * (u0 + cp.roll(u0, -1, 1) + cp.roll(u0, 1, 0)
+                            + cp.roll(cp.roll(u0, -1, 1), 1, 0))       # u at the v faces
+        scale = np.float32(self.cfg.drag_coefficient) * self.rhow[0] / (self.rho[0] * self.dz[0])
+        tu[0] -= scale * cp.sqrt(u0 * u0 + vu * vu) * u0
+        tv[0] -= scale * cp.sqrt(v0 * v0 + uv * uv) * v0
+
     def _mixing(self, cp, s, tu, tv, tw, tth):
         """Smagorinsky-Lilly, down-gradient, the ground free-slip with the
         prescribed heat flux, no flux through the lid."""
@@ -304,6 +320,8 @@ class AnelasticLeaf:
             tth[0] += np.float32(c.surface_heat_flux) * self.rhow[0] / (self.rho[0] * self.dz[0])
         tu += diffuse(u, half * (km + cp.roll(km, 1, 2)))
         tv += diffuse(v, half * (km + cp.roll(km, 1, 1)))
+        if c.drag_coefficient:
+            self._drag(cp, s, tu, tv)
         # w: horizontal and vertical down-gradient mixing on the levels
         kw = cp.zeros_like(w)
         kw[1:-1] = half * (km[1:] + km[:-1])
