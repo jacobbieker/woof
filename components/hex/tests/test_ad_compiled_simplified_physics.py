@@ -185,8 +185,11 @@ def test_double_precision_source_is_the_same_code():
 
 
 def test_the_noinline_workaround_names_its_breakage():
-    """The two functions NVRTC 12.9 miscompiles inlined stay out of line, each with the sentence that says why."""
+    """The functions NVRTC 12.9 miscompiles inlined stay out of line on CUDA, each with the sentence that says why.
+    The two Thomas solves are inlined on Metal only (#1602), whose compiler gets them wrong out of line."""
     src = SP.SURFACE_BL_SOURCE
-    for fn in ("eval_k_profile_f32", "thomas_fwd_f32", "thomas_adj_f32"):
-        assert re.search(r"__device__ __noinline__ void " + fn + r"\(", src), fn
+    assert re.search(r"__device__ __noinline__ void eval_k_profile_f32\(", src)
+    for fn in ("thomas_fwd_f32", "thomas_adj_f32"):
+        assert re.search(r"#ifdef __WOOF_METAL__\n__device__ __forceinline__\n#else\n__device__ __noinline__\n#endif\n"
+                         r"void " + fn + r"\(", src), fn
     assert "THE BREAKAGE THIS PREVENTS: NVRTC 12.9" in src

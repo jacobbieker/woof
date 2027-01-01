@@ -117,7 +117,7 @@ def test_frozen_source_hashes_and_adapter_contract_are_exact() -> None:
         "src/hexcore/history_writer.py": "df83c7c028ed50bd3cf9ce481dc0759e927c5e4729febcb0c9516f60c1ab2036",
         "src/hexcore/cuda_arwen_helper_scope_v2.py": "0e04c7dcf67228e72a9ad95d3f5a29f69f973a4763f080e19941fd76670049b8",
         "src/hexcore/radiation_source_sets.json": "4fdb41a8102a0c4891771ed476d2eb7cf870e89a66c1a2dd4a92b8cd42dac802",
-        "src/hexcore/data/profiles/engine-helper-sets.v1.json": "4c137d3276316274ea3e42acc5f87d8d76547db0b5ca48e09d1b0890d3fe486a",
+        "src/hexcore/data/profiles/engine-helper-sets.v1.json": "abbbd47dd6455880f735e6e90a16d9393dd3c4e953f9e05cf12bdc8517a12d69",
         "src/hexcore/step_anchors.py": (
             "8c91f50ea56df0eff70589e5423de42f41a371994647d641eff06aa9500807a0"
         ),

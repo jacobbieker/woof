@@ -6,6 +6,13 @@ platform; this test does not need pvlib.  On a platform with a fixture
 (darwin-arm64, linux-x86_64) every output must be the same float64 word
 (max ULP 0; NaN equals NaN).
 
+On x86-64 the words also depend on the CPU: where it has AVX512_SKX, NumPy
+evaluates float64 sin/cos/arccos/exp/log with its SVML loops instead of
+libm.  The linux-x86_64 fixture was written on a CPU without AVX-512; a
+hosted runner with it gave up to 115,200 ULP in apparent_elevation and a
+few ULP elsewhere (CI, 2026-12-30).  Such a CPU checks the linux-x86_64
+fixture with the closeness check below instead.
+
 Why per platform: the words of sin/cos/arccos/exp/... are the platform's
 (libm or NumPy SIMD loops).  Measured, woof on linux-x86_64 against the
 darwin-arm64 pvlib fixture: 5017 of 70388 values differ, by up to ~7e9 ULP
@@ -31,8 +38,19 @@ from woof.solarfarm.system import (DEFAULTS, PVSystem, read_sites, simulate,
 FIXTURE_DIR = Path(__file__).resolve().parent / "data" / "solar_pv"
 PLATFORM_KEY = f"{platform.system()}-{platform.machine()}".lower()
 FIXTURE = FIXTURE_DIR / f"pvlib-0.13.1-{PLATFORM_KEY}.npz"
-EXACT = FIXTURE.exists()
-if not EXACT:
+
+
+def _numpy_svml_loops() -> bool:
+    """True where NumPy dispatches its AVX512_SKX (SVML) float64 loops."""
+    try:
+        from numpy._core._multiarray_umath import __cpu_features__
+    except ImportError:
+        return False
+    return bool(__cpu_features__.get("AVX512_SKX"))
+
+
+EXACT = FIXTURE.exists() and not (PLATFORM_KEY == "linux-x86_64" and _numpy_svml_loops())
+if not FIXTURE.exists():
     FIXTURE = FIXTURE_DIR / "pvlib-0.13.1-darwin-arm64.npz"
 
 

@@ -2942,6 +2942,7 @@ tests/test_var_radar.py
 tests/test_windfarm_fitch_cells_480.py
 tests/test_wrfchem_pnnl_cbmz_parity.py
 tests/test_wrfchem_pnnl_mosaic_cloudchem_parity.py
+tests/test_ifs_spp_ntiedtke.py
 tests/test_wrfchem_pnnl_mosaic_column_parity.py
 tests/test_wrfchem_pnnl_mosaic_driver_parity.py
 tests/test_wrfchem_pnnl_mosaic_mixactivate_parity.py

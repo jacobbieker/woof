@@ -458,6 +458,10 @@ class PreparedEnsembleSession:
         from woof.ensemble.wrfsolar_eps_members import bind_member_inputs
         member_inputs_by_id = {member: bind_member_inputs(prepared, self.member_order.index(member))
                                for member, prepared in member_inputs_by_id.items()}
+        # IFS SPP (woof.ensemble.ifs_spp_members): member m draws ifs_spp_seed + m, as EPS members take nens + m.
+        from woof.ensemble.ifs_spp_members import bind_member_inputs as bind_ifs_spp
+        member_inputs_by_id = {member: bind_ifs_spp(prepared, self.member_order.index(member))
+                               for member, prepared in member_inputs_by_id.items()}
         member_inputs_by_id = {member: self._recorded_member_inputs(member, prepared)
                                for member, prepared in member_inputs_by_id.items()}
         if self.restart_roster is None:
@@ -496,9 +500,11 @@ class PreparedEnsembleSession:
         from woof.ensemble.calibration_admission import random_warnings
         warnings = random_warnings(perturbation=self.request.perturbation,
                                    stochastic=self.request.stochastic)
-        if (not warnings and self.stochastic_provider is not None and any(
+        from woof.ensemble.ifs_spp_members import spp_active as _ifs_spp_active
+        if (not warnings and ((self.stochastic_provider is not None and any(
                 self.stochastic_provider.enabled_for_experiment(prepared.experiment)
-                for prepared in member_inputs_by_id.values())):
+                for prepared in member_inputs_by_id.values()))
+                or any(_ifs_spp_active(prepared.experiment) for prepared in member_inputs_by_id.values()))):
             from woof.ensemble_admission import UNCALIBRATED_SPREAD_WARNING
             warnings = [UNCALIBRATED_SPREAD_WARNING]
         if warnings:

@@ -95,8 +95,10 @@ def test_a_287_checkpoint_is_refused_on_the_physics_driver():
 def test_a_287_checkpoint_of_unchanged_schemes_resumes_under_measured(
         monkeypatch):
     header = _header_of_this_driver("sfire-ideal-4s.json")
+    # The header is a chem run (sfire_smoke): it ran WRF 4.7.1's moist chem
+    # density, which a resume states like the clock and the sun.
     live = _run_config(header["config"], terrain_clock="measured",
-                       solar_generation="wrf_461")
+                       solar_generation="wrf_461", chem_prep_version="wrf_471")
     restart._require_current_algorithm_identities(header, live, "recorded")
     restart._require_config_match(header["config"], live, "recorded")
     # The live identity is the recorded one with THIS build's digest of the

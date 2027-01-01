@@ -586,8 +586,22 @@ def test_the_consumer_accepts_an_exhaustive_wrf_exclusion_partition():
     assert summary["vacuous_species"] == ["QG", "QI", "QR", "QS"]
 
 
+def _hail_table_staged() -> bool:
+    """mp_physics = 38's hail-aware table is staged, or a pinned source names one."""
+    from woof.physics_compat import thompson_hail_table_root
+    from woof.thompson_density_tables import (
+        HAIL_MP38_TABLE_FILE, HAIL_TABLE_SOURCE_ROOT_ENV)
+    return bool(os.environ.get(HAIL_TABLE_SOURCE_ROOT_ENV)) or (
+        Path(thompson_hail_table_root()) / HAIL_MP38_TABLE_FILE).is_file()
+
+
 @pytest.mark.parametrize(
-    "scheme", [8, 10, 11, 13, 38, 40, 50, 51, 52, 53, 55, 56, 95, 96, 97, 900])
+    "scheme", [8, 10, 11, 13, pytest.param(38, marks=pytest.mark.skipif(
+        not _hail_table_staged(),
+        reason="mp_physics = 38 starts only with the hail-aware Thompson table staged (643 MiB, "
+               "`woof fetch-tables --schemes thompson38`); a hosted CPU runner has none, and building "
+               "it from WRF's source needs the network and hours")),
+               40, 50, 51, 52, 53, 55, 56, 95, 96, 97, 900])
 def test_every_scheme_start_passes_its_own_receipt(scheme):
     """The preparation writes this receipt after the whole window is fetched
     and the forecast has run.  mp=40 stopped there (KeyError 'ns'): the

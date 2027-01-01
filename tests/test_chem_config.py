@@ -226,7 +226,7 @@ def test_the_chem_block_is_appended_after_every_older_field():
             "urban_scale_opt", "urban_scale_dx_m",
             "shinhong_bep_rural_drag",
             "obstacle_indoor_temperature", "obstacle_wall_material",
-            "obstacle_roof_material", "ifs_gwd"]
+            "obstacle_roof_material", "ifs_gwd", "ifs_spp", "ifs_spp_seed"]
     assert names[-len(tail):] == tail
     names = names[:-len(tail)]
     # Appended last after the campaign, keyword-only: sea ice's real.exe

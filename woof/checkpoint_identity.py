@@ -108,6 +108,7 @@ CAMPAIGN_IMPLICIT_RUN_KEYS = {
     "ifs_gwd": 0,
     "ifs_spp": "",
     "ifs_spp_seed": 0,
+    "ifs_spp_scale": 1.0,
     # Noah-MP scale-aware ground SCF: the Niu-Yang
     # table default is absent, so every earlier checkpoint resumes and every
     # public document keeps its bytes; opt_scf = 2 binds.

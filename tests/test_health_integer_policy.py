@@ -280,7 +280,10 @@ def _bind_host_arrays(monkeypatch):
     for name, module in list(sys.modules.items()):
         if not name.startswith("woof.") or module is None:
             continue
-        if getattr(module, "cp", None) is not None:
+        # A module whose CuPy import failed (a CPU runner) holds cp = None
+        # (woof.core.state, which then refuses every allocation); it is a
+        # route into CuPy too, so it is bound as well.
+        if getattr(module, "cp", None) is not None or "cp" in vars(module):
             monkeypatch.setattr(module, "cp", np, raising=False)
         if getattr(module, "DTYPE", None) is not None:
             monkeypatch.setattr(module, "DTYPE", np.float32, raising=False)

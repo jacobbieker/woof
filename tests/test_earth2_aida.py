@@ -93,6 +93,9 @@ def test_healda_observations_are_unchanged_by_the_step_rule():
 
 
 def test_metal_is_refused_by_name_before_anything_is_fetched(monkeypatch, tmp_path):
+    # A Mac has a local GPU to open; the hosted CPU legs set the no-local-GPU switch, whose refusal comes first.
+    from woof.local_gpu import NO_LOCAL_GPU_ENV
+    monkeypatch.delenv(NO_LOCAL_GPU_ENV, raising=False)
     monkeypatch.setattr(earth2_run.sys, "platform", "darwin")
     monkeypatch.setattr(earth2_run, "earth2_python", lambda *a: pytest.fail("probed the runtime"))
     monkeypatch.setattr(earth2_run, "wis2_observations", lambda *a: pytest.fail("read WIS2"))

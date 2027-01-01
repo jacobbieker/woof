@@ -1017,3 +1017,4 @@ out; `woof domain` and the physics profiles write values of their own.
 | `ifs_gwd` | 0 | 1 adds the IFS orographic and non-orographic gravity-wave drag after the boundary layer (opt-in; not with `gwd_opt`). |
 | `ifs_spp` | empty | IFS SPP parameters to perturb (so far `HSDT`, with `ifs_gwd`); single forecasts only for now. |
 | `ifs_spp_seed` | 0 | Seed of the `ifs_spp` patterns. |
+| `ifs_spp_scale` | 1 | Multiplies every `ifs_spp` amplitude (1 is the IFS's). |
