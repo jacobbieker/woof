@@ -5989,8 +5989,9 @@ get log-law stress. One fused CUDA/Metal kernel acts on the RK-stage
 momentum tendencies. A street-canyon benchmark gives the H/W = 1 vortex,
 and a cube benchmark gives the wake and horseshoe. Off, or with no
 buildings, nothing launches and runs are bit-identical. Regional grid
-only; a grid split over `[devices] count > 1` refuses it by name (run it
-resident). With `obstacle_heat_opt = 1` (WRF route) the facades and roofs
+only; split grids (`[devices] count > 1`, streamed tiles) run it, each
+window cropping the domain's masks, `obstacle_heat_opt = 2`'s facets
+included. With `obstacle_heat_opt = 1` (WRF route) the facades and roofs
 exchange sensible heat at fixed temperatures through WRF BEP+BEM's
 `flux_wall` and `flux_flat`, word for word against a gfortran oracle. A
 canyon wall heated 10 K gives about 58 W/m2, a closed heat budget, and the
@@ -6009,7 +6010,8 @@ from `woof buildings --hex-mesh`, global or limited-area), with the heat
 too (`--obstacle-heat-opt 1`: a hex canyon wall heated 10 K gives about
 60 W/m2 and a closed budget; the vortex response is in BUILDINGS.md; the suite route refuses a native-file
 restart, the fast dycore, a moving region, `--samehost-devices` and
-`--hosts`), on the Voronoi
+`--hosts`; `--obstacle-heat-opt 2` runs the facet energy balance there, slabs keyed by face),
+on the Voronoi
 edges and w faces: a cube on a test sphere at 15 cells per H reattaches
 at 1.80 H. A real-data check over Manhattan places the model's
 buildings at their footprint heights (r = 0.99 at 25 m). In lower and

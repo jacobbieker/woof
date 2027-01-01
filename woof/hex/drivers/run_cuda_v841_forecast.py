@@ -3902,8 +3902,12 @@ def download_forecast_checkpoint(
     if getattr(driver, "obstacles", None) is not None:
         # woof's obstacle_opt = 1: the settings and the product's sha256, so a restart cannot resume under
         # other obstacles.  The key exists only when obstacles are attached; an off checkpoint is unchanged.
-        from woof.hex.obstacles import checkpoint_identity
+        from woof.hex.obstacles import checkpoint_facets, checkpoint_identity
         payload["obstacles"] = checkpoint_identity(driver)
+        facets = checkpoint_facets(driver)
+        if facets is not None:
+            # obstacle_heat_opt = 2: the facets' temperatures, keyed by face.
+            payload["obstacle_facets"] = facets
     return payload
 
 
@@ -4670,6 +4674,7 @@ def execute_forecast(
         stochastic_restart = checkpoint.get("stochastic")
         obs_nudging_carried = checkpoint.get("obs_nudging")
         obstacles_carried = checkpoint.get("obstacles")
+        obstacle_facets_carried = checkpoint.get("obstacle_facets")
         # the GFS-format stream's running averages, extremes and bucket starts (woof.hex.gfs_history)
         from woof.hex.gfs_history import CHECKPOINT_KEY as _GFS_HISTORY_KEY
         gfs_history_restart = checkpoint.get(_GFS_HISTORY_KEY)
@@ -4681,6 +4686,7 @@ def execute_forecast(
         adaptive_restart = None
         obs_nudging_carried = None
         obstacles_carried = None
+        obstacle_facets_carried = None
         if dfi_leg is not None and dfi_leg.insert is not None:
             # DDFI/TDFI (woof.hex.dfi): the backward leg's state starts the filter leg, the filtered state the forecast.
             from woof.hex.dfi import column_fresh_start
@@ -4764,8 +4770,9 @@ def execute_forecast(
     if cycling is not None and cycling.get("restart_from") is not None:
         # A restart continues the run the checkpoint was written by: same obstacles (or none), same product bytes.
         if obstacles_carried is not None or getattr(stack["driver"], "obstacles", None) is not None:
-            from woof.hex.obstacles import check_restart_identity
+            from woof.hex.obstacles import check_restart_identity, install_facets
             check_restart_identity(stack["driver"], obstacles_carried)
+            install_facets(stack["driver"], obstacle_facets_carried)
     # --wrf-hydro (woof.wrf_hydro_route): the routing on its own LSM grid through the conservative cell <-> grid
     # exchange (woof.hex.wrf_hydro_hex); returns at once unless the launch asked for it.
     from woof.hex.wrf_hydro_hex import attach_host as attach_wrf_hydro

@@ -2580,7 +2580,7 @@ def geography_for_run(config_path: Path, *, footprints: bool = False) -> dict:
         from woof.static.orographic import (GWDO_480_TOPO_DATASET, orographic_paths,
                                              required_static_fields_for)
         drag = tuple(name for name in required_static_fields_for(cfg) if name not in served)
-        if "ELVMAX" in drag:
+        if "ELVMAX" in drag or "IFS_HSTD" in drag:
             required.add(GWDO_480_TOPO_DATASET)
         if drag:
             paths = orographic_paths(drag, selection.root, selection.resolution_tokens)

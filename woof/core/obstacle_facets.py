@@ -146,6 +146,8 @@ class Facets:
     indoor_temperature: float
     receipt: dict = field(default_factory=dict)
     device: dict | None = None
+    #: The facets a split run's window owns (all of a resident domain's).
+    owned: np.ndarray | None = None
     #: The ray geometry (:func:`attach_geometry`): each facet's centre (m,
     #: grid frame, z above ground) and its air cell's column.
     origin: np.ndarray | None = None
@@ -182,9 +184,21 @@ class Facets:
             out[name] = np.ascontiguousarray(value)
         return out
 
-    def install(self, records: dict) -> None:
-        """Take a checkpoint's records, matched face by face on ``key``."""
+    def install(self, records: dict, *, window: bool = False) -> None:
+        """Take a checkpoint's records, matched face by face on ``key``.  A
+        split run's window takes its own faces out of the domain's."""
         key = np.asarray(records["key"], np.int64)
+        if window:
+            at = np.searchsorted(key, self.key)
+            at = np.minimum(at, max(key.size - 1, 0))
+            if key.size == 0 or not np.array_equal(key[at], self.key):
+                raise RuntimeError(
+                    "the checkpoint's obstacle facets lack faces of this "
+                    "window: the buildings, the solid fraction or the grid "
+                    "differ from the run that wrote it")
+            records = {"key": self.key,
+                       **{n: np.asarray(records[n])[at] for n in RECORDS}}
+            key = self.key
         if not np.array_equal(key, self.key):
             raise RuntimeError(
                 "the checkpoint's obstacle facets are not this domain's "
@@ -228,23 +242,37 @@ class Facets:
         return self
 
 
-def build(cells, cfg, shape) -> Facets:
+def build(cells, cfg, shape, window=None) -> Facets:
     """The facets of a heat-cell list (:func:`woof.core.obstacles.build_heat_cells`).
 
     Every surface the list holds becomes a facet.  Its nodes start at the
     cell list's surface temperature (``obstacle_wall_temperature`` on
     facades, ``obstacle_roof_temperature`` on roofs).  ``shape`` is the
-    domain's ``(nz, ny, nx)``: the keys are its global mass-cell indices.
+    array's ``(nz, ny, nx)``.  The keys are the domain's mass-cell indices:
+    a split run's ``window`` (:class:`woof.core.obstacles.ObstacleWindow`)
+    turns its array's cells into the domain's, and ``owned`` marks the
+    facets of its interior.
     """
-    del shape  # the cell indices are already the domain's
     present = cells.ts > 0
+    nslot = int(present.shape[1])      # 5 on the WRF route, maxEdges + 1 on hex
     n_cell, n_slot = np.nonzero(present)
-    key = cells.cell.astype(np.int64)[n_cell] * SLOTS + n_slot
+    flat = cells.cell.astype(np.int64)[n_cell]
+    owned = np.ones(flat.size, bool)
+    if window is not None:
+        _, ny, nx = shape
+        k, rem = np.divmod(flat, ny * nx)
+        j, i = np.divmod(rem, nx)
+        gi = (window.ci0 + i) % window.nx
+        gj = (window.cj0 + j) % window.ny
+        flat = (k * window.ny + gj) * window.nx + gi
+        owned = ((gi >= window.i0) & (gi < window.i1)
+                 & (gj >= window.j0) & (gj < window.j1))
+    key = flat * nslot + n_slot
     order = np.argsort(key, kind="stable")
-    key, n_cell, n_slot = key[order], n_cell[order], n_slot[order]
-    slot_face = np.full((cells.count, SLOTS), -1, np.int32)
+    key, n_cell, n_slot, owned = key[order], n_cell[order], n_slot[order], owned[order]
+    slot_face = np.full((int(cells.cell.size), nslot), -1, np.int32)
     slot_face[n_cell, n_slot] = np.arange(key.size, dtype=np.int32)
-    roof = n_slot == SLOTS - 1
+    roof = n_slot == nslot - 1
     wall_m = material(getattr(cfg, "obstacle_wall_material", ""))
     roof_m = material(getattr(cfg, "obstacle_roof_material", ""))
     prop = lambda name: np.where(roof, getattr(roof_m, name),
@@ -265,13 +293,20 @@ def build(cells, cfg, shape) -> Facets:
                   heat_capacity=prop("heat_capacity"), albedo=prop("albedo"),
                   emissivity=prop("emissivity"), h_in=h_in,
                   indoor_temperature=float(cfg.obstacle_indoor_temperature),
-                  receipt=receipt)
+                  receipt=receipt, owned=owned)
 
 
 def attach_geometry(facets: Facets, cells, cfg, z_w, solid, *,
-                    periodic_x: bool, periodic_y: bool) -> None:
+                    periodic_x: bool, periodic_y: bool, window=None,
+                    domain=None) -> None:
     """Each facet's centre and column, the solid mask and level heights on
-    the device, and the view factors of the sky and the ground."""
+    the device, and the view factors of the sky and the ground.
+
+    A split run's window (``window``, :class:`woof.core.obstacles.
+    ObstacleWindow`) marches its rays over the whole domain: ``domain`` is
+    the domain's ``(level heights, solid mask, periodic_x, periodic_y)`` and
+    each centre is placed in the domain's frame, so every facet's rays are
+    the resident run's."""
     import cupy as cp
     nzp1, ny, nx = z_w.shape
     nz = nzp1 - 1
@@ -282,12 +317,20 @@ def attach_geometry(facets: Facets, cells, cfg, z_w, solid, *,
     j, i = np.divmod(rem, nx)
     dx, dy = float(cfg.dx), float(cfg.dy)
     eps = 1e-3 * min(dx, dy)
-    x = (i + 0.5) * dx
-    y = (j + 0.5) * dy
     z = 0.5 * (z_w[k, j, i] + z_w[k + 1, j, i])
-    x = np.where(n_slot == 0, i * dx + eps, np.where(n_slot == 1, (i + 1) * dx - eps, x))
-    y = np.where(n_slot == 2, j * dy + eps, np.where(n_slot == 3, (j + 1) * dy - eps, y))
     z = np.where(n_slot == 4, z_w[k, j, i] + eps, z)
+    gi, gj = i, j
+    if window is not None:
+        gi = (window.ci0 + i) % window.nx
+        gj = (window.cj0 + j) % window.ny
+        z_w, solid, periodic_x, periodic_y = domain
+        nzp1, ny_d, nx_d = z_w.shape
+    else:
+        ny_d, nx_d = ny, nx
+    x = (gi + 0.5) * dx
+    y = (gj + 0.5) * dy
+    x = np.where(n_slot == 0, gi * dx + eps, np.where(n_slot == 1, (gi + 1) * dx - eps, x))
+    y = np.where(n_slot == 2, gj * dy + eps, np.where(n_slot == 3, (gj + 1) * dy - eps, y))
     origin = np.zeros((facets.count, 3))
     origin[face] = np.stack([x, y, z], axis=-1)
     column = np.zeros(facets.count, np.int64)
@@ -299,9 +342,9 @@ def attach_geometry(facets: Facets, cells, cfg, z_w, solid, *,
     ztop = float(tops.max()) + 1e-3 if solid.any() else 0.0
     dz_min = float(np.diff(z_w, axis=0).min())
     ds = 0.25 * min(dx, dy, dz_min)
-    span = max(nx * dx, ny * dy, ztop)
+    span = max(nx_d * dx, ny_d * dy, ztop)
     facets.rays = dict(
-        nx=nx, ny=ny, nz=nz, dx=dx, dy=dy, ds=ds, ztop=ztop,
+        nx=nx_d, ny=ny_d, nz=nz, dx=dx, dy=dy, ds=ds, ztop=ztop,
         max_steps=int(min(np.ceil(4.0 * span / ds), 200000)),
         periodic_x=bool(periodic_x), periodic_y=bool(periodic_y),
         solid=cp.asarray(np.ascontiguousarray(solid, np.uint8)),
@@ -371,6 +414,22 @@ def sun_vector(declination, hour_angle, latitude_deg, coszen, sina=0.0,
     return v / np.linalg.norm(v)
 
 
+def sun_vectors(declination, hour_angle, latitude_deg, coszen, sina,
+                cosa) -> np.ndarray:
+    """:func:`sun_vector` per column: ``(ncolumn, 3)``, each column's own
+    hour angle, latitude, COSZEN and map rotation (float64)."""
+    lat = np.deg2rad(np.asarray(latitude_deg, np.float64))
+    h = np.asarray(hour_angle, np.float64)
+    east = -np.cos(declination) * np.sin(h)
+    north = (np.cos(lat) * np.sin(declination)
+             - np.sin(lat) * np.cos(declination) * np.cos(h))
+    sina = np.asarray(sina, np.float64)
+    cosa = np.asarray(cosa, np.float64)
+    v = np.stack([east * cosa + north * sina, north * cosa - east * sina,
+                  np.asarray(coszen, np.float64)], axis=-1)
+    return v / np.linalg.norm(v, axis=-1, keepdims=True)
+
+
 def update_sun(state, cfg, facets: Facets) -> None:
     """The facets' absorbed shortwave, once per radiation period (or once
     for a prescribed sun): the beam on each lit facet (a ray towards the sun
@@ -385,7 +444,7 @@ def update_sun(state, cfg, facets: Facets) -> None:
         ny, nx = state.p.shape[1:]
         full = lambda v: cp.full(ny * nx, float(v), cp.float32)
         vector = np.asarray(sun["direction"], np.float64)
-        vector = vector / np.linalg.norm(vector)
+        vector = np.broadcast_to(vector / np.linalg.norm(vector), (ny * nx, 3))
         dir_h, dif = full(sun["direct_horizontal"]), full(sun["diffuse"])
         alb_g = full(sun.get("ground_albedo", 0.0))
         facets.sun_period = "override"
@@ -405,16 +464,14 @@ def update_sun(state, cfg, facets: Facets) -> None:
         period = float(call)
         if period == facets.sun_period:
             return
-        start, lat, lon, centre = geography
+        start, lat, lon = geography
         from woof.core.urban_driver import solar_geometry
-        solar = solar_geometry(start, period, lat[centre:centre + 1],
-                               lon[centre:centre + 1], radt_seconds=radt,
+        solar = solar_geometry(start, period, lat, lon, radt_seconds=radt,
                                generation=getattr(cfg, "solar_generation", "wrf_480"))
-        sina = float(cp.asnumpy(state.sina).ravel()[centre])
-        cosa = float(cp.asnumpy(state.cosa).ravel()[centre])
-        vector = sun_vector(solar.declin, float(np.ravel(solar.hrang)[0]),
-                            lat[centre], float(np.ravel(solar.coszen)[0]),
-                            sina, cosa)
+        vector = sun_vectors(solar.declin, np.ravel(solar.hrang), lat,
+                             np.ravel(solar.coszen),
+                             cp.asnumpy(state.sina).ravel(),
+                             cp.asnumpy(state.cosa).ravel())
         f = driver.fields
         if "swddir" not in f or "swddif" not in f:
             raise RuntimeError(
@@ -433,13 +490,11 @@ def update_sun(state, cfg, facets: Facets) -> None:
                 f"SWDDIF) for ra_sw_physics = {driver.ra_sw_physics}")
         facets.sun_period = period
     n = facets.count
-    if vector[2] <= 0.0:
-        dir_h = cp.zeros_like(dir_h)
     lit = cp.zeros(n, cp.uint8)
+    sun_columns = cp.asarray(np.ascontiguousarray(vector, np.float32))
     _module().get_function("obstacle_facet_sun")(
         ((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,), (
-            np.int32(n), *_ray_args(facets), np.float32(vector[0]),
-            np.float32(vector[1]), np.float32(vector[2]), d["origin"],
+            np.int32(n), *_ray_args(facets), sun_columns, d["origin"],
             d["slot"], d["column"], d["albedo"], d["f_sky"], d["f_ground"],
             dir_h, dif, alb_g, facets.rays["solid"], facets.rays["zw"],
             d["q_sw"], lit))
@@ -480,28 +535,148 @@ def update_longwave(state, facets: Facets) -> bool:
     return True
 
 
-def attach(state, cfg, cells, *, z_w=None, solid=None, periodic=(True, True)) -> Facets | None:
+def attach(state, cfg, cells, *, z_w=None, solid=None, periodic=(True, True),
+           window=None, domain=None) -> Facets | None:
     """Build ``state._obstacle_facets`` from the heat cells; a resumed
     domain installs the records its checkpoint carried."""
     if cells is None or not cells.count:
         restored = getattr(state, "_obstacle_facets_restored", None)
-        if restored is not None and np.asarray(restored["key"]).size:
+        if (window is None and restored is not None
+                and np.asarray(restored["key"]).size):
             raise RuntimeError(
                 "the checkpoint carries obstacle facets, but this domain has "
                 "none: the buildings, the solid fraction or the grid differ "
                 "from the run that wrote it")
         state._obstacle_facets = None
         return None
-    facets = build(cells, cfg, state.p.shape)
+    facets = build(cells, cfg, state.p.shape, window)
+    facets.window = window
     restored = getattr(state, "_obstacle_facets_restored", None)
     if restored is not None:
-        facets.install(restored)
-        state._obstacle_facets_restored = None
+        facets.install(restored, window=window is not None)
+        if window is None:
+            state._obstacle_facets_restored = None
     state._obstacle_facets = facets.upload()
     if z_w is not None:
         attach_geometry(facets, cells, cfg, z_w, solid,
-                        periodic_x=periodic[0], periodic_y=periodic[1])
+                        periodic_x=periodic[0], periodic_y=periodic[1],
+                        window=window, domain=domain)
     return facets
+
+
+# ---- split grids (multi-card and streamed) --------------------------------
+
+def domain_heights(geography, state, spec) -> np.ndarray:
+    """The domain's ``(nz + 1, ny, nx)`` base-state level heights above
+    ground (m, float64), for a split run's windows (their rays cross the
+    whole domain): ``setup/phb`` and ``setup/ht`` of the domain's gatherable
+    geography, the window's own 1-D ``phb`` where the geography carries none
+    (terrain_opt = 0, where every column has it)."""
+    import cupy as cp
+    from woof.core import constants as c
+    if geography is None:
+        raise RuntimeError(
+            "obstacle_heat_opt = 2 on a split grid needs the domain geography "
+            "(configure_window(..., geography=)) for the facets' rays")
+    arrays = getattr(geography, "arrays", geography)
+    host = lambda a: np.asarray(a.get() if hasattr(a, "get") else a, np.float64)
+    ht = host(arrays["setup/ht"])
+    ny, nx = int(spec.ny), int(spec.nx)
+    ht = ht.reshape(ny, nx)
+    if "setup/phb" in arrays:
+        phb = host(arrays["setup/phb"]).reshape(-1, ny, nx)
+    else:
+        phb = np.asarray(cp.asnumpy(state.phb), np.float64)
+        if phb.ndim != 1:
+            raise RuntimeError("obstacle_heat_opt = 2: the domain geography "
+                               "carries no setup/phb for a 3-D base state")
+        phb = np.broadcast_to(phb[:, None, None], (phb.size, ny, nx))
+    return phb / c.G - ht[None]
+
+
+def _window_facets(tiles):
+    """Every Facets a split run's tile states hold (current and kept
+    windows)."""
+    seen = []
+    for tile in tiles:
+        candidates = [getattr(tile, "_obstacle_facets", None)]
+        from woof.core.obstacles import _ATTACHED
+        index = _ATTACHED.index("_obstacle_facets")
+        for held in (getattr(tile, "_obstacle_windows", None) or {}).values():
+            candidates.append(held[index])
+        for facets in candidates:
+            if facets and all(facets is not s for s in seen):
+                seen.append(facets)
+    return seen
+
+
+def domain_count(cfg, heights) -> int:
+    """The domain's facet count (the checkpoint records' length), from the
+    buildings product and the domain's level heights."""
+    from pathlib import Path
+
+    from woof.core.obstacles import _boundary_ring, build_heat_cells
+    from woof.static.buildings import read_product
+    morph = read_product(Path(cfg.obstacle_file))
+    periodic_x = not (cfg.open_x or cfg.specified or cfg.nested)
+    periodic_y = not (cfg.open_y or cfg.specified or cfg.nested)
+    cells = build_heat_cells(morph, heights, cfg, periodic_x=periodic_x,
+                             periodic_y=periodic_y, ring=_boundary_ring(cfg))
+    return int((cells.ts > 0).sum())
+
+
+def split_slots(tiles, cfg) -> dict:
+    """``{member: (shape, dtype)}`` of the facet records a split run
+    restores (its restart-only members)."""
+    if int(getattr(cfg, "obstacle_heat_opt", 0) or 0) != 2:
+        return {}
+    heights = next((getattr(t, "_obstacle_domain_heights", None) for t in tiles
+                    if getattr(t, "_obstacle_domain_heights", None) is not None), None)
+    if heights is None:
+        return {}
+    n = domain_count(cfg, heights)
+    return {NAMESPACE + "key": ((n,), np.dtype(np.int64)),
+            **{NAMESPACE + name: ((n, NODES), np.dtype(np.float32))
+               for name in RECORDS}}
+
+
+def split_members(tiles, cfg) -> dict:
+    """The domain's facet records gathered from a split run's windows: each
+    window's owned facets (a halo facet steps beside its owner and is never
+    written), sorted by key -- the resident run's records."""
+    if int(getattr(cfg, "obstacle_heat_opt", 0) or 0) != 2:
+        return {}
+    parts = []
+    for facets in _window_facets(tiles):
+        records = facets.records()
+        owned = facets.owned
+        parts.append({name: value[owned] for name, value in records.items()})
+    if not parts:
+        return {}
+    records = gather(parts)
+    return {NAMESPACE + name: value for name, value in records.items()}
+
+
+def split_install(tiles, stored) -> None:
+    """Give every window of a split run its faces of a checkpoint's
+    records: the windows attached now and every window still to attach."""
+    keys = [k for k in stored if k.startswith(NAMESPACE)]
+    if not keys:
+        return
+    records = {k[len(NAMESPACE):]: np.asarray(stored[k]) for k in keys}
+    for tile in tiles:
+        tile._obstacle_facets_restored = records
+    for facets in _window_facets(tiles):
+        facets.install(records, window=True)
+
+
+def split_header(members) -> dict | None:
+    """The checkpoint header's facet entry for gathered records."""
+    key = members.get(NAMESPACE + "key")
+    if key is None:
+        return None
+    return {"schema": 1, "nodes": NODES, "slots": SLOTS,
+            "records": list(RECORDS), "count": int(np.asarray(key).size)}
 
 
 @cuda_cache(maxsize=None)

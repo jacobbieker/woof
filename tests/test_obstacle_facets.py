@@ -287,3 +287,30 @@ def test_longwave_equilibrium_and_view_factors(numerics):
 @pytest.mark.parametrize("numerics", ["fast", "strict"])
 def test_canyon_under_sun_and_sky_closes(numerics):
     _child("_canyon_radiation", numerics, "RADCANYON")
+
+
+def test_window_facets_carry_the_domains_keys():
+    """A window's facets are the domain's, keyed alike; its owned ones are
+    those of its interior."""
+    from woof.core import obstacle_facets as of
+    from woof.core.obstacles import ObstacleWindow, build_heat_cells, window_morphology
+    from woof.static.buildings import CartesianGrid, aggregate, block_raster
+
+    cfg = _les(**dict(_FACETS, nx=24, ny=8))
+    morph = aggregate([block_raster(24, 8, 2.0, 2.0, [(10.0, 16.0, 2.0, 6.0, 6.0),
+                                                       (30.0, 40.0, 0.0, 16.0, 4.0)])],
+                      CartesianGrid(24, 8, 2.0, 2.0))
+    z_w = np.broadcast_to(np.linspace(0.0, cfg.ztop, cfg.nz + 1)[:, None, None],
+                          (cfg.nz + 1, 8, 24))
+    cells = build_heat_cells(morph, z_w, cfg, periodic_x=True, periodic_y=True)
+    whole = of.build(cells, cfg, (cfg.nz, 8, 24))
+    window = ObstacleWindow(0, 9, 8, 12, 8, 24, i0=12, i1=18, j0=0, j1=8)
+    wz = z_w[:, :, 9:21]
+    wcells = build_heat_cells(window_morphology(morph, window), wz, cfg,
+                              periodic_x=False, periodic_y=True)
+    part = of.build(wcells, cfg, (cfg.nz, 8, 12), window)
+    assert np.isin(part.key, whole.key).all()
+    owned_cols = (part.key // of.SLOTS) % 24
+    assert np.array_equal(part.owned, (owned_cols >= 12) & (owned_cols < 18))
+    inside = ((whole.key // of.SLOTS) % 24 >= 12) & ((whole.key // of.SLOTS) % 24 < 18)
+    assert np.array_equal(np.sort(part.key[part.owned]), whole.key[inside])

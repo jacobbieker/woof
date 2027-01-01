@@ -344,6 +344,14 @@ class RankedRun(multigpu.MultiGPUDomain):
         # stay whole in ``all_specs`` and ``global_seams``.  Without hosts
         # the two numberings are the same and nothing below changes.
         self.hosts = getattr(options, "hosts", None) or None
+        if self.hosts and int(getattr(cfg, "obstacle_heat_opt", 0) or 0) == 2:
+            # A checkpoint gathers the facet records from this process's
+            # windows only (woof.core.obstacle_facets.split_members).
+            raise RankedRunError(
+                "obstacle_heat_opt = 2 runs on one host's cards ([devices] "
+                "without hosts): its facet records are gathered per process, "
+                "and a checkpoint of a multi-host run would carry only this "
+                "host's faces. Leave [devices] hosts out for this domain.")
         self.global_count = len(self.devices)
         self.global_ranks = list(range(self.global_count))
         self._crosshost = None
@@ -557,7 +565,8 @@ class RankedRun(multigpu.MultiGPUDomain):
                         from tilestream.sfire import configure_tile
                         configure_tile(tile, self.specs[rank])
                         from woof.core.obstacles import configure_window
-                        configure_window(tile, self.specs[rank], cfg)
+                        configure_window(tile, self.specs[rank], cfg,
+                                         geography=geography)
                         physics.set_carrier_scalars(tile, self._clock)
                     compute.synchronize()
                     t_gather = time.perf_counter() - t_gather
@@ -984,12 +993,16 @@ class RankedRun(multigpu.MultiGPUDomain):
         (the checkpoint may publish after later steps).  A tree whose ozone
         owner is a swept device carrier already has the member in the store.
         """
+        from woof.core import obstacle_facets
+        # Settle the windows' steps before their facets are read.
+        self.sync_compute()
+        _facets = obstacle_facets.split_members(self.tiles, self.cfg)
         import cupy as cp
         import numpy as np
         from woof.io import restart
         key = "radiation/o33d_grid"
         if key in self._home:
-            return {}
+            return dict(_facets)
         # Read on the slab's own card and stream: a field just restored waits in
         # host memory and is uploaded here, and an upload on the default stream
         # can still be running when the compute stream copies it out.
@@ -999,7 +1012,7 @@ class RankedRun(multigpu.MultiGPUDomain):
                 held.append(None if getattr(tile, "physics", None) is None
                             else restart.radiation_o33d_carrier(tile.physics))
         if all(field is None for field in held):
-            return {}
+            return dict(_facets)
         if any(field is None for field in held):
             raise RankedRunError(
                 "only some slabs retain a legacy RRTMG ozone grid; a checkpoint "
@@ -1017,7 +1030,7 @@ class RankedRun(multigpu.MultiGPUDomain):
         self.sync_compute()
         if self.hosts:
             self._share_store(f"restart-only-{self._generation}", plans, [{key: out}])
-        return {key: out}
+        return {key: out, **_facets}
 
     def restart_only_slots(self):
         """``{key: (shape, dtype)}`` of the restart-only members this run
@@ -1025,18 +1038,20 @@ class RankedRun(multigpu.MultiGPUDomain):
         one and the store does not carry it.  Validation refuses a file member
         that is not named here, or not of this shape, before the store is
         written."""
+        from woof.core import obstacle_facets
+        _facets = obstacle_facets.split_slots(self.tiles, self.cfg)
         import numpy as np
         from woof.core.radiation_composition import legacy_radiation_adapter
         key = "radiation/o33d_grid"
         if key in self._home:
-            return {}
+            return dict(_facets)
         drivers = [getattr(tile, "physics", None) for tile in self.tiles]
         if not drivers or any(
                 driver is None or getattr(driver, "o3rad", None) is not None
                 or legacy_radiation_adapter(getattr(driver, "radiation_callable", None)) is None
                 for driver in drivers):
-            return {}
-        return {key: ((self.nz, self.ny, self.nx), np.dtype(np.float32))}
+            return dict(_facets)
+        return {key: ((self.nz, self.ny, self.nx), np.dtype(np.float32)), **_facets}
 
     def install_restart_only_members(self, stored):
         """Give every slab its window of a checkpoint's restart-only members.
@@ -1051,6 +1066,10 @@ class RankedRun(multigpu.MultiGPUDomain):
         every slab keeps a legacy RRTMG adapter and the field has the
         domain's shape.
         """
+        # obstacle_heat_opt = 2's facet records, by face, to every window
+        # (woof.core.obstacle_facets.split_install).
+        from woof.core import obstacle_facets
+        obstacle_facets.split_install(self.tiles, stored)
         import cupy as cp
         import numpy as np
         key = "radiation/o33d_grid"
@@ -1726,7 +1745,8 @@ class RankedRun(multigpu.MultiGPUDomain):
                 from tilestream.sfire import configure_tile
                 configure_tile(self.tiles[rank], self.specs[rank])
                 from woof.core.obstacles import configure_window
-                configure_window(self.tiles[rank], self.specs[rank], self.cfg)
+                configure_window(self.tiles[rank], self.specs[rank], self.cfg,
+                                 geography=self._window_geography)
                 stream = self.compute_streams[rank]
                 start = _RankStepTiming.mark(stream) if self._step_timings is not None else None
                 gather.gather_tile(self._home, self.tiles[rank], self.specs[rank],
