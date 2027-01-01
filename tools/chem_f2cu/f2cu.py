@@ -501,6 +501,18 @@ class Scope:
             return True
         if re.match(r"^format\s*\(", low):
             return True
+        m = re.match(r"^dimension\s+(\w.*)$", stmt, re.I)
+        if m:  # a DIMENSION statement: the named variables' shapes (their types come from their own lines)
+            for item in split_top(m.group(1)):
+                m2 = re.match(r"^\s*(\w+)\s*\((.*)\)\s*$", item)
+                if not m2:
+                    raise SyntaxError(f"DIMENSION item {item!r} in {stmt!r}")
+                name = m2.group(1).lower()
+                v = self.vars.get(name)
+                if v is None:
+                    v = self.vars[name] = Var(name, "float" if name[0] not in "ijklmn" else "int")
+                v.dims = parse_dims(m2.group(2))
+            return True
         m = re.match(r"^parameter\s*\((.*)\)\s*$", stmt, re.I)
         if m:
             for item in split_top(m.group(1)):
@@ -1120,6 +1132,12 @@ class Translator:
         self._flags: list = []
         self._seen_labels: set = set()
         self._loop_labels: list = []
+        #: routines whose GO TOs are emitted as C gotos (labels as C labels, a computed GO TO as a switch of
+        #: gotos) rather than restructured: for goto-heavy sources (netlib's DVODE); woof's Metal translator
+        #: makes them structured again (woof.backend.translate eliminate_gotos)
+        self.raw_goto: set = set()
+        self._raw = False
+        self._targets: set = set()
         #: routines whose CALL only prints (no effect on any variable): emitted as a comment
         self.ignored_calls: set = set()
         #: every local variable starts at zero, as gfortran's -finit-local-zero makes it (for sources that read
@@ -1561,6 +1579,17 @@ class Translator:
             self._restore = "mod.ws_d = f2cu_wsd0; mod.ws_i = f2cu_wsi0; " + (
                 "mod.ws_f = f2cu_wsf0; " if floats else "")
         self._pending, self._flags, self._seen_labels = [], [], set()
+        self._raw = r.name in self.raw_goto
+        self._targets = set()
+        if self._raw:
+            for _n, _label, stmt in r.body:
+                low = re.sub(r"^if\s*\(.*\)\s*(?=go\s*to)", "", stmt.lower().strip())
+                m = re.match(r"^go\s*to\s+(\d+)$", low)
+                if m:
+                    self._targets.add(int(m.group(1)))
+                m = re.match(r"^go\s*to\s*\(([\d\s,]+)\)", low)
+                if m:
+                    self._targets |= {int(x) for x in m.group(1).split(",")}
         body = self._block(em, r, r.body, 1)
         if self._pending:
             raise NotImplementedError(f"{r.name}: GO TO {self._pending} never reaches its label")
@@ -1602,6 +1631,13 @@ class Translator:
         while i < len(stmts):
             n, label, stmt = stmts[i]
             low = stmt.lower().strip()
+            if self._raw:
+                if label is not None and label in self._targets:
+                    out.append(f"{ind}f2cu_L{label}:; // {n}: label {label}")
+                consumed, code = self._statement(em, r, stmts, i, depth)
+                out += code
+                i += consumed
+                continue
             if label is not None:
                 tail = self._find_goto(stmts, i, label)
                 if tail is not None and not re.match(r"^continue$", low) or tail is not None:
@@ -1811,7 +1847,18 @@ class Translator:
             return 1, [f"{ind}{self._restore}return{' f2cu_result' if r.kind else ''}; // {n}"]
         if re.match(r"^(print|write)\b", low) or re.match(r"^format\s*\(", low):
             return 1, [f"{ind}// {n}: {low.split()[0]} omitted"]
+        m = re.match(r"^go\s*to\s*\(([\d\s,]+)\)\s*,?\s*(.+)$", low)
+        if m and self._raw:
+            # computed GO TO: a switch of gotos (an index outside the list falls through)
+            sel = em.emit(parse_expr(m.group(2)))[0]
+            cases = [f"{ind}switch ({sel}) {{ // {n}: computed GO TO"]
+            for k, lab in enumerate(m.group(1).split(","), start=1):
+                cases.append(f"{ind}case {k}: goto f2cu_L{int(lab)};")
+            cases.append(f"{ind}default: break;")
+            return 1, cases + [f"{ind}}}"]
         m = re.match(r"^go\s*to\s+(\d+)$", low)
+        if m and self._raw and not (self._do_labels and self._do_labels[-1] == int(m.group(1))):
+            return 1, [f"{ind}goto f2cu_L{int(m.group(1))}; // {n}: GO TO {m.group(1)}"]
         if m and self._do_labels and self._do_labels[-1] == int(m.group(1)):
             return 1, [f"{ind}continue; // {n}: GO TO {m.group(1)}, the DO's terminal"]
         if m and int(m.group(1)) not in self._seen_labels:
