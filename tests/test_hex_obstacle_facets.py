@@ -173,7 +173,7 @@ def test_facet_records_round_trip_by_key():
 @pytest.mark.parametrize(*_numerics_child.MODES)
 def test_facets_hold_under_each_numerics(numerics, exact):
     _cp()
-    if exact:
+    if exact == "1":
         pytest.skip("exact mode refuses obstacle_heat_opt = 2")
     _numerics_child.run(__file__, ["test_the_air_gains_what_the_facets_give_up",
                                    "test_facet_records_round_trip_by_key"], numerics, exact)
