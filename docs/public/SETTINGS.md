@@ -996,9 +996,6 @@ out; `woof domain` and the physics profiles write values of their own.
 | `eclipse_dims_every_shortwave` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `kf_convective_snow_ratio` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `obstacle_diffusion_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
-| `obstacle_indoor_temperature` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
-| `obstacle_wall_material` | "" | [CONFIGURATION.md](CONFIGURATION.md) |
-| `obstacle_roof_material` | "" | [CONFIGURATION.md](CONFIGURATION.md) |
 | `nest_loglaw_fill` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `nest_loglaw_z0` | 0.1 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `box_perturbation` | "off" | [CONFIGURATION.md](CONFIGURATION.md) |
@@ -1014,4 +1011,7 @@ out; `woof domain` and the physics profiles write values of their own.
 | `urban_scale_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `urban_scale_dx_m` | 500 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `shinhong_bep_rural_drag` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_indoor_temperature` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_wall_material` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_roof_material` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
 | `ifs_gwd` | 0 | 1 adds the IFS orographic and non-orographic gravity-wave drag after the boundary layer (opt-in; not with `gwd_opt`). |
