@@ -4661,6 +4661,19 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
     frames=MappingProxyType({"ecrad_tripleclouds": 0}),
 ),)
 
+# ecRad McICA solvers (ecrad_mcica), the unit's own composed module (woof.core.ecrad.mcica_kernel_source) on an
+# RTX 3070 Laptop GPU, sm_86 NVRTC 13.4.92, 2027-01-01: 2,432 B (ecrad_mcica_generator, the random stream's
+# state; every other entry 0 B).
+KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
+    replace(row, complete=False) if "ecrad_mcica" not in row.frames else row
+    for row in KERNEL_LOCAL_FRAME_RECORDINGS)
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="rtx-3070-laptop-aero", device="NVIDIA GeForce RTX 3070 Laptop GPU",
+    compute_capability="86", nvrtc_build="13.4.92", platform_family="linux",
+    measured="2027-01-01", complete=False,
+    frames=MappingProxyType({"ecrad_mcica": 2432}),
+),)
+
 # MADE/SORGAM (chem_sorgam), production loader on the RTX A6000 workstation,
 # sm_86 NVRTC 13.4.92, 2026-11-08, both GPUWM_WRF_EXACT modes: 672 B (the
 # widest of chem_sorgam, chem_sorgam_drydep, chem_sorgam_sum_pm and chem_sorgam_ic).
