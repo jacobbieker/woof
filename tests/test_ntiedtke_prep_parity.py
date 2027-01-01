@@ -627,6 +627,7 @@ def cuda_cutypen(fixture, slice3):
     stages.launch("ntiedtke_cutypen", (
         d["pqen"], d["ptenh"], d["pqenh"], d["pgeoh"], d["paph"],
         d["pgeo"], d["pqsen"], d["pap"], d["pten"], d_hfx, d_qfx,
+        cp.ones(ncol, dtype=np.float32),  # IFS SPP ENTRORG: unperturbed
         d["cutu"], d["cuqu"], d["culu"], d_culab, d_scr, d_scri,
         outs["ldcum"], outs["ktype"], outs["cubot"], outs["cutop"],
         outs["kdpl"], d_wbase,
@@ -1300,7 +1301,7 @@ def cuda_closure(closure):
     stages.launch("ntiedtke_closure", (
         d_ldcum, ivec("ktype"), ivec("kcbot"), ivec("kctop"), ivec("kdpl"),
         d_lodd, ivec("lndj"), fvec("wup"), fvec("zmfub"), fvec("zdhpbl"),
-        fvec("scale_fac"), fvec("scale_fac2"),
+        fvec("scale_fac"), fvec("scale_fac2"), cp.ones(ncol, dtype=np.float32),  # IFS SPP RTAU: unperturbed
         lev["pgeoh"], lev["paph"], lev["pap"], lev["pgeo"], lev["pten"],
         lev["pqen"], lev["ptenh"], lev["pqenh"], lev["ptu"], lev["pqu"],
         lev["plu"], lev["pmfu"], lev["ptd"], lev["pqd"], lev["ptte"],

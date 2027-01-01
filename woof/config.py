@@ -13305,6 +13305,9 @@ def validate_ifs_gwd_config(cfg) -> None:
             names = _ifs_spp.labels(spp)
         except ValueError as error:
             raise ConfigurationRefused(str(error)) from None
+        if set(names) & {"ENTRORG", "RPRCON", "RTAU"} and int(getattr(cfg, "cu_physics", 0) or 0) != 16:
+            raise ConfigurationRefused("ifs_spp's ENTRORG, RPRCON and RTAU perturb New Tiedtke's IFS parameters, "
+                                       f"which run only with cu_physics = 16; got cu_physics = {cfg.cu_physics}")
         if "HSDT" in names and not value:
             raise ConfigurationRefused("ifs_spp = 'HSDT' perturbs the IFS orographic drag's subgrid standard "
                                        "deviation, which runs only with ifs_gwd = 1")

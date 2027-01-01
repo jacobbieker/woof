@@ -100,8 +100,12 @@ def factor(label: str, pattern, *, magnitude: int = 0, xp=np):
 
 
 #: WOOF consumers of the table so far (``RunConfig.ifs_spp``, comma-separated labels): HSDT on the IFS
-#: orographic drag (ifs_gwd = 1, woof.core.ifs_gwd_route).
-CONSUMERS = ("HSDT",)
+#: orographic drag (ifs_gwd = 1, woof.core.ifs_gwd_route); ENTRORG, RPRCON and RTAU on New Tiedtke
+#: (cu_physics = 16, the IFS-derived scheme: its organized entrainment 1.75e-3 in the test parcel and the ascent,
+#: its conversion coefficient 1.4e-3 and its CAPE adjustment time, the IFS's own parameters).
+CONSUMERS = ("HSDT", "ENTRORG", "RPRCON", "RTAU")
+#: The New Tiedtke consumers and the kernel factor array each fills (woof.core.ntiedtke NT_SPP_FACTORS).
+NTIEDTKE = {"ENTRORG": "spp_entrorg", "RPRCON": "spp_rprcon", "RTAU": "spp_rtau"}
 #: The pattern is clipped at this many standard deviations (WOOF's spectral generator clips; the IFS's does not
 #: say so in the definition): a factor of exp(3 * 0.52) at most for HSDT.
 CUTOFF_SIGMA = 3.0
@@ -159,3 +163,25 @@ class IfsSppPattern:
             field = pat.advance(self.step + 1)
         self.step += 1
         return field
+
+
+class IfsSppFactors:
+    """A run's New Tiedtke factors: one pattern per label, advanced once per cumulus call, land magnitudes
+    (these labels have one).  ``factors(shape)`` returns {kernel array name: float32 (ny, nx)}."""
+
+    def __init__(self, labels, *, dx: float, dt: float, seed: int):
+        self.labels = tuple(name for name in labels if name in NTIEDTKE)
+        self.dx, self.dt, self.seed = float(dx), float(dt), int(seed)
+        self.patterns = {}
+
+    def factors(self, shape):
+        import cupy as cp
+        out = {}
+        for name in self.labels:
+            pattern = self.patterns.get(name)
+            if pattern is None:
+                pattern = self.patterns[name] = IfsSppPattern(name, tuple(shape), dx=self.dx, dy=self.dx,
+                                                              dt=self.dt, seed=self.seed)
+            psi = pattern.advance()
+            out[NTIEDTKE[name]] = cp.ascontiguousarray(factor(name, psi, xp=cp).astype(cp.float32))
+        return out

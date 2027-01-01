@@ -2625,6 +2625,8 @@ class PhysicsDriver:
         self.terrain_drag = None
         #: ifs_gwd = 1 (woof.core.ifs_gwd_route): None otherwise.
         self.ifs_gwd = None
+        #: ifs_spp's New Tiedtke labels (woof.ensemble.ifs_spp.IfsSppFactors): None otherwise.
+        self.ifs_spp_cumulus = None
         # WRF v4.8.0 kim_tofd: the VAR plane SFCLAYREV's form drag reads;
         # initialize_physics attaches it (restart: rebuilt from the statics).
         self.sfclay_varf = None
@@ -11213,6 +11215,14 @@ def initialize_physics(
     if int(getattr(cfg, "topo_wind", 0) or 0)             or int(getattr(cfg, "gwd_opt", 0) or 0):
         driver.terrain_drag = _attach_terrain_drag(
             state, cfg, f, terrain_drag_static)
+    # ifs_spp's New Tiedtke labels: per-call factors the adapter hands its kernels (woof.core.ntiedtke).
+    if int(getattr(cfg, "cu_physics", 0) or 0) == 16 and str(getattr(cfg, "ifs_spp", "") or ""):
+        from woof.ensemble import ifs_spp as _ifs_spp
+        _labels = _ifs_spp.labels(cfg.ifs_spp)
+        if set(_labels) & set(_ifs_spp.NTIEDTKE):
+            driver.ifs_spp_cumulus = _ifs_spp.IfsSppFactors(
+                _labels, dx=float(cfg.dx), dt=float(getattr(driver, "cudt_seconds", cfg.dt) or cfg.dt),
+                seed=int(getattr(cfg, "ifs_spp_seed", 0)))
     # ifs_gwd = 1 (woof.core.ifs_gwd_route): the IFS gravity-wave drag's statics on the device once.
     if int(getattr(cfg, "ifs_gwd", 0) or 0):
         from woof.core.ifs_gwd_route import build_ifs_gwd

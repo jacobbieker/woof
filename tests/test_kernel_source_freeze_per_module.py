@@ -596,8 +596,12 @@ BASELINE_PINNED: dict[str, str] = {
     # instead of the model dt.  Bitwise against WRF v4.6.1 (zcbase declared
     # real) on 1.1 M real columns; pinned by tests/test_ntiedtke_column_oracle.py.
     # Previously 17fe4aac03ed6b51.
+    # RE-PINNED 2027-01-01 by IFS SPP on New Tiedtke (woof.ensemble.ifs_spp): cutypen, the closure and cuascn
+    # take per-column ENTRORG, RTAU and RPRCON factors, each multiplying its constant; unperturbed the factor is an
+    # exact 1.0f, so no word moves (tests/test_ifs_spp_ntiedtke.py: all-ones factors equal the plain run on every
+    # field; the column parity tests pass ones).  Previously 5cc5944d841ec39a.
     "ntiedtke":
-        "5cc5944d841ec39a0869bbe340488fe0d2995e86e56864ba6437d0f0d1b6f20b",
+        "9daf204c5298c069c42719fb7a646ea94f003285810eceebd75a5e0845610984",
     # c1563f187 fix(release-scan): the gate reads by content, and sees an escaped path
     # RE-PINNED by the speed lane's category-parallel sedimentation (no
     # reading moves): five thread rows per column block run rain, ice, snow,
