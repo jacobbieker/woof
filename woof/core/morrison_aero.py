@@ -101,12 +101,14 @@ def _device_constants(morr_rimed_ice: int, activation_temperature: str):
     return cp.asarray(constant_words(morr_rimed_ice, activation_temperature).view(np.float32))
 
 
-def _kernel(func: str, nz: int, activation_temperature: str, positive_sedimentation=False, vapour_limit=False):
+def _kernel(func: str, nz: int, activation_temperature: str, positive_sedimentation=False, vapour_limit=False,
+            wetscav=False):
     from woof.core.kernels.no_ftz import get_kernel_no_ftz
     tier = next(t for t in KMAX_TIERS if nz <= t)
     return get_kernel_no_ftz("morrison_aero", func, (("MA_KMAX", tier), ("MA_T0_MILLIKELVIN", 300000 if activation_temperature == "wrf" else 273150))
                              + ((("MA_POSITIVE_SEDIMENTATION", 1),) if positive_sedimentation else ())
-                             + ((("MA_VAPOUR_LIMIT", 1),) if vapour_limit else ()))
+                             + ((("MA_VAPOUR_LIMIT", 1),) if vapour_limit else ())
+                             + ((("MA_WETSCAV", 1),) if wetscav else ()))
 
 
 def refuse_aercu_opt(aercu_opt: int, *, cu_physics: int = 0, mp_physics: int = 40) -> None:
@@ -137,7 +139,7 @@ def launch_morrison_aero(th, qv, qc, qr, qi, qs, qg, ni, ns, nr, ng, nc,
                          qicuten=None, effc=None, effi=None, effs=None,
                          effr=None, ccn=None, efcg=None, efig=None,
                          efsg=None, wact=None, scratch=None,
-                         positive_sedimentation=False, vapour_limit=False):
+                         positive_sedimentation=False, vapour_limit=False, wet=None):
     """One WRF ``MP_MORR_TWO_MOMENT_AERO`` call over a batch of columns.
 
     Default ``activation_temperature="wrf"`` retains the public T0=300 K.
@@ -154,6 +156,10 @@ def launch_morrison_aero(th, qv, qc, qr, qi, qs, qg, ni, ns, nr, ng, nc,
     ``w``/``kzh_up`` for WACT under ``aercu_opt > 0``).  ``aerocu`` is
     ``(10, nz, ny, nx)`` in the Registry's species order (dust1..4,
     seasalt, sulfate, phobcar, phibcar, phoocar, phiocar), ug m-3.
+    ``wet``: None, or a contiguous float32 ``(5, nz, ny, nx)`` that receives
+    WRF-Chem's wet-scavenging inputs (QLSINK, PRECR, PRECI, PRECS, PRECG, the
+    wrapper's :1147-1157) from the MA_WETSCAV variant of the three kernels;
+    every other word is the same with or without it.
     ``ccn`` is ``(7, nz, ny, nx)``.  Returns the scratch block, whose plane
     0 is the post-call air temperature WRF's reflectivity reads.
     """
@@ -229,14 +235,19 @@ def launch_morrison_aero(th, qv, qc, qr, qi, qs, qg, ni, ns, nr, ng, nc,
     kc = _device_constants(morr_rimed_ice, activation_temperature)
     f32 = np.float32
 
-    process = _kernel("morrison_aero_process", nz, activation_temperature)
-    sediment = _kernel("morrison_aero_sediment", nz, activation_temperature, positive_sedimentation)
-    finalize = _kernel("morrison_aero_finalize", nz, activation_temperature)
+    wetscav = wet is not None
+    if wetscav:
+        _require("wet", wet, (5,) + shape)
+    extra = (wet,) if wetscav else ()
+    process = _kernel("morrison_aero_process", nz, activation_temperature, wetscav=wetscav)
+    sediment = _kernel("morrison_aero_sediment", nz, activation_temperature, positive_sedimentation,
+                       wetscav=wetscav)
+    finalize = _kernel("morrison_aero_finalize", nz, activation_temperature, wetscav=wetscav)
     cell_blocks = (ncell + _CELL_TPB - 1) // _CELL_TPB
     warps = (ncol + _COLUMNS_PER_WARP - 1) // _COLUMNS_PER_WARP
     sediment_blocks = (warps * 32 + _SEDIMENT_TPB - 1) // _SEDIMENT_TPB
 
-    def run_process(kernel, cumulus):
+    def run_process(kernel, cumulus, extra=()):
         kernel((cell_blocks,), (_CELL_TPB,),
                (th, qv, qc, qr, qi, qs, qg, ni, ns, nr, ng, nc, pii, pres,
                 w if w is not None else dummy,
@@ -246,9 +257,9 @@ def launch_morrison_aero(th, qv, qc, qr, qi, qs, qg, ni, ns, nr, ng, nc,
                 aerocu if aerocu is not None else dummy,
                 ccn if ccn is not None else dummy, scratch, kc,
                 f32(dt), f32(aercu_fct), np.int32(aercu_opt),
-                np.int32(cumulus), np.int32(ncell)))
+                np.int32(cumulus), np.int32(ncell), *extra))
 
-    run_process(process, has_cu)
+    run_process(process, has_cu, extra)
     if vapour_limit:
         # WRF's kernels are the same with the limit on or off; these passes
         # touch only cells with negative vapour.  The first pass has already
@@ -259,7 +270,7 @@ def launch_morrison_aero(th, qv, qc, qr, qi, qs, qg, ni, ns, nr, ng, nc,
     sediment((sediment_blocks,), (_SEDIMENT_TPB,),
              (qc, qr, qi, qs, qg, nc, nr, ni, ns, ng, pres, dz, scratch, kc,
               rainnc, rainncv, snownc, snowncv, graupelnc, graupelncv, sr,
-              f32(dt), np.int32(aercu_opt), np.int32(nz), np.int32(ncol)))
+              f32(dt), np.int32(aercu_opt), np.int32(nz), np.int32(ncol), *extra))
     finalize((cell_blocks,), (_CELL_TPB,),
              (th, qv, qc, qr, qi, qs, qg, ni, ns, nr, ng, nc, pii, pres,
               w if w is not None else dummy,
@@ -267,7 +278,7 @@ def launch_morrison_aero(th, qv, qc, qr, qi, qs, qg, ni, ns, nr, ng, nc,
               outputs["effc"], outputs["effi"], outputs["effs"],
               outputs["effr"], radiation["efcg"], radiation["efig"],
               radiation["efsg"], radiation["wact"], scratch, kc,
-              f32(dt), np.int32(aercu_opt), np.int32(ncell), np.int32(ncol)))
+              f32(dt), np.int32(aercu_opt), np.int32(ncell), np.int32(ncol), *extra))
     if vapour_limit:
         _kernel("morrison_aero_vapour_residue", nz, activation_temperature, vapour_limit=True)(
             (cell_blocks,), (_CELL_TPB,), (th, qv, qc, qr, qi, qs, qg, pii, scratch, np.int32(ncell)))

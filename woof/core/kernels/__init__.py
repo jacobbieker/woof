@@ -2693,8 +2693,8 @@ BAND_FALL_EDITS = {"wdm6": (
         ("    L_54:\n    ;\n\n  }\n  t_del_tv = 0.0f;\n",
          "    L_54:\n    ;\n\n  }\n" + _column_fall("=", _LIN_FALLS) + "  t_del_tv = 0.0f;\n"),
         ("  L_89:\n  ;\n\n", "  L_89:\n  ;\n\n" + _column_fall("-=", _LIN_FALLS)),
-        ("    float dt, int nz, int ncol) {\n",
-         f"    float dt, int nz, int ncol, {_BAND_FALL_ARGS}) {{\n"),
+        ("    float dt, int nz, int ncol, float* wet) {\n",
+         f"    float dt, int nz, int ncol, float* wet, {_BAND_FALL_ARGS}) {{\n"),
         ("&svp1,&svp2,&svp3,&svpt0,&kts,&kte,&i,&j);\n",
          "&svp1,&svp2,&svp3,&svpt0,&kts,&kte,&i,&j,\n"
          "        fall_level[col],fall_mass,fallout+col,ncol);\n"),

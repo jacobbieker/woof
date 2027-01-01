@@ -14,8 +14,11 @@ VERTICAL_LEVEL_BOUNDS = (2, 512)
 
 def launch_lin(theta, qv, qc, qr, qi, qs, qg, rho, pii, pressure, z, dz, ht,
                rainnc, rainncv, snownc, snowncv, graupelnc, graupelncv, sr,
-               dt: float, *, kernel=None, fallout=None, open_top=False):
-    """Update contiguous FP32 columns and the seven surface diagnostics."""
+               dt: float, *, kernel=None, fallout=None, open_top=False, wet=None):
+    """Update contiguous FP32 columns and the seven surface diagnostics.
+
+    ``wet``: None, or a contiguous float32 (5, nz, ny, nx) that receives WRF-Chem's wet-scavenging inputs
+    (qlsink, precr, preci, precs, precg, module_mp_lin.F); nothing else changes with it."""
     if len(theta.shape) != 3:
         raise ValueError(f"Lin fields must be 3-D, got {theta.shape}")
     nz, ny, nx = theta.shape
@@ -37,9 +40,12 @@ def launch_lin(theta, qv, qc, qr, qi, qs, qg, rho, pii, pressure, z, dz, ht,
         kernel = (get_kernel_int_defines("lin", "lin_column", defines) if defines else
                   get_kernel("lin", "lin_column"))
     ncol = ny*nx
+    if wet is not None and (wet.shape != (5, nz, ny, nx) or wet.dtype != np.float32 or not wet.flags.c_contiguous):
+        raise ValueError(f"Lin's wet-scavenging planes must be contiguous float32 (5,{nz},{ny},{nx})")
     kernel(((ncol+31)//32,), (32,),
            (*volumes, ht, rainnc, rainncv, snownc, snowncv, graupelnc,
-            graupelncv, sr, np.float32(dt), np.int32(nz), np.int32(ncol), *(fallout or ())))
+            graupelncv, sr, np.float32(dt), np.int32(nz), np.int32(ncol),
+            wet if wet is not None else np.uint64(0), *(fallout or ())))
 
 
 import cupy as cp

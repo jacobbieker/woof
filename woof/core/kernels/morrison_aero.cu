@@ -731,7 +731,13 @@ extern "C" __global__ void morrison_aero_process(
     const real* __restrict__ qicu, const real* __restrict__ aerocu,
     real* __restrict__ ccn, real* __restrict__ scratch,
     const real* __restrict__ kc, real dt, real aercu_fct,
-    int aercu_opt, int has_cu, int ncell)
+    int aercu_opt, int has_cu, int ncell
+#ifdef MA_WETSCAV
+    // WRF-Chem's wet-scavenging planes (qlsink, precr, preci, precs, precg; (5, nz, ncol)): this kernel writes C2PREC
+    // into plane 0, which morrison_aero_finalize turns into qlsink
+    , real* __restrict__ wet
+#endif
+    )
 {
     const size_t cell = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (cell >= (size_t)ncell) return;
@@ -761,6 +767,9 @@ extern "C" __global__ void morrison_aero_process(
     const int INUM = aero ? 0 : 1;
     const int INUC = aero ? 2 : 0;
     const real DT = dt;
+#ifdef MA_WETSCAV
+    real C2PREC = 0.0f;                                   // :1577
+#endif
 
     real QC3D = qc[cell], QI3D = qi[cell], QNI3D = qs[cell], QR3D = qr[cell];
     real NI3D = ni[cell], NS3D = ns[cell], NR3D = nr[cell];
@@ -1163,6 +1172,9 @@ extern "C" __global__ void morrison_aero_process(
                                   + (PSMLT + PGMLT - PRACS - PRACG) * XLF, CPM);
             QC3DTEN = QC3DTEN + (-PRA - PRC);
             QR3DTEN = QR3DTEN + (PRE + PRA + PRC - PSMLT - PGMLT + PRACS + PRACG);
+#ifdef MA_WETSCAV
+            C2PREC = PRA + PRC;                           // :2318
+#endif
             QNI3DTEN = QNI3DTEN + (PSMLT + EVPMS - PRACS);
             QG3DTEN = QG3DTEN + (PGMLT + EVPMG - PRACG);
             NC3DTEN = NC3DTEN + (-NPRA - NPRC);
@@ -1825,6 +1837,9 @@ label300:
                                  + NNUCCD - NIACR - NIACRS);
             NR3DTEN = NR3DTEN + (NPRC1 - NPRACS - NNUCCR + NRAGG - NIACR - NIACRS - NPRACG
                                  - NGRACS);
+#ifdef MA_WETSCAV
+            C2PREC = PRA + PRC + PSACWS + QMULTS + QMULTG + PSACWG + PGSACW + MNUCCC + PSACWI;   // :3871-3872
+#endif
 
             {
             // saturation adjustment :3877-3895
@@ -1887,6 +1902,9 @@ label300:
     }
 
     // write back the level state and the tendencies
+#ifdef MA_WETSCAV
+    wet[cell] = C2PREC;
+#endif
     qv[cell] = QV3D; qc[cell] = QC3D; qr[cell] = QR3D; qi[cell] = QI3D;
     qs[cell] = QNI3D; qg[cell] = QG3D; ni[cell] = NI3D; ns[cell] = NS3D;
     nr[cell] = NR3D; ng[cell] = NG3D; nc[cell] = NC3D;
@@ -2012,7 +2030,11 @@ extern "C" __global__ void morrison_aero_sediment(
     real* __restrict__ rainnc, real* __restrict__ rainncv,
     real* __restrict__ snownc, real* __restrict__ snowncv,
     real* __restrict__ graupelnc, real* __restrict__ graupelncv,
-    real* __restrict__ sr, real dt, int aercu_opt, int nz, int ncol)
+    real* __restrict__ sr, real dt, int aercu_opt, int nz, int ncol
+#ifdef MA_WETSCAV
+    , real* __restrict__ wet
+#endif
+    )
 {
     const int lane = threadIdx.x & 31;
     const int warp = (int)((blockIdx.x * blockDim.x + threadIdx.x) >> 5);
@@ -2097,6 +2119,14 @@ extern "C" __global__ void morrison_aero_sediment(
 
     real PRECRT = 0.0f, SNOWRT = 0.0f, SNOWPRT = 0.0f, GRPLPRT = 0.0f;
     const real rnstep = (real)nstep;
+#ifdef MA_WETSCAV
+    // RSED, ISED, SSED, GSED (:1579-1582, :4594-4597): FALOUT(K)/NSTEP summed over the substeps on K = KTE-1 .. KTS
+    // (never the top level), into planes 1-4
+    const int wet_plane = cat == 0 ? 1 : cat == 1 ? 2 : cat == 3 ? 3 : cat == 8 ? 4 : 0;
+    if (lane_ok && wet_plane) {
+        for (int k = 0; k < nz; ++k) wet[(size_t)wet_plane * ncell + (size_t)k * ncol + col] = 0.0f;
+    }
+#endif
     for (int step = 1; step <= nmax; ++step) {
         real fal_sfc = 0.0f;
         if (run && step <= nstep) {
@@ -2116,6 +2146,9 @@ extern "C" __global__ void morrison_aero_sediment(
                     faltnd = DIV(fal_above - fal, dzq[cell]);
                     TEN[k] = TEN[k] + DIV(DIV(faltnd, rnstep), rho);
                     D[k] = D[k] + DIV(faltnd * DT, rnstep);
+#ifdef MA_WETSCAV
+                    if (wet_plane) wet[(size_t)wet_plane * ncell + cell] += DIV(fal, rnstep);
+#endif
                 }
                 fal_above = fal;
             }
@@ -2182,7 +2215,11 @@ extern "C" __global__ void morrison_aero_finalize(
     real* __restrict__ efcg, real* __restrict__ efig,
     real* __restrict__ efsg, real* __restrict__ wact,
     real* __restrict__ scratch, const real* __restrict__ kc,
-    real dt, int aercu_opt, int ncell, int ncol)
+    real dt, int aercu_opt, int ncell, int ncol
+#ifdef MA_WETSCAV
+    , real* __restrict__ wet
+#endif
+    )
 {
     const size_t cell = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (cell >= (size_t)ncell) return;
@@ -2409,6 +2446,10 @@ extern "C" __global__ void morrison_aero_finalize(
     }
 
     // wrapper write-back :1110-1146
+#ifdef MA_WETSCAV
+    // QLSINK = C2PREC / QC with the updated QC where QC > 1e-10, else 0 (:1147-1153)
+    wet[cell] = (QC3D > 1.E-10f) ? DIV(wet[cell], QC3D) : 0.0f;
+#endif
     qc[cell] = QC3D; qi[cell] = QI3D; qs[cell] = QNI3D; qr[cell] = QR3D;
     ni[cell] = NI3D; ns[cell] = NS3D; nr[cell] = NR3D; qg[cell] = QG3D;
     ng[cell] = NG3D; qv[cell] = QV3D; nc[cell] = NC3D;
