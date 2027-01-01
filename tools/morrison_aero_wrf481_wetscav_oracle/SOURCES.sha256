@@ -1,0 +1,4 @@
+# WRF v4.8.1 files the mp_physics=40 wet-scavenging oracle compiles
+5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062  share/module_model_constants.F
+fa5e06a4d64bbc32089a1357bfa5c57e6c682e5b68c706842698c2b0f292e68e  phys/module_mp_radar.F
+d512aa16ad862b04c7278540a207a56aa10955e052bd9b9bc870e9a4f0812180  phys/module_mp_morr_two_moment_aero.F
