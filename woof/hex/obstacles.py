@@ -525,7 +525,8 @@ class HexHeat:
     #: and each slot's wall-normal distance (half dcEdge; device).
     facets: object = None
     dist: object = None
-    #: RK stages per dynamics subcycle, and the stage calls so far.
+    #: RK stages per dynamics subcycle (three for either MPAS order), and
+    #: the stage calls so far.
     stages: int = 3
     stage_calls: int = 0
 
@@ -824,8 +825,9 @@ def attach(driver, settings: ObstacleSettings, morph=None, *, ground_wall=False,
             dist[:, :-1] = 0.5 * np.asarray(mesh.dc_edge, np.float64)[slot[c]]
             driver.obstacles.heat.facets = facets
             driver.obstacles.heat.dist = cp.asarray(np.ascontiguousarray(dist))
-            driver.obstacles.heat.stages = int(getattr(
-                driver.config, "config_time_integration_order", 3))
+            # RKSchedule.from_mpas builds three stages for either
+            # config_time_integration_order (order 2: dt/2, dt/2, dt).
+            driver.obstacles.heat.stages = 3
             receipt["facets"] = facets.receipt
     return receipt
 
