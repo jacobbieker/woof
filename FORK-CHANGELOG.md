@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- hex: the `--obstacle-heat-opt 2` facets take shortwave and longwave on the WOOF-physics route.
+  - Rays are marched over the Voronoi cells for obstacle shadows and for the sky and ground view factors.
+  - The sun is WRF's solar geometry per column. SWDDIR, SWDDIF, ALBEDO, GLW, TSK and EMISS come from the physics
+    seam's driver.
+  - The kernel's rays match a float64 host march everywhere on the test sphere.
+  - CUDA and Metal.
 - hex: `--obstacle-heat-opt 2` runs the facet energy balance on the Voronoi mesh (both routes; correct mode, exact
   mode refuses it by name). Each heated surface gets a slab with a live temperature, the Louis wall function and
   conduction to indoor air (`--obstacle-indoor-temperature`, `--obstacle-wall-material`, `--obstacle-roof-material`).

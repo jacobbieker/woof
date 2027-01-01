@@ -201,6 +201,46 @@ def test_longwave_and_the_slab_budget_under_sun_and_sky():
     print("MESHBUDGET", rel)
 
 
+def test_the_seam_drivers_fields_drive_the_facets():
+    """The WOOF-physics seam's PhysicsDriver road: SWDDIR, SWDDIF, ALBEDO
+    at each radiation call (held between calls), GLW, TSK, EMISS every step,
+    all on the seam's (1, ncol) columns."""
+    cp = _cp()
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    from woof.core import obstacle_facets as of
+    from woof.hex import facet_radiation as fr
+
+    mesh, driver, _ = _driver("column")
+    heat = driver.obstacles.heat
+    facets, rays = heat.facets, heat.rays
+    nc = rays.ncells
+    lat = np.degrees(np.asarray(mesh.arrays["latCell"], np.float64))
+    lon = np.degrees(np.asarray(mesh.arrays["lonCell"], np.float64))
+    fields = dict(swddir=cp.full((1, nc), 400.0, cp.float32), swddif=cp.full((1, nc), 150.0, cp.float32),
+                  albedo=cp.full((1, nc), 0.15, cp.float32), glw=cp.full((1, nc), 340.0, cp.float32),
+                  tsk=cp.asarray(np.linspace(290.0, 300.0, nc).reshape(1, nc), cp.float32),
+                  emiss=cp.full((1, nc), 0.9, cp.float32))
+    physics = SimpleNamespace(fields=fields, ra_sw_physics=1, ra_lw_physics=1, radt_seconds=600.0,
+                              obstacle_sun_geography=(datetime(2026, 6, 21, 12), lat, lon),
+                              obstacle_sun_call=600.0)
+    assert fr.update(cp, facets, rays, physics)
+    assert facets.sun_period == 600.0
+    q = np.asarray(facets.device["q_sw"].get(), np.float64)
+    assert q.max() > 0
+    held = q.copy()
+    fields["swddir"][...] = 0.0
+    fr.update(cp, facets, rays, physics)          # the same call: held
+    assert np.array_equal(np.asarray(facets.device["q_sw"].get(), np.float64), held)
+    tg = fields["tsk"].get().ravel()[np.asarray(facets.column)].astype(np.float64)
+    want = facets.f_sky * 340.0 + facets.f_ground * (0.9 * of.SIGMA * tg ** 4 + 0.1 * 340.0)
+    assert np.allclose(np.asarray(facets.device["lw_in"].get(), np.float64), want, rtol=2e-6)
+    physics.ra_lw_physics = 0
+    assert not fr.update(cp, facets, rays, physics)
+    print("SEAMDRIVER", float(q.max()))
+
+
 @pytest.mark.parametrize(*_numerics_child.MODES)
 def test_facet_radiation_holds_under_each_numerics(numerics, exact):
     _cp()
@@ -208,5 +248,6 @@ def test_facet_radiation_holds_under_each_numerics(numerics, exact):
         pytest.skip("exact mode refuses obstacle_heat_opt = 2")
     _numerics_child.run(__file__, ["test_view_factor_rays_match_a_float64_march",
                                    "test_shadows_and_the_absorbed_shortwave",
-                                   "test_longwave_and_the_slab_budget_under_sun_and_sky"],
+                                   "test_longwave_and_the_slab_budget_under_sun_and_sky",
+                                   "test_the_seam_drivers_fields_drive_the_facets"],
                         numerics, exact)
