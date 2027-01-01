@@ -13,7 +13,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -29,7 +30,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [
         {
@@ -97,17 +100,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 30.006 g/mol (NO), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -122,7 +134,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -136,7 +149,9 @@
         "aerosol.sorgam",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -173,17 +188,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 63.012 g/mol (HNO3), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -198,7 +222,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -211,7 +236,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -245,17 +272,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 34.014 g/mol (H2O2), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -270,7 +306,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -286,7 +323,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [
         {
@@ -354,17 +393,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 44.053 g/mol (CH3CHO, the ALD surrogate), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -379,7 +427,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -395,7 +444,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [
         {
@@ -463,17 +514,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 30.026 g/mol (HCHO), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -488,7 +548,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -501,7 +562,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -535,17 +598,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 48.041 g/mol (CH3OOH), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -560,7 +632,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -573,7 +646,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -607,17 +682,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 62.068 g/mol (C2H5OOH, the OP2 surrogate), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -682,7 +766,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -696,7 +781,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -734,17 +821,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 46.025 g/mol (HCOOH), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -759,7 +855,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -775,7 +872,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [
         {
@@ -843,17 +942,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 60.052 g/mol (CH3COOH), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -868,7 +976,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -882,7 +991,9 @@
         "aerosol.sorgam",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [
         {
@@ -941,17 +1052,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 17.031 g/mol (NH3), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -966,7 +1086,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -979,7 +1100,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1013,17 +1136,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 108.009 g/mol (N2O5), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -1038,7 +1170,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1051,7 +1184,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1085,17 +1220,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 62.004 g/mol (NO3), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -1110,7 +1254,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1123,7 +1268,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -1157,17 +1304,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 121.048 g/mol (CH3C(O)OONO2), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -1403,7 +1559,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1418,7 +1575,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [
         {
@@ -1482,17 +1641,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 30.07 g/mol (C2H6), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -1507,7 +1675,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1522,7 +1691,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [
         {
@@ -1586,17 +1757,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 28.054 g/mol (C2H4), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -1611,7 +1791,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1627,7 +1808,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [
         {
@@ -1695,17 +1878,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 42.081 g/mol (propene, the OLT surrogate), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -1720,7 +1912,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1736,7 +1929,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [
         {
@@ -1804,17 +1999,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 56.108 g/mol (trans-2-butene, the OLI surrogate), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -1829,7 +2033,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1842,7 +2047,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [
         {
@@ -1898,17 +2105,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 92.141 g/mol (toluene), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -1923,7 +2139,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -1938,7 +2155,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [
         {
@@ -2002,17 +2221,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 106.168 g/mol (xylene), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -2127,7 +2355,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -2140,7 +2369,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [
         {
@@ -2196,17 +2427,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 47.013 g/mol (HONO), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -2221,7 +2461,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -2234,7 +2475,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -2268,17 +2511,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 79.011 g/mol (HO2NO2), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -2293,7 +2545,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -2309,7 +2562,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [
         {
@@ -2377,17 +2632,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 72.107 g/mol (methyl ethyl ketone, the KET surrogate), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -2452,7 +2716,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -2465,7 +2730,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -2499,17 +2766,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 72.063 g/mol (methylglyoxal), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -2574,7 +2850,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -2587,7 +2864,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -2621,17 +2900,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 119.12 g/mol (C4H9ONO2, the ONIT surrogate), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -2646,7 +2934,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -2659,7 +2948,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [
         {
@@ -2715,17 +3006,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 108.14 g/mol (cresol), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -2740,7 +3040,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -2756,7 +3057,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [
         {
@@ -2824,17 +3127,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 68.119 g/mol (isoprene), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -2849,7 +3161,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -2863,7 +3176,9 @@
         "aerosol.sorgam",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [
         {
@@ -2922,17 +3237,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 36.458 g/mol (HCl), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -2947,7 +3271,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -2960,7 +3285,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -2976,6 +3303,15 @@
           "from": "hstar chem/module_dep_simple.F:1952; dhr chem/module_dep_simple.F:1954; f0 chem/module_dep_simple.F:1955; dvj chem/module_dep_simple.F:2918; dratio chem/module_dep_simple.F:3482-3484; arm chem/module_dep_simple.F:243-244; scpr23 chem/module_dep_simple.F:3482-3488 (woof/data/chem/wesely/gas_parameters.v1.json, the RADM2 Wesely oracle)",
           "by_set": {
             "cbmz_mosaic_4bin": {
+              "hstar": 0.0,
+              "dhr": 0.0,
+              "f0": 0.0,
+              "dratio": 1.0257999,
+              "scpr23": 0.92045814,
+              "arm": "general",
+              "from": "the row's own numbers on rc's arm: in CBM-Z it is not one of the package's last two gases, whose surface resistance wesely_driver zeroes (chem/module_dep_simple.F:242-247)"
+            },
+            "cbmz_mosaic_4bin_aq": {
               "hstar": 0.0,
               "dhr": 0.0,
               "f0": 0.0,
@@ -3005,17 +3341,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 17.007 g/mol (OH), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -3030,7 +3375,8 @@
       "sets": [
         "radm2",
         "radm2sorg",
-        "cbmz_mosaic_4bin"
+        "cbmz_mosaic_4bin",
+        "cbmz_mosaic_4bin_aq"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -3043,7 +3389,9 @@
         "chem.radm2",
         "convection.grell",
         "emission.cbmz",
-        "chem.cbmz"
+        "chem.cbmz",
+        "cloudchem.mosaic",
+        "wetdep.mosaic"
       ],
       "emissions": [],
       "boundary": [],
@@ -3059,6 +3407,15 @@
           "from": "hstar chem/module_dep_simple.F:1952; dhr chem/module_dep_simple.F:1954; f0 chem/module_dep_simple.F:1955; dvj chem/module_dep_simple.F:2919; dratio chem/module_dep_simple.F:3482-3484; arm chem/module_dep_simple.F:243-244; scpr23 chem/module_dep_simple.F:3482-3488 (woof/data/chem/wesely/gas_parameters.v1.json, the RADM2 Wesely oracle)",
           "by_set": {
             "cbmz_mosaic_4bin": {
+              "hstar": 0.0,
+              "dhr": 0.0,
+              "f0": 0.0,
+              "dratio": 1.4325827,
+              "scpr23": 1.1500288,
+              "arm": "general",
+              "from": "the row's own numbers on rc's arm: in CBM-Z it is not one of the package's last two gases, whose surface resistance wesely_driver zeroes (chem/module_dep_simple.F:242-247)"
+            },
+            "cbmz_mosaic_4bin_aq": {
               "hstar": 0.0,
               "dhr": 0.0,
               "f0": 0.0,
@@ -3088,17 +3445,26 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg",
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.radm2": [
           "radm2",
           "radm2sorg"
         ],
         "emission.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
         ],
         "chem.cbmz": [
-          "cbmz_mosaic_4bin"
+          "cbmz_mosaic_4bin",
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "cloudchem.mosaic": [
+          "cbmz_mosaic_4bin_aq"
+        ],
+        "wetdep.mosaic": [
+          "cbmz_mosaic_4bin_aq"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 33.006 g/mol (HO2), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"

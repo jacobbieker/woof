@@ -131,7 +131,7 @@ def step(ctx, dt, ktau):
         for name, _e in PUBLISHED:
             ctx.diag[name][...] = 0
         return
-    names = cz.package()
+    names = cz.package(cz.aqueous(ctx.cfg))
     chem = cz.stack(ctx, names, len(names) + 1)
     ncol, _nc, nz = chem.shape
     kemit = int(getattr(ctx.cfg, "kemit", 1) or 1)
