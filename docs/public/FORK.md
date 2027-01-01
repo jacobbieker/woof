@@ -6003,7 +6003,8 @@ from `woof buildings --hex-mesh`, global or limited-area), with the heat
 too (`--obstacle-heat-opt 1`: a hex canyon wall heated 10 K gives about
 60 W/m2 and a closed budget; the vortex response is in BUILDINGS.md; the suite route refuses a native-file
 restart, the fast dycore, a moving region, `--samehost-devices` and
-`--hosts`), on the Voronoi
+`--hosts`; `--obstacle-heat-opt 2` runs the facet energy balance there, slabs keyed by face),
+on the Voronoi
 edges and w faces: a cube on a test sphere at 15 cells per H reattaches
 at 1.80 H. A real-data check over Manhattan places the model's
 buildings at their footprint heights (r = 0.99 at 25 m). In lower and

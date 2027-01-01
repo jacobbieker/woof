@@ -139,6 +139,8 @@ extern "C" __global__ void hex_obstacle_wfaces_f32(
 #: The heat-exchange keys (woof.config.OBSTACLE_HEAT_RUN_DEFAULTS), carried
 #: in settings, receipts and checkpoint identities only when the heat is on.
 HEAT_KEYS = ("obstacle_heat_opt", "obstacle_wall_temperature", "obstacle_roof_temperature")
+#: obstacle_heat_opt = 2's keys (the facet energy balance, woof.core.obstacle_facets).
+FACET_KEYS = ("obstacle_indoor_temperature", "obstacle_wall_material", "obstacle_roof_material")
 
 
 @dataclass(frozen=True)
@@ -153,6 +155,9 @@ class ObstacleSettings:
     obstacle_heat_opt: int = 0
     obstacle_wall_temperature: float = 0.0
     obstacle_roof_temperature: float = 0.0
+    obstacle_indoor_temperature: float = 0.0
+    obstacle_wall_material: str = ""
+    obstacle_roof_material: str = ""
 
     def __post_init__(self):
         s = float(self.obstacle_solid_fraction)
@@ -163,18 +168,16 @@ class ObstacleSettings:
             value = float(getattr(self, name))
             if not (math.isfinite(value) and value > 0.0):
                 raise ValueError(f"{name} {value!r} must be finite and positive")
-        # The WRF route's refusals, word for word (opt in {0, 1}; both
-        # temperatures in range when on; none set when off).
+        # The WRF route's refusals, word for word (opt in {0, 1, 2}; both
+        # temperatures in range when on; none set when off; option 2's keys
+        # only with it, and exact mode refuses option 2 by name).
         from types import SimpleNamespace
 
-        from woof.config import ConfigurationRefused, _validate_obstacle_heat
-        if self.obstacle_heat_opt == 2:
-            raise ConfigurationRefused(
-                "obstacle_heat_opt = 2 (the facet energy balance) runs on the "
-                "WRF route's Cartesian obstacles only; the hex mesh takes "
-                "obstacle_heat_opt = 0 or 1")
+        from woof.config import _validate_obstacle_heat
+        from woof.correct_mode import exact_run
         _validate_obstacle_heat(SimpleNamespace(
-            obstacle_opt=1, **{key: getattr(self, key) for key in HEAT_KEYS}))
+            obstacle_opt=1, facet_exact_mode=exact_run(),
+            **{key: getattr(self, key) for key in HEAT_KEYS + FACET_KEYS}))
 
     def as_dict(self) -> dict:
         out = dict(obstacle_opt=1, obstacle_file=str(self.obstacle_file),
@@ -186,6 +189,10 @@ class ObstacleSettings:
             out.update(obstacle_heat_opt=int(self.obstacle_heat_opt),
                        obstacle_wall_temperature=float(self.obstacle_wall_temperature),
                        obstacle_roof_temperature=float(self.obstacle_roof_temperature))
+        if self.obstacle_heat_opt == 2:
+            out.update(obstacle_indoor_temperature=float(self.obstacle_indoor_temperature),
+                       obstacle_wall_material=str(self.obstacle_wall_material),
+                       obstacle_roof_material=str(self.obstacle_roof_material))
         return out
 
 
@@ -514,6 +521,13 @@ class HexHeat:
     #: flux into (W m-2, positive into the surface); None in forecasts.
     flux_out: object = None
     launches: int = 0
+    #: obstacle_heat_opt = 2: the facets (woof.core.obstacle_facets.Facets)
+    #: and each slot's wall-normal distance (half dcEdge; device).
+    facets: object = None
+    dist: object = None
+    #: RK stages per dynamics subcycle, and the stage calls so far.
+    stages: int = 3
+    stage_calls: int = 0
 
 
 @dataclass
@@ -565,7 +579,11 @@ class HexObstacles:
     def apply_heat(self, tend_rt, state, diag, zz, *, dt):
         """The obstacle surfaces' sensible heat onto the stage's coupled
         ``rho_zz theta_m`` tendency (``state`` the stage's prognostic state,
-        ``diag`` its diagnostics: ``theta_m``, ``exner``, ``normal_velocity``)."""
+        ``diag`` its diagnostics: ``theta_m``, ``exner``, ``normal_velocity``).
+        The dycore calls it once per RK stage of each dynamics subcycle;
+        after a subcycle's last stage (every ``heat.stages``-th call)
+        obstacle_heat_opt = 2 steps its facets' slabs over ``dt``, the
+        subcycle's step."""
         heat = self.heat
         if heat is None or heat.count == 0:
             return
@@ -575,6 +593,23 @@ class HexObstacles:
 
         nlev, ne, nc, max_edges = self.shape
         qv = state.scalars[heat.qv_index] if heat.qv_index >= 0 else diag.theta_m
+        if heat.facets is not None:
+            from woof.core import obstacle_facets
+            d = heat.facets.device
+            obstacle_facets._module().get_function("obstacle_facet_heat_mesh")(
+                ((heat.count + _BLOCK - 1) // _BLOCK,), (_BLOCK,), (
+                    np.int32(heat.count), np.int32(heat.nslot), np.int32(nc), np.int32(ne),
+                    np.int32(max_edges), np.int32(heat.qv_index >= 0),
+                    np.int32(obstacle_facets.NODES), np.float32(heat.z0), RV_OVER_RD_F32,
+                    CP_F32, heat.cell, d["slot_face"], heat.aov, heat.dist, heat.dz,
+                    d["t_hi"], d["t_lo"], self.edges_on_cell, self.n_edges_on_cell,
+                    self.ke_weight, diag.normal_velocity, diag.theta_m, qv, diag.exner,
+                    state.rho, zz, tend_rt, d["hflux"]))
+            heat.stage_calls += 1
+            if heat.stage_calls % heat.stages == 0:
+                obstacle_facets.step(heat.facets, dt, lw_on=False)
+            heat.launches += 1
+            return
         _heat_module().get_function("obstacle_heat_mesh")(
             ((heat.count + _BLOCK - 1) // _BLOCK,), (_BLOCK,), (
                 np.int32(heat.count), np.int32(heat.nslot), np.int32(nc), np.int32(ne),
@@ -655,6 +690,8 @@ def _identity_keys(identity) -> tuple:
     """IDENTITY_KEYS, plus HEAT_KEYS when the heat is on (an off run's
     identity, and every checkpoint written before the heat existed, keep
     the keys they had)."""
+    if identity and identity.get("obstacle_heat_opt") == 2:
+        return IDENTITY_KEYS + HEAT_KEYS + FACET_KEYS
     if identity and identity.get("obstacle_heat_opt"):
         return IDENTITY_KEYS + HEAT_KEYS
     return IDENTITY_KEYS
@@ -776,7 +813,50 @@ def attach(driver, settings: ObstacleSettings, morph=None, *, ground_wall=False,
             count=int(heat_cells.cell.size), nslot=int(heat_cells.ts.shape[1]),
             z0=float(settings.obstacle_wall_z0),
             qv_index=_qv_index(driver) if qv_index is None else int(qv_index))
+        if settings.obstacle_heat_opt == 2:
+            # The facet energy balance (woof.core.obstacle_facets): each
+            # surface a facet with its slab, keyed (k nCells + c) nslot + slot.
+            from woof.core import obstacle_facets
+            facets = obstacle_facets.build(heat_cells, settings, None)
+            facets.upload()
+            c = heat_cells.cell.astype(np.int64) % mesh.n_cells
+            dist = np.zeros(heat_cells.ts.shape, np.float32)
+            dist[:, :-1] = 0.5 * np.asarray(mesh.dc_edge, np.float64)[slot[c]]
+            driver.obstacles.heat.facets = facets
+            driver.obstacles.heat.dist = cp.asarray(np.ascontiguousarray(dist))
+            driver.obstacles.heat.stages = int(getattr(
+                driver.config, "config_time_integration_order", 3))
+            receipt["facets"] = facets.receipt
     return receipt
+
+
+def checkpoint_facets(driver) -> dict | None:
+    """obstacle_heat_opt = 2's facet records (key, temperature pair) for a
+    checkpoint, or None."""
+    heat = getattr(getattr(driver, "obstacles", None), "heat", None)
+    if heat is None or heat.facets is None:
+        return None
+    return heat.facets.records()
+
+
+def install_facets(driver, carried) -> None:
+    """A checkpoint's facet records into the attached facets, by key; a
+    checkpoint without them under obstacle_heat_opt = 2 (or the reverse)
+    refuses by name."""
+    from woof.hex.errors import ConfigurationRefusal
+    heat = getattr(getattr(driver, "obstacles", None), "heat", None)
+    facets = None if heat is None else heat.facets
+    if facets is None and carried is None:
+        return
+    if facets is None or carried is None:
+        raise ConfigurationRefusal(
+            "the checkpoint's obstacle facets do not match this run's "
+            f"(checkpoint {'with' if carried is not None else 'without'} facet "
+            f"records, run {'with' if facets is not None else 'without'} facets)")
+    try:
+        facets.install({name: np.asarray(value) for name, value in carried.items()})
+    except RuntimeError as error:
+        raise ConfigurationRefusal(str(error)) from error
 
 
 def _qv_index(driver) -> int:

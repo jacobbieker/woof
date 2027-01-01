@@ -241,6 +241,9 @@ tests/test_ensemble_recentered_gpu.py
 tests/test_ensemble_recenter_native_gpu.py
 tests/test_ensemble_stochastic.py
 tests/test_ensemble_stochastic_streaming_gpu.py
+tests/test_hex_obstacle_facets.py
+tests/test_obstacle_facets.py
+tests/test_obstacle_facets_split.py
 tests/test_spp_consumers_gpu.py
 tests/test_spp_wrf461_column_oracle_gpu.py
 tests/test_ruc_spp_gpu.py

@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- hex: `--obstacle-heat-opt 2` runs the facet energy balance on the Voronoi mesh (both routes; correct mode, exact
+  mode refuses it by name). Each heated surface gets a slab with a live temperature, the Louis wall function and
+  conduction to indoor air (`--obstacle-indoor-temperature`, `--obstacle-wall-material`, `--obstacle-roof-material`).
+  Facet records ride the checkpoints keyed by face. The air gains what the facets give up. Radiation on hex facets
+  follows. CUDA and Metal (`obstacle_facet_heat_mesh`).
 - Resolved obstacles, `obstacle_heat_opt = 2`: the facet energy balance runs on split grids (`[devices]` slabs and
   streamed tiles), no longer refused. Each window keys its facets as the domain does and marches their rays over the
   whole domain's solid mask and heights. Split checkpoints gather the owned records by face and a split resume hands

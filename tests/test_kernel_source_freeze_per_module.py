@@ -355,7 +355,7 @@ BASELINE_PINNED: dict[str, str] = {
     # composes obstacle_heat.cu, which keeps its bytes): a new unit, against
     # the analytic slab and the heated canyon's budget
     # (tests/test_obstacle_facets.py); off, never loaded.
-    "obstacle_facets": "be3f595ca8493b43f68bf46630aca3585a708afef4bcc9001ec22026e1e524da",
+    "obstacle_facets": "bc087cd0cef8820e5527a56ca3b449d39b5762f84945beeffadcb8aed185b7fb",
     # The opt-in blowing-snow sublimation (blowing_snow = "dery-yau", woof's
     # own, written from Dery & Yau 2001/2002): a new unit, against the float64
     # paper formulas (tests/test_blowing_snow.py); off, never loaded.

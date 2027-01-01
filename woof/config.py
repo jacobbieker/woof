@@ -10481,7 +10481,11 @@ def _validate_obstacle_facets(cfg) -> None:
         raise ConfigurationRefused(
             f"obstacle_heat_opt = 2 needs obstacle_indoor_temperature in "
             f"[{low:g}, {high:g}] K, got {indoor!r}")
-    if _correct_mode.resolution_of(cfg).mode == _correct_mode.PHYSICS_MODE_EXACT:
+    exact = getattr(cfg, "facet_exact_mode", None)
+    if exact is None:
+        exact = (_correct_mode.resolution_of(cfg).mode
+                 == _correct_mode.PHYSICS_MODE_EXACT)
+    if exact:
         raise ConfigurationRefused(
             "obstacle_heat_opt = 2 (the facet energy balance on resolved "
             "obstacles) is woof's own physics with no WRF reference, so exact "
