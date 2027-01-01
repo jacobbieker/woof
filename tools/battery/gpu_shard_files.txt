@@ -131,6 +131,10 @@
 #   member's entry must equal the second member's entry, to the byte.
 # Both read WOOF_TEST_WRF_REAL_DIRECTORY (SHARD 1w names a development machine's copy)
 # and skip without it, so the leg must export it.
+tests/test_anelastic_cbl.py
+tests/test_anelastic_leaf.py
+tests/test_anelastic_poisson.py
+tests/test_anelastic_taylor_green.py
 tests/test_diffusive_damping_layer.py
 tests/test_ensemble_native_decline_gpu.py
 tests/test_ensemble_member_release_gpu.py
@@ -2903,6 +2907,7 @@ tests/test_ifs_gwd_route.py
 tests/test_kernel_pack_other_nvrtc.py
 tests/test_kf_convective_snow_ratio.py
 tests/test_lts_interface_damping_gpu.py
+tests/test_metal_private_array_initializer.py
 tests/test_morrison_aero_vapour_limit_gpu.py
 tests/test_mpas_ocean_deriv_two_parity.py
 tests/test_mpas_ocean_split_step_dry_parity.py
@@ -2934,6 +2939,7 @@ tests/test_var_cloud_cv.py
 tests/test_var_radar.py
 tests/test_windfarm_fitch_cells_480.py
 tests/test_wrfchem_pnnl_cbmz_parity.py
+tests/test_wrfchem_pnnl_mosaic_cloudchem_parity.py
 tests/test_wrfchem_pnnl_mosaic_column_parity.py
 tests/test_wrfchem_pnnl_mosaic_driver_parity.py
 tests/test_wrfchem_pnnl_mosaic_mixactivate_parity.py

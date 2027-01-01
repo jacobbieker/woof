@@ -106,6 +106,8 @@ CAMPAIGN_IMPLICIT_RUN_KEYS = {
     "tofd_factor": 0.003,
     # The IFS gravity-wave drag (opt-in), off: absent, so every earlier header and document keeps its bytes.
     "ifs_gwd": 0,
+    "ifs_spp": "",
+    "ifs_spp_seed": 0,
     # Noah-MP scale-aware ground SCF: the Niu-Yang
     # table default is absent, so every earlier checkpoint resumes and every
     # public document keeps its bytes; opt_scf = 2 binds.

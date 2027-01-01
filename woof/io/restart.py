@@ -1744,6 +1744,9 @@ DRIVER_REBUILT_ATTRS = frozenset({
     # non-orographic tendencies are not serialized, so a checkpoint is refused with the key on
     # (_refuse_ifs_gwd_checkpoint), and off it is None.
     "ifs_gwd",
+    # ifs_spp's New Tiedtke factors: their patterns are not serialized, so a checkpoint is refused with
+    # ifs_spp on (_refuse_ifs_gwd_checkpoint), and off it is None.
+    "ifs_spp_cumulus",
     # Immutable FogDES selector and pinned classes; evolving VDFG/FGDP/DFGDP
     # are serialized in fields, and initialize_physics rebuilds this carrier.
     "fog_settling",
@@ -5798,6 +5801,9 @@ def root_external_lbc_clock_identity(state, cfg) -> str | None:
 def _refuse_ifs_gwd_checkpoint(cfg, verb: str) -> None:
     """ifs_gwd = 1 holds the non-orographic tendencies between that scheme's own calls (woof.core.ifs_gwd_route), and
     no checkpoint carries them: a resumed run would form them anew off its cadence."""
+    if str(getattr(cfg, "ifs_spp", "") or ""):
+        raise ValueError(f"ifs_spp = {cfg.ifs_spp!r}: no checkpoint can be {verb}; the IFS SPP patterns are not in "
+                         "the checkpoint, so a resume would draw them anew")
     if int(getattr(cfg, "ifs_gwd", 0) or 0):
         raise ValueError(f"ifs_gwd = 1: no checkpoint can be {verb}; the IFS non-orographic drag's held "
                          "tendencies are not in the checkpoint, so a resume would differ from the uninterrupted run")

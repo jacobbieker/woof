@@ -41,7 +41,8 @@ def test_every_array_the_kernels_touch_is_allocated():
     """
     names = set(NT_LEVEL_F) | set(NT_LEVEL_I) | set(NT_SURFACE_F) \
         | set(NT_SURFACE_I)
-    assert len(names) == 167, len(names)
+    # 170: the three IFS SPP factor arrays (spp_entrorg, spp_rprcon, spp_rtau; woof.ensemble.ifs_spp).
+    assert len(names) == 170, len(names)
     for expected in ("ptu", "pmfu", "zprecc", "rthcuten", "klab", "ldcum"):
         assert expected in names
 
@@ -292,5 +293,5 @@ def test_the_census_is_what_section_26_should_have_priced():
     """
     c = _ws().storage_census()
     assert c["level"] == 89, c
-    assert c["surface"] == 37, c
+    assert c["surface"] == 40, c  # 37 + the three IFS SPP factor rows (one float per column each)
     assert c["scratch_level_equivalents"] == 11, c

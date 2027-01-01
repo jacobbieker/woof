@@ -772,8 +772,9 @@ def test_hex_lake_initial_state_is_wrf_lakeini_from_the_same_source(monkeypatch,
            "isltyp": grid(host["isltyp"]), "snow": grid(host["snow"]),
            "xice": grid(np.asarray(host["xice"], np.float32)),
            "xicem": grid(np.asarray(host["xice"], np.float32)),
+           "xland": grid(np.asarray(host["xland"], np.float32)),
            "lakemask": grid(host["lakemask"])}
-    initial_state, _ = lake_state.initialize_surface(
+    initial_state, *_ = lake_state.initialize_surface(
         wrf, SimpleNamespace(lake_state_source="era5"), valid_time=kwargs["start_time"],
         latitude=grid(kwargs["latitude_deg"]), longitude=grid(kwargs["longitude_deg"]))
     np.testing.assert_array_equal(asked[1][2], forcing_ice)
