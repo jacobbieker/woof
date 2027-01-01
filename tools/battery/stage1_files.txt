@@ -5495,3 +5495,4 @@ tests/test_chem_gas_profile_cbmz_parity.py
 tests/test_ifs_sso.py
 tests/test_obstacles_split.py
 tests/test_ifs_spp_table.py
+tests/test_ifs_vdf_oracle_fixtures.py

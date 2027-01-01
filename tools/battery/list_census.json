@@ -4729,7 +4729,8 @@
     "tests/test_chem_gas_profile_cbmz_parity.py": 4,
     "tests/test_ifs_sso.py": 7,
     "tests/test_obstacles_split.py": 6,
-    "tests/test_ifs_spp_table.py": 2
+    "tests/test_ifs_spp_table.py": 2,
+    "tests/test_ifs_vdf_oracle_fixtures.py": 5
    }
   },
   "always": {
