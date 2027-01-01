@@ -97,3 +97,65 @@ def factor(label: str, pattern, *, magnitude: int = 0, xp=np):
     if not 0 <= magnitude < len(p.xmag):
         raise ValueError(f"IFS SPP {label} has {len(p.xmag)} amplitude(s); asked for {magnitude}")
     return xp.exp(p.mu[magnitude] + p.xmag[magnitude] * pattern)
+
+
+#: WOOF consumers of the table so far (``RunConfig.ifs_spp``, comma-separated labels): HSDT on the IFS
+#: orographic drag (ifs_gwd = 1, woof.core.ifs_gwd_route).
+CONSUMERS = ("HSDT",)
+#: The pattern is clipped at this many standard deviations (WOOF's spectral generator clips; the IFS's does not
+#: say so in the definition): a factor of exp(3 * 0.52) at most for HSDT.
+CUTOFF_SIGMA = 3.0
+
+
+def labels(value: str) -> tuple[str, ...]:
+    """``RunConfig.ifs_spp`` as labels ('' -> none), each refused by name unless a WOOF consumer takes it."""
+    names = tuple(s.strip().upper() for s in str(value or "").split(",") if s.strip())
+    for name in names:
+        if name not in BY_LABEL:
+            raise ValueError(f"ifs_spp names {name!r}, which is no IFS SPP parameter; defined: {', '.join(BY_LABEL)}")
+        if name not in CONSUMERS:
+            raise ValueError(f"ifs_spp = {name!r}: no WOOF scheme takes that IFS parameter yet; available: "
+                             f"{', '.join(CONSUMERS)}")
+    if len(set(names)) != len(names):
+        raise ValueError(f"ifs_spp names a parameter twice: {value!r}")
+    return names
+
+
+def pattern_config():
+    """The IFS pattern's statistics on WOOF's spectral AR(1) generator (woof.ensemble.stochastic): DEFINE_SPP_IFS's
+    decorrelation time, standard deviation and correlation length.  The generator is WOOF's (the IFS uses its own
+    spectral pattern generator); the statistics are the IFS's."""
+    from woof.ensemble.stochastic import StochasticConfig
+    return StochasticConfig(kind="ifs_spp", stddev=SDEV, cutoff_sigma=CUTOFF_SIGMA, lengthscale_m=XLCOR_M,
+                            timescale_s=TAU_S)
+
+
+class IfsSppPattern:
+    """One perturbation's pattern for one run: stream 2**31 + its IFS seed offset, seeded by ``seed``.  Its first
+    draw starts in the stationary state (the pattern's full variance), as the IFS starts a forecast, not from
+    WRF's zero state, which with a 72 h decorrelation time would leave a short forecast unperturbed."""
+
+    def __init__(self, label: str, shape_yx, *, dx: float, dy: float, dt: float, seed: int):
+        from woof.ensemble.stochastic import WrfStochasticPattern
+        p = BY_LABEL[label]
+        self.label = label
+        self.pattern = WrfStochasticPattern(pattern_config(), tuple(shape_yx), dx=dx, dy=dy, dt=dt,
+                                            member_seed=int(seed), stream_id=(1 << 31) + int(p.seed_offsets[0]))
+        self.step = -1
+
+    def advance(self):
+        """The next draw (float32 (ny, nx)): consecutive calls, one per consumer call."""
+        import math
+        pat = self.pattern
+        if self.step < 0:
+            # stationary start: the innovation of a first draw scaled to the stationary variance
+            held = pat.amplitude
+            pat.amplitude = held * (1.0 / math.sqrt(-math.expm1(-2.0 * pat.dt / pat.config.timescale_s)))
+            try:
+                field = pat.advance(0)
+            finally:
+                pat.amplitude = held
+        else:
+            field = pat.advance(self.step + 1)
+        self.step += 1
+        return field
