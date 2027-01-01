@@ -7,6 +7,15 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Anelastic LES leaf, stage 2 (research tier): the dry Lipps-Hemler dynamics, `woof.core.anelastic.leaf`.
+  - RK3 with a projection every stage; flux-form 5th/3rd-order upwind advection; buoyancy; Smagorinsky-Lilly
+    mixing; a surface heat flux.
+  - It takes its own opt-in settings (`AnelasticConfig`), and exact mode refuses it by name.
+  - A warm bubble rises, holding the constraint at rounding and conserving its heat. CUDA and Metal.
+- Anelastic LES leaf (research tier, in progress): the pressure-Poisson solver `woof.core.anelastic.poisson`.
+  - It solves `div(rho0 grad pi)` on the periodic C-grid with a DFT in x and y and a tridiagonal solve in z.
+  - The projection leaves `div(rho0 u)` at rounding, and the solver is second order against an analytic solution.
+  - CUDA and Metal run the same array code. No run option uses it yet.
 - hex: the `--obstacle-heat-opt 2` facets take shortwave and longwave on the WOOF-physics route.
   - Rays are marched over the Voronoi cells for obstacle shadows and for the sky and ground view factors.
   - The sun is WRF's solar geometry per column. SWDDIR, SWDDIF, ALBEDO, GLW, TSK and EMISS come from the physics

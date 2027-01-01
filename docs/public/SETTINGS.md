@@ -1015,3 +1015,5 @@ out; `woof domain` and the physics profiles write values of their own.
 | `obstacle_wall_material` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
 | `obstacle_roof_material` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
 | `ifs_gwd` | 0 | 1 adds the IFS orographic and non-orographic gravity-wave drag after the boundary layer (opt-in; not with `gwd_opt`). |
+| `ifs_spp` | empty | IFS SPP parameters to perturb (so far `HSDT`, with `ifs_gwd`); single forecasts only for now. |
+| `ifs_spp_seed` | 0 | Seed of the `ifs_spp` patterns. |
