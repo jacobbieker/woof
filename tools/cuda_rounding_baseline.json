@@ -4008,6 +4008,10 @@
     "sha256": "f85a846fd6f0d6b311d1b50734d217a5f801d008aaff6124123018dc8b3649c4"
    },
    {
+    "file": "woof/core/kernels/ecrad_rrtm.cu",
+    "sha256": "5af4339c0a583fbfb3890c0251d0fcc267d53711f8eca0a3f80789110903db7f"
+   },
+   {
     "file": "woof/core/kernels/ecrad_tripleclouds.cu",
     "sha256": "239739761f58f922f43b082c6f2f2ca03b0d53ebbdd8ed3d076d1234bd55d6ad"
    },
@@ -6607,7 +6611,7 @@
    },
    {
     "file": "woof/core/ecrad.py",
-    "sha256": "79bec675cf4c7829b34da7b5538a0589fe52414116274480072aa74cf62a911b"
+    "sha256": "81fcbf286cf2a18b20efad7e2cefe69dfb492d552b24c667b09d0d8d643beeec"
    },
    {
     "file": "woof/core/etanew.py",
@@ -6723,7 +6727,7 @@
    },
    {
     "file": "woof/core/kernel_frame_recordings.py",
-    "sha256": "d1e2d28b74be6be56a3120b44b14df8465b7e6f9991ea7e44127b85f88d62c5c"
+    "sha256": "443757b4dcf6234b9df4bd92054c19f838ee400a218b7d44458f4afc75cb67ce"
    },
    {
     "file": "woof/core/kernels/__init__.py",
@@ -6895,7 +6899,7 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "dd4ef8447be3794fdbc69a664d5f47e09ad960e8f993505c93a99b41e5cb4387"
+    "sha256": "a6703ff9e43625f8bcb0b53b10293ad5c86217fefb91ecf0309a20336623adde"
    },
    {
     "file": "woof/core/refl.py",

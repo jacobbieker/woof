@@ -178,7 +178,7 @@ def test_mcica_sw_word_for_word_against_ecrad():
 def test_a_data_file_that_is_not_the_pinned_one_is_refused(tmp_path, monkeypatch):
     from woof.core import ecrad_data
     monkeypatch.setenv(ecrad_data.ENV, str(tmp_path))
-    (tmp_path / "mcica_gamma.nc").write_bytes(b"x" * 10)
+    (tmp_path / "data__mcica_gamma.nc").write_bytes(b"x" * 10)
     with pytest.raises(ValueError, match="refusing a different file"):
         ecrad_data.path("mcica_gamma.nc")
     with pytest.raises(KeyError):
