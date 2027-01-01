@@ -2048,7 +2048,12 @@ the IFS random-number stream (radiation_mcica_lw/_sw,
 radiation_cloud_generator, radiation_cloud_cover, radiation_pdf_sampler,
 radiation_adding_ica_sw, radiation_random_numbers_mix; (C) ECMWF). The
 opt-in ecRad option fetches ecRad's data files (woof/core/ecrad_data.py)
-on first use; WOOF does not ship them. ecRad's gas
+on first use; WOOF does not ship them. woof/core/kernels/ecrad_rrtm.cu
+holds ecRad's RRTMG-IFS gas optics: its ifsrrtm routines (RRTMG, (C) AER,
+3-clause BSD, as modified by ECMWF) translated by
+tools/ecrad_rrtm/transcribe_rrtm.py, and radiation_ifs_rrtm's gas_optics
+glue ((C) ECMWF). woof/core/ecrad_tables.py builds their tables from
+ecRad's fetched sources and data files on first use. ecRad's gas
 optics (ifsrrtm, data/RADRRTM and data/RADSRTM) are a modified RRTMG
 from Atmospheric & Environmental Research, Inc. (AER), 3-clause BSD.
 ecRad's licence and NOTICE are retained in

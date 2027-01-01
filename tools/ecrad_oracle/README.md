@@ -41,3 +41,18 @@ ecRad is Apache-2.0, (C) ECMWF (`licenses/LICENSE-ecRad-Apache-2.0.txt`,
 `licenses/NOTICE-ECMWF-ecRad.txt`). Its gas optics (`ifsrrtm`, `data/RADRRTM`, `data/RADSRTM`) are
 AER's RRTMG, 3-clause BSD (`licenses/LICENSE-AER-RRTMG-BSD-3-Clause-ecRad.txt`). The ecCKD definition
 files in `data/` carry no terms of their own and ship under the repository's Apache-2.0 licence.
+
+## RRTMG-IFS tables
+
+`dump_rrtm_tables.F90` links the ecRad build's libraries, runs ecRad's own table setup (`SURRTAB`,
+`SURRTPK`, `SURRTRF`, `RRTM_INIT_140GP`, `SRTM_INIT`, as `setup_gas_optics` does) and writes every table
+the gas optics read at run time. `woof/core/ecrad_tables.json` pins the sha256 of each one. WOOF builds the
+same tables from ecRad's fetched sources (`woof/core/ecrad_tables.py`), and the build must match every
+pin.
+
+```
+E=<scm-work>/env/.pixi/envs/default; S=<work-dir>/ecrad
+$E/bin/gfortran -O2 -cpp -ffree-line-length-none -I$S/include -I$S/mod tools/ecrad_oracle/dump_rrtm_tables.F90 \
+  -L$S/lib -lifsrrtm -lutilities -lifsaux -ldrhook -o dump_rrtm_tables
+LD_LIBRARY_PATH=$E/lib ./dump_rrtm_tables $S/data tables.bin
+```

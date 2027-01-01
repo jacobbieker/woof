@@ -25,6 +25,7 @@ ecRad's words.
 """
 from __future__ import annotations
 
+import json
 from functools import lru_cache
 from pathlib import Path
 
@@ -333,4 +334,141 @@ def mcica_sw(cloud_fraction, fractional_std, overlap_param, iseed, cos_sza, od, 
         for k, a in zip(names, res):
             out[k][s] = a
     out["cloud_cover"] = xp.where(mu0 > 0.0, cover, -1.0)
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------------
+# RRTMG-IFS gas optics (kernels/ecrad_rrtm.cu: ecRad's ifsrrtm routines, translated by
+# tools/ecrad_rrtm/transcribe_rrtm.py, and radiation_ifs_rrtm's gas_optics glue)
+
+RRTM_KERNEL = KERNEL.parent / "ecrad_rrtm.cu"
+RRTM_LAYOUT = Path(__file__).resolve().parent / "ecrad_rrtm_layout.json"
+#: radiation_gas_constants: molar masses (g mol-1) and the order ecrad_rrtm_gas_optics takes the gases in
+AIR_MOLAR_MASS = 28.970
+GASES = ("h2o", "co2", "ch4", "n2o", "no2", "cfc11", "cfc12", "hcfc22", "ccl4", "o3")
+GAS_MOLAR_MASS = {"h2o": 18.0152833, "co2": 44.011, "o3": 47.9982, "n2o": 44.013, "co": 28.0101, "ch4": 16.043,
+                  "o2": 31.9988, "cfc11": 137.3686, "cfc12": 120.914, "hcfc22": 86.469, "ccl4": 153.823,
+                  "no2": 46.0055}
+#: radiation_config defaults
+MIN_GAS_OD_LW = 1.0e-15
+MIN_GAS_OD_SW = 0.0
+_RRTM_GLUE_D = (607, 116)
+_RRTM_GLUE_I = (7, 4)
+RRTM_CHUNK = 256
+
+
+def rrtm_kernel_source() -> str:
+    kernels = KERNEL.parent
+    return ((kernels / "glibc_flt32.cuh").read_text() + "\n" + (kernels / "glibc_flt64.cuh").read_text() + "\n"
+            + RRTM_KERNEL.read_text())
+
+
+def _ws_formula(name):
+    import re
+    m = re.search(rf"#define {name}\(klev\) \((\d+) \* \(klev\) \+ (\d+)\)", RRTM_KERNEL.read_text())
+    return int(m.group(1)), int(m.group(2))
+
+
+_LAYOUT_MODULES = {"l": "YOERRTA", "s": "YOESRTA"}
+_LAYOUT_SHARED = {"lwn": "YOERRTWN", "lrf": "YOERRTRF", "swn": "YOESRTWN"}
+
+
+def _table_key(name: str) -> str:
+    import re
+    base, suf = name.rsplit("_", 1)
+    if suf in _LAYOUT_SHARED:
+        return f"{_LAYOUT_SHARED[suf]}%{base.upper()}"
+    m = re.fullmatch(r"([ls])(\d+)", suf)
+    return f"{_LAYOUT_MODULES[m.group(1)]}{m.group(2)}%{base.upper()}"
+
+
+@lru_cache(maxsize=None)
+def _rrtm_host_tables():
+    """The table buffers in the generated bind function's layout, plus TOTPLNK and DELWAVE."""
+    from woof.core import ecrad_tables
+    tables = ecrad_tables.tables()
+    layout = json.loads(RRTM_LAYOUT.read_text())
+    nd = sum(e["size"] for e in layout if e["kind"] == "double")
+    ni = sum(e["size"] for e in layout if e["kind"] == "int")
+    d, i = np.zeros(nd), np.zeros(max(ni, 1), np.int32)
+    for e in layout:
+        flat = np.asarray(tables[_table_key(e["name"])]).ravel(order="F")
+        if flat.size != e["size"]:
+            raise ValueError(f"{e['name']}: table has {flat.size} words, layout {e['size']}")
+        if e["kind"] == "double":
+            d[e["offset"]:e["offset"] + e["size"]] = flat
+        else:
+            i[e["offset"]:e["offset"] + e["size"]] = flat
+    totplnk = np.asarray(tables["YOERRTWN%TOTPLNK"]).ravel(order="F")
+    delwave = np.asarray(tables["YOERRTWN%DELWAVE"]).ravel(order="F")
+    return d, i, totplnk, delwave
+
+
+def gas_scale_factors(units: dict) -> np.ndarray:
+    """``set_units(IMassMixingRatio)``'s factor per gas of :data:`GASES`: 1 for a gas given as a mass mixing
+    ratio (or absent), ``1 * M_gas / M_air`` for one given as a volume mixing ratio."""
+    out = np.ones(len(GASES))
+    for k, g in enumerate(GASES):
+        if units.get(g) == "vmr":
+            out[k] = 1.0 * GAS_MOLAR_MASS[g] / AIR_MOLAR_MASS
+    return out
+
+
+def rrtm_gas_optics(pressure_hl, temperature_hl, gases: dict, units: dict, skin_temperature, cos_sza, lw_albedo,
+                    *, solar_irradiance=1366.0, min_gas_od_lw=MIN_GAS_OD_LW, min_gas_od_sw=MIN_GAS_OD_SW, xp=None,
+                    chunk=RRTM_CHUNK):
+    """ecRad's RRTMG-IFS ``gas_optics`` (with ``planck_function_atmos``/``_surf``) on ``ncol`` columns, level 0
+    at the top.  ``gases`` maps names of :data:`GASES` to (ncol, nlev) arrays (absent gases are zero) in the
+    units ``units`` names ("mmr" or "vmr"); ``lw_albedo`` (ncol, 140) is 1 - the surface emissivity per
+    g-point.  Returns ``od_lw`` (ncol, nlev, 140), ``planck_hl`` (ncol, nlev + 1, 140), ``lw_emission``
+    (ncol, 140), ``od_sw``, ``ssa_sw`` (ncol, nlev, 112) and ``incoming_sw`` (ncol, 112)."""
+    import cupy as cp
+    xp = xp or cp
+    ph = _f64(xp, pressure_hl)
+    ncol, nh = ph.shape
+    nlev = nh - 1
+    th = _f64(xp, temperature_hl)
+    _check("temperature_hl", th, (ncol, nlev + 1))
+    unknown = set(gases) - set(GASES)
+    if unknown:
+        raise ValueError(f"gases not taken by the RRTMG-IFS gas optics: {sorted(unknown)}")
+    gas = xp.zeros((len(GASES), ncol, nlev), xp.float64)
+    for k, g in enumerate(GASES):
+        if g in gases:
+            a = _f64(xp, gases[g])
+            _check(g, a, (ncol, nlev))
+            gas[k] = a
+    scale = xp.asarray(gas_scale_factors(units))
+    skin, mu0 = _f64(xp, skin_temperature), _f64(xp, cos_sza)
+    _check("skin_temperature", skin, (ncol,))
+    _check("cos_sza", mu0, (ncol,))
+    alb = _f64(xp, lw_albedo)
+    _check("lw_albedo", alb, (ncol, 140))
+    d, i, totplnk, delwave = _rrtm_host_tables()
+    d, i, totplnk, delwave = (xp.asarray(a) for a in (d, i, totplnk, delwave))
+    out = {"od_lw": xp.zeros((ncol, nlev, 140)), "planck_hl": xp.zeros((ncol, nlev + 1, 140)),
+           "lw_emission": xp.zeros((ncol, 140)), "od_sw": xp.zeros((ncol, nlev, 112)),
+           "ssa_sw": xp.zeros((ncol, nlev, 112)), "incoming_sw": xp.zeros((ncol, 112))}
+    wd = _ws_formula("ECR_WS_D")
+    wi = _ws_formula("ECR_WS_I")
+    per_d = _RRTM_GLUE_D[0] * nlev + _RRTM_GLUE_D[1] + wd[0] * nlev + wd[1]
+    per_i = _RRTM_GLUE_I[0] * nlev + _RRTM_GLUE_I[1] + wi[0] * nlev + wi[1]
+    fn = _module(rrtm_kernel_source()).get_function("ecrad_rrtm_gas_optics")
+    for c0 in range(0, ncol, chunk):
+        c1 = min(ncol, c0 + chunk)
+        n = c1 - c0
+        s = slice(c0, c1)
+        ws_d = xp.zeros(n * per_d, xp.float64)
+        ws_i = xp.zeros(n * per_i, xp.int32)
+        fatal = xp.zeros(n, xp.int32)
+        res = {k: xp.zeros((n,) + v.shape[1:]) for k, v in out.items()}
+        fn(*_grid(n, 64), (np.int32(n), np.int32(nlev), d, i, totplnk, delwave, ph[s], th[s],
+                           xp.ascontiguousarray(gas[:, s]), scale, skin[s], mu0[s], np.float64(solar_irradiance),
+                           np.float64(min_gas_od_lw), np.float64(min_gas_od_sw), alb[s],
+                           res["od_lw"], res["planck_hl"], res["lw_emission"], res["od_sw"], res["ssa_sw"],
+                           res["incoming_sw"], ws_d, ws_i, fatal))
+        if int(xp.asnumpy(fatal).max() if hasattr(xp, "asnumpy") else fatal.max()) != 0:
+            raise RuntimeError("ecRad RRTMG gas optics: workspace overrun or a fatal branch in the translation")
+        for k in out:
+            out[k][s] = res[k]
     return out

@@ -4674,6 +4674,18 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
     frames=MappingProxyType({"ecrad_mcica": 2432}),
 ),)
 
+# ecRad RRTMG-IFS gas optics (ecrad_rrtm), the unit's own composed module (woof.core.ecrad.rrtm_kernel_source) on
+# an RTX 3070 Laptop GPU, sm_86 NVRTC 13.4.92, 2027-01-01: 128 B (ecrad_rrtm_gas_optics).
+KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
+    replace(row, complete=False) if "ecrad_rrtm" not in row.frames else row
+    for row in KERNEL_LOCAL_FRAME_RECORDINGS)
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="rtx-3070-laptop-aero", device="NVIDIA GeForce RTX 3070 Laptop GPU",
+    compute_capability="86", nvrtc_build="13.4.92", platform_family="linux",
+    measured="2027-01-01", complete=False,
+    frames=MappingProxyType({"ecrad_rrtm": 128}),
+),)
+
 # MADE/SORGAM (chem_sorgam), production loader on the RTX A6000 workstation,
 # sm_86 NVRTC 13.4.92, 2026-11-08, both GPUWM_WRF_EXACT modes: 672 B (the
 # widest of chem_sorgam, chem_sorgam_drydep, chem_sorgam_sum_pm and chem_sorgam_ic).
