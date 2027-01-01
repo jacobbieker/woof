@@ -85,17 +85,27 @@ def test_door_refuses_what_chem_opt_7_does_not_carry(tmp_path, key, value):
                                      f" {key} = {value}, {value},"))
 
 
-def _run(steps):
+def _run(steps, aq=False):
     import cupy as cp
     from test_chem_radm2sorg_chain_gpu import NX, NY, NZ, _column
     from woof.core.chem_context import ChemClock, ChemContext, allocation_shape, chem_processes
     from woof.core.chem_state import process_attr
 
-    table = chem_table.load_sets(["cbmz_mosaic_4bin"])
+    table = chem_table.load_sets(["cbmz_mosaic_4bin_aq" if aq else "cbmz_mosaic_4bin"])
     met = {k: cp.asarray(v) for k, v in _column().items()}
+    met["exch_h"] = cp.full((NZ, NY, NX), np.float32(5.0))
+    met["qi"] = cp.zeros((NZ, NY, NX), cp.float32)
     met.update({name: cp.full((NY, NX), value, dtype=cp.float32) for name, value in
                 (("xlat", 45.0), ("xlong", 0.0), ("gsw", 640.0))})
     state = SimpleNamespace()
+    state.w = cp.full((NZ + 1, NY, NX), np.float32(0.5))
+    if aq:
+        # a cloud on levels 1-2 (about 0.7-2 km), rain from it down
+        met["qc"] = cp.zeros((NZ, NY, NX), cp.float32)
+        met["qc"][1:3] = np.float32(3e-4)
+        state.mp_wetscav = cp.zeros((5, NZ, NY, NX), cp.float32)
+        state.mp_wetscav[0, 1:3] = np.float32(2e-4)
+        state.mp_wetscav[1, :3] = np.float32(5e-4)
     for row in table.rows:
         setattr(state, row.state_attr, cp.full((NZ, NY, NX), np.float32(1e-16)))
     prep = SimpleNamespace(get=met.get)
@@ -113,7 +123,9 @@ def _run(steps):
     ddvel = cp.zeros((len(table.rows), NY, NX), dtype=cp.float32)
     dt = 60.0
     cfg = SimpleNamespace(dt=dt, chemdt=0.0, kemit=1, photdt=0.0, aer_ra_feedback=0, aer_op_opt=0, cu_diag=0,
-                          chem_sources="", n2o5_hetchem=1, emiss_opt=0, vertmix_onoff=1)
+                          chem_sources="", n2o5_hetchem=1, emiss_opt=0, vertmix_onoff=1,
+                          chem_sets="cbmz_mosaic_4bin_aq" if aq else "cbmz_mosaic_4bin", wetscav_onoff=1 if aq else 0,
+                          mp_physics=2, aer_drydep_opt=1)
 
     def ctx_for(ktau):
         return ChemContext(state, cfg, table, prep=prep, physics_fields=met, diag=diag, ddvel=ddvel,
@@ -162,7 +174,7 @@ def test_cbmz_mosaic_chain_runs_and_repeats():
     print("cbmz_mosaic chain sha256", digest.hexdigest())
 
 
-def _forecast(steps, sources="", monkeypatch=None):
+def _forecast(steps, sources="", monkeypatch=None, aq=False):
     """A short WRF-route forecast: test_chem_transport's moist bubble through woof.core.dycore.run_steps with
     chem_opt = 7's set, so the chem driver's cold start, prep, transport, vertical mixing, ledger and every
     process run as in a model step.  The bubble has no physics; Fast-TUV's latitude and longitude are handed in
@@ -173,8 +185,9 @@ def _forecast(steps, sources="", monkeypatch=None):
     from woof.core.dycore import run_steps
 
     # No PBL scheme: the dycore's LES closure mixes the chem rows (chem_vertmx.les_mixing).
-    cfg, state = _bubble_case(chem_sets="cbmz_mosaic_4bin", chem_conv_tr=0, n2o5_hetchem=1, diff_opt=2, km_opt=2,
-                              chem_sources=sources)
+    extra = dict(chem_sets="cbmz_mosaic_4bin_aq", mp_physics=2, wetscav_onoff=1, aer_drydep_opt=1) if aq else \
+        dict(chem_sets="cbmz_mosaic_4bin")
+    cfg, state = _bubble_case(chem_conv_tr=0, n2o5_hetchem=1, diff_opt=2, km_opt=2, chem_sources=sources, **extra)
     ny, nx = state.p.shape[1:]
 
     def plane(value, dtype=cp.float32):
@@ -183,7 +196,7 @@ def _forecast(steps, sources="", monkeypatch=None):
     state.physics = SimpleNamespace(
         fields={"xlat": plane(45.0), "xlong": plane(0.0), "ust": plane(0.3), "rmol": plane(-0.01),
                 "znt": plane(0.1), "tsk": plane(300.0), "gsw": plane(600.0), "vegfra": plane(50.0),
-                "ivgtyp": land},
+                "ivgtyp": land, "exch_h": cp.full(state.p.shape, 5.0, cp.float32)},
         noah_params=SimpleNamespace(lutype="USGS"))
     from datetime import datetime
     state.chem.start_time = datetime(2026, 6, 21, 12)
@@ -212,3 +225,81 @@ def test_a_chem_opt_7_forecast_runs_and_repeats(sources, monkeypatch):
         digest.update(row.name.encode() + np.ascontiguousarray(a[row.name]).tobytes())
     assert (a["hcl"] > 1e-16).any() and (a["o3"] > 1e-3).any()
     print(f"chem_opt 7 forecast [{sources or 'no emissions'}] sha256", digest.hexdigest())
+
+
+# ---- chem_opt 9 (CBMZ_MOSAIC_4BIN_AQ) ----------------------------------------------------------------------------
+
+def test_aq_set_rows_and_gating():
+    table = chem_table.load_sets(["cbmz_mosaic_4bin_aq"])
+    assert set(table.names) == set(chem_cbmz.package(True)) and len(table.rows) == 133
+    assert {"activation.mosaic", "cloudchem.mosaic", "wetdep.mosaic"} <= set(table.processes)
+    # mixactivate mixes the aerosol, vertmx only the gases (dry_dep_driver.F:776-790)
+    assert len(table.rows_for("mixing.vertmx")) == 53 and len(table.rows_for("activation.mosaic")) == 80
+    seven = chem_table.load_sets(["cbmz_mosaic_4bin"])
+    assert len(seven.rows_for("mixing.vertmx")) == 97 and "activation.mosaic" not in seven.processes
+
+
+DOOR9 = DOOR.replace(" chem_opt = 7, 7,", " chem_opt = 9, 9,") + " cldchem_onoff = 1, 1,\n wetscav_onoff = 1, 1,\n"
+
+
+@needs_optin
+def test_door_maps_chem_opt_9_with_lin(tmp_path):
+    from test_namelist_door_rule import INPUT_TEXT, _import
+    text, _ = _import(tmp_path, INPUT_TEXT.replace("mp_physics = 10, 10", "mp_physics = 2, 2") + "&chem\n" + DOOR9 + "/\n")
+    shared = tomllib.loads(text)["shared"]
+    assert shared["chem_sets"] == "cbmz_mosaic_4bin_aq" and shared["wetscav_onoff"] == 1
+
+
+@needs_optin
+def test_wet_scavenging_needs_a_microphysics_with_fluxes():
+    from woof.core import chem_mosaic_wetdep
+    cfg = SimpleNamespace(chem_sets="cbmz_mosaic_4bin_aq", chem_sources="", wetscav_onoff=1, mp_physics=8)
+    table = chem_table.load_sets(["cbmz_mosaic_4bin_aq"])
+    assert "mp_physics = 8" in chem_mosaic_wetdep._table_refusal(table, cfg)
+    for mp in (2, 40):
+        cfg.mp_physics = mp
+        assert chem_mosaic_wetdep._table_refusal(table, cfg) is None
+
+
+@needs_optin
+@pytest.mark.gpu
+@requires_gpu
+def test_cbmz_mosaic_aq_chain_runs_and_repeats():
+    """chem_opt 9's chain: activation (mixactivate), cloud chemistry and wet scavenging with the rest."""
+    optin.load("wrfchem_pnnl")
+    from woof_wrfchem_pnnl import activate
+    if activate.byo_reason():
+        pytest.skip(activate.byo_reason())
+    table, a, start = _run(4, aq=True)
+    _table, b, _ = _run(4, aq=True)
+    for name in a:
+        assert np.array_equal(a[name], b[name], equal_nan=True), name
+    for row in table.rows:
+        assert np.isfinite(a[row.name]).all() and (a[row.name] >= 0).all(), row.name
+    # the cloud activates aerosol into cloud-borne rows, and the rain takes some away
+    assert any((a[f"so4_cw0{n}"] > 1e-10).any() for n in range(1, 5))
+    assert (a["mosaic_cldfra"] > 0).any() and (a["mosaic_qndrop"] > 0).any()
+    digest = hashlib.sha256()
+    for name in sorted(a):
+        digest.update(name.encode() + np.ascontiguousarray(a[name]).tobytes())
+    print("cbmz_mosaic_aq chain sha256", digest.hexdigest())
+
+
+@needs_optin
+@pytest.mark.gpu
+@requires_gpu
+def test_a_chem_opt_9_forecast_with_lin_runs_and_repeats(monkeypatch):
+    """chem_opt 9 on the moist bubble with Lin microphysics (mp_physics 2), whose wet-scavenging fluxes the wet
+    scavenging reads."""
+    optin.load("wrfchem_pnnl")
+    from woof_wrfchem_pnnl import activate
+    if activate.byo_reason():
+        pytest.skip(activate.byo_reason())
+    table, a = _forecast(4, "", monkeypatch, aq=True)
+    _table, b = _forecast(4, "", monkeypatch, aq=True)
+    digest = hashlib.sha256()
+    for row in table.rows:
+        assert np.array_equal(a[row.name], b[row.name], equal_nan=True), row.name
+        assert np.isfinite(a[row.name]).all() and (a[row.name] >= 0).all(), row.name
+        digest.update(row.name.encode() + np.ascontiguousarray(a[row.name]).tobytes())
+    print("chem_opt 9 forecast sha256", digest.hexdigest())

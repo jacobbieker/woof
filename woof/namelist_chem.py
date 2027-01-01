@@ -573,6 +573,7 @@ PROCESS_SWITCH_CARRIERS = {"gas_drydep_opt": {"drydep.wesely": 1},
                                          "emission.inventory": 6,
                                          "emission.cbmz": 4},
                            "gas_ic_opt": {"chem.radm2": 1, "chem.cbmz": 1},
+                           "cldchem_onoff": {"cloudchem.mosaic": 1},
                            "aer_ic_opt": {"aerosol.sorgam": 1, "aerosol.mosaic": 1}}
 CHEM_PROCESS_PATH = {"drydep.wesely": "core/chem_drydep_gas.py",
                      "drydep.gocart": "core/chem_drydep_aerosol.py",
@@ -586,6 +587,7 @@ CHEM_PROCESS_PATH = {"drydep.wesely": "core/chem_drydep_gas.py",
                                        "aerosols_sorgam_init)",
                      "chem.cbmz": "core/chem_cbmz.py (cold_start: make_chem_profile)",
                      "drydep.mosaic": "core/chem_mosaic_drydep.py",
+                     "cloudchem.mosaic": "core/chem_mosaic_cloudchem.py",
                      "emission.cbmz": "core/chem_cbmz_emiss.py",
                      "aerosol.mosaic": "core/chem_mosaic.py (mosaic_init_wrf_mixrats is compiled out "
                                        "in WRF)"}

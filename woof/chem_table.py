@@ -97,6 +97,9 @@ CHEM_PROCESS_MODULES: Mapping[str, str] = MappingProxyType({
     "aerosol.mosaic": "woof.core.chem_mosaic",
     "drydep.mosaic": "woof.core.chem_mosaic_drydep",
     "emission.cbmz": "woof.core.chem_cbmz_emiss",
+    "activation.mosaic": "woof.core.chem_mosaic_activation",
+    "cloudchem.mosaic": "woof.core.chem_mosaic_cloudchem",
+    "wetdep.mosaic": "woof.core.chem_mosaic_wetdep",
 })
 
 #: The module of a process the run brings to every transported row
