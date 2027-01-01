@@ -1617,6 +1617,11 @@ class Translator:
         for lo, hi in v.dims:
             exts.append(em.emit(("bin", "+", ("bin", "-", hi, lo), ("num", "1")))[0])
         code = "*".join(f"({e})" for e in exts)
+        if v.kind == "bool":
+            # a LOGICAL array: bytes carved from the integer stack (whole words)
+            self.workspace_arrays.append((r.name, v.name, v.kind, v.dims))
+            return (f"    bool *{_cid(v.name)} = reinterpret_cast<bool *>(mod.ws_i); "
+                    f"mod.ws_i += (({code}) + 3) / 4;")
         buf = {"double": "ws_d", "int": "ws_i", "float": "ws_f"}.get(v.kind)
         if buf is None:
             raise NotImplementedError(f"{r.name}: workspace for a {v.kind} array {v.name}")

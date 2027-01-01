@@ -437,6 +437,7 @@
       call put_i([p_hysw_a06], 1)
       call put_i([p_hysw_a07], 1)
       call put_i([p_hysw_a08], 1)
+      call put_i([p_msa], 1)
       call put_i([p_msa_a01], 1)
       call put_i([p_msa_a02], 1)
       call put_i([p_msa_a03], 1)
