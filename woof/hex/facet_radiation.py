@@ -84,14 +84,23 @@ def attach(cp, facets, heat_cells, mesh, host_mesh, solid, *, n_real=None) -> Me
     boundary)."""
     a = mesh.arrays
     xyz = np.stack([np.asarray(a[n], np.float64) for n in ("xCell", "yCell", "zCell")], axis=-1)
-    nc = xyz.shape[0]
-    radius = float(np.linalg.norm(xyz, axis=1).mean())
-    unit = _unit(xyz)
     coc = np.asarray(a["cellsOnCell"], np.int64)
     neoc = np.asarray(a["nEdgesOnCell"], np.int64)
+    n_mesh = xyz.shape[0]
+    # The resident arrays (heat cells, z_w, solid) carry a limited-area
+    # run's padded column after the mesh's cells: pad the centres and the
+    # neighbour tables to the same width (the pad column is a boundary).
+    nc = int(np.asarray(host_mesh.z_w).shape[1])
+    if nc > n_mesh:
+        pad = nc - n_mesh
+        xyz = np.concatenate([xyz, np.repeat(xyz[-1:], pad, axis=0)])
+        coc = np.concatenate([coc, np.full((pad, coc.shape[1]), -1, np.int64)])
+        neoc = np.concatenate([neoc, np.zeros(pad, np.int64)])
+    radius = float(np.linalg.norm(xyz[:n_mesh], axis=1).mean())
+    unit = _unit(xyz)
     max_edges = coc.shape[1]
     used = np.arange(max_edges)[None, :] < neoc[:, None]
-    n_real = nc if n_real is None else int(n_real)
+    n_real = n_mesh if n_real is None else min(int(n_real), n_mesh)
     boundary = (used & ((coc < 0) | (coc >= n_real))).any(axis=1)
     boundary |= np.arange(nc) >= n_real
     z_w = np.asarray(host_mesh.z_w, np.float64)
