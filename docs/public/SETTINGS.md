@@ -1014,3 +1014,4 @@ out; `woof domain` and the physics profiles write values of their own.
 | `obstacle_indoor_temperature` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `obstacle_wall_material` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
 | `obstacle_roof_material` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `ifs_gwd` | 0 | 1 adds the IFS orographic and non-orographic gravity-wave drag after the boundary layer (opt-in; not with `gwd_opt`). |

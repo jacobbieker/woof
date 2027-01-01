@@ -671,6 +671,9 @@ STATE_INFRA_ATTRS = frozenset({
     # window (woof.core.obstacles.configure_window; same attach, same
     # product binding).
     "_obstacle_window", "_obstacle_windows",
+    # obstacle_heat_opt = 2 on a split grid: the domain's level heights for
+    # the facets' rays, rebuilt from the domain geography.
+    "_obstacle_domain_heights",
     # obstacle_heat_opt = 2's facets (woof.core.obstacle_facets): rebuilt by
     # the same attach; their temperatures ride in the facets/ namespace as
     # records keyed by face, held in _obstacle_facets_restored until the
@@ -1737,6 +1740,10 @@ DRIVER_REBUILT_ATTRS = frozenset({
     "terrain_drag",
     # WRF v4.8.0 kim_tofd's VAR plane: static, rebuilt the same way.
     "sfclay_varf",
+    # ifs_gwd = 1 (woof.core.ifs_gwd_route): its statics rebuild from the prepared statics; its held
+    # non-orographic tendencies are not serialized, so a checkpoint is refused with the key on
+    # (_refuse_ifs_gwd_checkpoint), and off it is None.
+    "ifs_gwd",
     # Immutable FogDES selector and pinned classes; evolving VDFG/FGDP/DFGDP
     # are serialized in fields, and initialize_physics rebuilds this carrier.
     "fog_settling",
@@ -5788,6 +5795,14 @@ def root_external_lbc_clock_identity(state, cfg) -> str | None:
             else ROOT_EXTERNAL_LBC_CLOCK_LEGACY)
 
 
+def _refuse_ifs_gwd_checkpoint(cfg, verb: str) -> None:
+    """ifs_gwd = 1 holds the non-orographic tendencies between that scheme's own calls (woof.core.ifs_gwd_route), and
+    no checkpoint carries them: a resumed run would form them anew off its cadence."""
+    if int(getattr(cfg, "ifs_gwd", 0) or 0):
+        raise ValueError(f"ifs_gwd = 1: no checkpoint can be {verb}; the IFS non-orographic drag's held "
+                         "tendencies are not in the checkpoint, so a resume would differ from the uninterrupted run")
+
+
 def write_restart(path, state, cfg, *, run_trackers=None,
                   tree_header: dict | None = None,
                   extra_scratch_slots=(),
@@ -5807,6 +5822,7 @@ def write_restart(path, state, cfg, *, run_trackers=None,
     always written, which is what keeps every lifecycle-free checkpoint
     byte-identical.
     """
+    _refuse_ifs_gwd_checkpoint(cfg, 'written')
     with perf_timing.stage("io.restart.write_restart"), _holding_staging():
         return _write_restart(
             path, state, cfg, run_trackers=run_trackers,
@@ -11642,6 +11658,7 @@ def restore_restart(path, state, cfg, *, preserved_forcing_prefix=False) -> Rest
     and restores ``elapsed_seconds`` LAST, after
     ``attach_lateral_boundaries`` reset it to zero.
     """
+    _refuse_ifs_gwd_checkpoint(cfg, 'resumed')
     validated = _validate_restart(path, state, cfg, preserved_forcing_prefix=preserved_forcing_prefix)
     return _apply_validated_restart(validated, state, cfg)
 

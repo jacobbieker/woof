@@ -24,7 +24,9 @@ ports within a stated tolerance.
 Done so far: the opt-in door; `activate` (with `maxsat`), bitwise against its oracle on 112 cases; and the
 column driver `mixactivate` (with `explmix`, `loadaer`, `cal_cldfra2`), one thread per column, bitwise on a
 modal and a sectional tile over two calls
-(`oracle/activate`, `woof_wrfchem_pnnl/activate.py`).
+(`oracle/activate`, `woof_wrfchem_pnnl/activate.py`). MOSAIC's wrapper `mosaic_mixactivate` (`woof_wrfchem_pnnl/mosaic_mixactivate.py`): what it hands
+`mixactivate` for chem_opt 9 (MOSAIC's description, the sections' bulk hygroscopicity) is bitwise against
+`oracle/mosaic_mixactivate` on 14 columns.
 
 MOSAIC (roadmap P11, WRF v4.8.1): MOSAIC v1's box `mosaic` (`chem/module_mosaic_therm.F`, the whole call tree:
 MESA phase state, ASTEM gas-particle transfer, SOA partitioning, n2o5_hetchem's uptake) runs one thread per

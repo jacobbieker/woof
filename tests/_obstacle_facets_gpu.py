@@ -337,8 +337,7 @@ def _driver_sun():
                   albedo=cp.full((ny, nx), 0.15, cp.float32),
                   swdown=cp.full((ny, nx), 550.0, cp.float32))
     driver = SimpleNamespace(
-        obstacle_sun_geography=(datetime(2026, 6, 21, 12, 0), lat, lon,
-                                (ny // 2) * nx + nx // 2),
+        obstacle_sun_geography=(datetime(2026, 6, 21, 12, 0), lat, lon),
         ra_sw_physics=1, radt_seconds=600.0, fields=fields)
     state = SimpleNamespace(physics=driver, elapsed_seconds=4 * 3600.0 + 30.0,
                             p=np.zeros((8, ny, nx)),

@@ -315,8 +315,9 @@ def verify_hrrr_native_static(
         raise ValueError("root static receipt cache name mismatch")
 
     with np.load(cache_path, allow_pickle=False) as stored:
-        from woof.static.orographic import GWDO_480_EXTRA_FIELDS, OROGRAPHIC_ROWS
-        optional = ({"LAKE_DEPTH", "SLOPECAT"} | set(OROGRAPHIC_ROWS) | set(GWDO_480_EXTRA_FIELDS)) & set(
+        from woof.static.orographic import GWDO_480_EXTRA_FIELDS, IFS_SSO_FIELDS, OROGRAPHIC_ROWS
+        optional = ({"LAKE_DEPTH", "SLOPECAT"} | set(OROGRAPHIC_ROWS) | set(GWDO_480_EXTRA_FIELDS)
+                    | set(IFS_SSO_FIELDS)) & set(
             receipt.get("array_sha256", {}))
         expected_fields = _STATIC_ARRAY_FIELDS | optional
         if set(stored.files) != expected_fields:

@@ -7,6 +7,15 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- IFS gravity-wave drag: new opt-in `ifs_gwd = 1` (default 0, WRF route) runs OpenIFS CY48R1.1's Lott-Miller
+  subgrid-orography drag and Warner-McIntyre-Scinocca non-orographic drag (woof.core.ifs_gwd, word for word against
+  OpenIFS) after the PBL scheme. Preparation adds the four IFS subgrid-orography fields from the 30" terrain. Not
+  with `gwd_opt`; no checkpoints with it on; the hex routes do not offer it yet. Off (the default) is byte-identical.
+- Resolved obstacles, `obstacle_heat_opt = 2`: the facet energy balance runs on split grids (`[devices]` slabs and
+  streamed tiles), no longer refused. Each window keys its facets as the domain does and marches their rays over the
+  whole domain's solid mask and heights. Split checkpoints gather the owned records by face and a split resume hands
+  them back. The sun is now evaluated per column. Split equals one card word for word, including across a split
+  checkpoint and resume. CUDA and Metal.
 - Resolved obstacles, `obstacle_heat_opt = 2`: the facets exchange longwave with the sky (GLW) and the ground (TSK,
   EMISS) through their view factors, the emission linearised implicitly; the walls a facet sees are taken at its
   own temperature. An insulated slab settles at the radiative equilibrium to 1e-5 K. CUDA and Metal.
