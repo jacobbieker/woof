@@ -4761,7 +4761,23 @@ def execute_forecast(
         from woof.hex.obstacles import ObstacleSettings, attach as attach_obstacles
         settings = dict(host["obstacles"])
         settings.pop("obstacle_opt", None)
-        obstacle_receipt = attach_obstacles(stack["driver"], ObstacleSettings(**settings))
+        obstacle_receipt = attach_obstacles(stack["driver"], ObstacleSettings(**settings),
+                                            ray_mesh=(host["prepared"].mesh
+                                                      if settings.get("obstacle_heat_opt") == 2 else None))
+        heat = getattr(getattr(stack["driver"], "obstacles", None), "heat", None)
+        if getattr(heat, "rays", None) is not None:
+            # --obstacle-heat-opt 2's radiation (woof.hex.facet_radiation): the physics seam's driver
+            # every step, with WRF's solar geography on its columns.
+            from woof.hex.facet_radiation import SeamObserver, hook as facet_hook
+            prepared_mesh = host["prepared"].mesh
+            observer = SeamObserver(
+                heat, datetime.strptime(str(schedule["start_time"]), "%Y-%m-%d_%H:%M:%S"),
+                np.degrees(np.asarray(prepared_mesh.arrays["latCell"], np.float64)),
+                np.degrees(np.asarray(prepared_mesh.arrays["lonCell"], np.float64)))
+            stack["backend"].obstacle_facet_observer = observer
+            seam = getattr(stack["backend"], "_seam", None)
+            if seam is not None:
+                facet_hook(seam, observer)
         print(json.dumps({"obstacles": obstacle_receipt}, default=str), flush=True)
         output_root.mkdir(parents=True, exist_ok=True)
         (output_root / "obstacles-receipt.json").write_text(

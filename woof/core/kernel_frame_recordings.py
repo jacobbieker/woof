@@ -3943,7 +3943,8 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
 # and strict (GPUWM_WRF_EXACT=1) numerics, read 2026-12-31 on aero's RTX
 # 3070 Laptop with get_kernel + kernel_local_size_bytes:
 # obstacle_facet_heat 0 B, obstacle_facet_step 0 B, obstacle_facet_rays 0 B,
-# obstacle_facet_sun 0 B.
+# obstacle_facet_sun 0 B; the hex mesh's obstacle_facet_heat_mesh,
+# obstacle_facet_rays_mesh and obstacle_facet_sun_mesh 0 B (2027-01-01).
 KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
     replace(row, complete=False)
     if "obstacle_facets" not in row.frames else row

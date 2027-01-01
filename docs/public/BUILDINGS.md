@@ -909,8 +909,38 @@ gains what the facets give up. Both routes (WOOF-physics and the MPAS
 suite) carry the facet records in their checkpoints (`obstacle_facets`,
 keyed by face) and restore them by key. A checkpoint with facets refuses a
 run without them, and the reverse. Exact mode refuses the option by name.
-The hex facets take no shortwave or longwave yet: that needs rays on the
-Voronoi mesh. The partitioned executor refuses `--obstacle-opt` as a whole.
+On the WOOF-physics route the facets take the same shortwave and longwave
+as the WRF route's (`woof.hex.facet_radiation`):
+
+- Each facet gets a centre and a frame in the mesh's Cartesian frame, in
+  metres from a reference point on the sphere, so float32 keeps
+  millimetres. A facade sits at its edge's midpoint, facing from the solid
+  cell to the fluid one; a roof sits at its cell's centre, facing up.
+- A ray's column is the nearest cell centre, found by walking neighbours.
+  Its height is taken above the sphere, as `num / (sqrt(R^2 + num) + R)`,
+  exact at any radius.
+- View factors use the same 512 rays and are computed at attach. The sun
+  is WRF's solar geometry at each column, and SWDDIR, SWDDIF, ALBEDO, GLW,
+  TSK and EMISS come from the physics seam's `PhysicsDriver`, which a
+  `phase2_observers` hook hands over every step. The facets ask the driver
+  for the Ruiz-Arias split.
+- Checkpoints carry the shortwave held since the last radiation call
+  (`q_sw`).
+- The MPAS suite route's facets take no radiation: its radiation hands over
+  no direct/diffuse split. The partitioned executor refuses
+  `--obstacle-opt` as a whole.
+
+**Checks** (`tests/test_hex_facet_radiation.py`, CUDA and Metal, on the
+obstacle test sphere, R = 38 m):
+
+- Every view-factor ray and every sun ray the kernel marches reaches what
+  the same ray reaches when marched on the host in float64 with the exact
+  nearest cell. Two columns and three suns give agreement 1.0.
+- An isolated roof sees only sky.
+- The absorbed shortwave and the incoming longwave follow their formulas,
+  prescribed and from the seam driver's fields. The shortwave is held
+  within a radiation call.
+- Under sun and sky the slabs store what their surfaces take, to 7e-8.
 
 The hex canyon (`woof.verify.cases.hex_obstacles.run_canyon(heat=...)`,
 H/W = 1, 2.7 m cells, neutral) against the WRF route's, minutes 10 to 30.
