@@ -19,7 +19,7 @@ _PIECE_SELECTORS = {
     "radiation": ("ra_physics", "ra_lw_physics", "ra_sw_physics", "ra_rrtmg_variant"),
     "surface_layer": ("sf_sfclay_physics",),
     "land_surface": ("sf_surface_physics", "sf_surface_mosaic", "sf_urban_physics"),
-    "pbl": ("bl_pbl_physics", "topo_wind", "gwd_opt"),
+    "pbl": ("bl_pbl_physics", "topo_wind", "gwd_opt", "ifs_gwd"),
     "cumulus": ("cu_physics",),
 }
 

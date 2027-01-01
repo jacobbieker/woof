@@ -381,6 +381,10 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     assert names.index("wtddt")==names.index("opt_tdrn")+1
     names.remove("wtddt")
     from woof import correct_mode as _cm32
+    # The IFS gravity-wave drag (woof.core.ifs_gwd_route), appended last, off.
+    assert names.pop() == "ifs_gwd"
+    assert RunConfig.__dataclass_fields__["ifs_gwd"].default == 0
+    assert RunConfig.__dataclass_fields__["ifs_gwd"].kw_only
     # The opt-in facet energy balance's keys (woof.core.obstacle_facets),
     # appended last, unset.
     from woof.config import OBSTACLE_FACET_RUN_DEFAULTS
@@ -1389,6 +1393,8 @@ def _check_frozen_defaults(actual):
     assert actual.pop("lbc_outflow") == "model"
     # The AFWA turbulence diagnostics, output only, appended off.
     assert actual.pop("afwa_turb_opt") == 0
+    # The opt-in IFS gravity-wave drag, appended off.
+    assert actual.pop("ifs_gwd") == 0
     # Shin-Hong's rural drag under BEP (FQ44).
     assert actual.pop("shinhong_bep_rural_drag") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # The LES-nest box perturbation, appended off.
