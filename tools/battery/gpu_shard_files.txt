@@ -2940,6 +2940,7 @@ tests/test_var_radar.py
 tests/test_windfarm_fitch_cells_480.py
 tests/test_wrfchem_pnnl_cbmz_parity.py
 tests/test_wrfchem_pnnl_mosaic_cloudchem_parity.py
+tests/test_ifs_spp_ntiedtke.py
 tests/test_wrfchem_pnnl_mosaic_column_parity.py
 tests/test_wrfchem_pnnl_mosaic_driver_parity.py
 tests/test_wrfchem_pnnl_mosaic_mixactivate_parity.py
@@ -3073,8 +3074,6 @@ tests/test_ad_tempo_clear_air.py
 # Tests of the 3.0.20 repairs (faults found by the physics and dynamics checks of 21 and 22 Dec 2026).
 
 tests/test_first_forecast_of_a_process_gpu.py
-tests/test_metal_private_array_initializer.py
-tests/test_wrfchem_pnnl_mosaic_cloudchem_parity.py
 # SHARD-2-BEGIN
 tests/test_gf_deep_cuda.py
 tests/test_gf_shallow_cuda.py
