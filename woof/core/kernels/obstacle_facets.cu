@@ -339,8 +339,8 @@ extern "C" __global__ void obstacle_facet_heat_mesh(
 //
 // Positions are metres relative to a reference point X0 = R up0 on the
 // sphere (float32 keeps millimetres across a city).  A point P's height
-// above the sphere is (2 R up0.P + |P|^2) / (|X0 + P| + R), evaluated
-// without cancellation; its column is the cell whose centre (cell, relative
+// above the sphere is num / (sqrt(R^2 + num) + R), num = 2 R up0.P + |P|^2,
+// evaluated without cancellation; its column is the cell whose centre (cell, relative
 // to X0, all on the sphere) is nearest, found by walking from the last
 // column to nearer neighbours.  obf_march_mesh returns 0 (sky: above ztop),
 // 1 (the ground) or 2 (a solid cell); on a boundary column (a limited-area
@@ -350,8 +350,10 @@ __device__ float obf_height(float px, float py, float pz, float ux, float uy,
     float up = __fadd_rn(__fadd_rn(__fmul_rn(ux, px), __fmul_rn(uy, py)), __fmul_rn(uz, pz));
     float pp = __fadd_rn(__fadd_rn(__fmul_rn(px, px), __fmul_rn(py, py)), __fmul_rn(pz, pz));
     float num = __fadd_rn(__fmul_rn(__fmul_rn(2.0f, radius), up), pp);
-    float guess = __fdiv_rn(num, __fmul_rn(2.0f, radius));
-    return __fdiv_rn(num, __fadd_rn(__fmul_rn(2.0f, radius), guess));
+    // |X0 + P| - R = num / (sqrt(R^2 + num) + R): no cancellation at any
+    // radius (a test sphere of tens of metres or the Earth).
+    float root = __fsqrt_rn(__fadd_rn(__fmul_rn(radius, radius), num));
+    return __fdiv_rn(num, __fadd_rn(root, radius));
 }
 
 __device__ int obf_march_mesh(float ox, float oy, float oz, float dxr,
