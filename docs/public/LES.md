@@ -649,6 +649,53 @@ Checks (`tests/test_anelastic_walls.py`):
 - Flow past a block for 40 steps keeps every wall shut and the tracer out
   of the building. The tracer mass equals the source's to 1e-7.
 
+**Running it** (`woof run CONFIG.toml`). A config with an `[anelastic]`
+table runs on the leaf (`woof.core.anelastic.door`). For example:
+
+```toml
+[anelastic]
+nx = 64
+ny = 64
+dx = 10.0
+nz = 40
+ztop = 400.0
+dt = 0.25
+run_seconds = 600.0
+u0 = 5.0
+surface_heat_flux = 0.1          # K m/s
+drag_coefficient = 0.0013
+obstacle_file = "buildings.nc"   # a woof-buildings.v1 product on this grid
+wall_z0 = 0.01
+tracer_sources = [{k = 0, j = 10, i = 32, rate = 1.0}]
+checkpoint_every_s = 300.0
+```
+
+Other keys:
+
+- `dy`, or `z_w` in place of `nz` and `ztop`.
+- `theta_surface`, with `lapse_rate` above `lapse_base`, and `p_surface`.
+- `smagorinsky`, `prandtl` and `viscosity`.
+- `v0`, and `perturbation` with `perturbation_levels` and
+  `perturbation_seed`.
+- `obstacle_solid_fraction`.
+- `output_dir`, `sample_every_s` and `restart_from`.
+
+The table is the whole run:
+
+- The compressible run's tables beside it are refused by name.
+- Unknown keys are refused.
+- `[physics] mode = "exact"` and a strict process refuse the leaf by name.
+
+The run writes checkpoints, the final state, and a receipt with slab
+profiles. `restart_from` resumes from a checkpoint to the words of the
+unbroken run.
+
+**Walls.** With obstacles, an open face beside a wall or over a roof takes
+the compressible obstacles' log-law stress: `(kappa / ln(d / z0))^2 |U| /
+spacing` per wall, with d half the spacing and z0 = `wall_z0`. It acts in
+the bounded form `k / (1 + k dt)`, so the walls are not free-slip. It rides
+the mixing branch.
+
 **An idealised JU2003-style case** (`woof.verify.cases.anelastic_ju2003`).
 This case is **idealised and not checked against field data**. The JU2003
 measurements (Oklahoma City, 2003) are distributed on request, and this

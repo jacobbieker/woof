@@ -135,6 +135,7 @@ tests/test_anelastic_cbl.py
 tests/test_anelastic_ju2003.py
 tests/test_anelastic_leaf.py
 tests/test_anelastic_poisson.py
+tests/test_anelastic_run.py
 tests/test_anelastic_taylor_green.py
 tests/test_anelastic_walls.py
 tests/test_diffusive_damping_layer.py
