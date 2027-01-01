@@ -1878,6 +1878,12 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
             from .solar_sites import hook as solar_hook
 
             solar_hook(seam, sites)
+        facets = getattr(self, "obstacle_facet_observer", None)
+        if facets is not None:
+            # --obstacle-heat-opt 2's radiation (woof.hex.facet_radiation).
+            from .facet_radiation import hook as facet_hook
+
+            facet_hook(seam, facets)
         from . import arwen_land_statics
         self.land_statics_receipt = arwen_land_statics.bind(seam, self._constructor._values)
         # gfs_v17's radiation on the run's own interval (--radiation-seconds); nothing at its default 3600 s.

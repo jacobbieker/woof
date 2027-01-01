@@ -334,3 +334,141 @@ extern "C" __global__ void obstacle_facet_heat_mesh(
     float rate = __fdiv_rn(__fmul_rn(moist, total), __fmul_rn(zz[idx], cp));
     tend[idx] = __fsub_rn(tend[idx], rate);
 }
+
+// ---- Rays over a hex (Voronoi) mesh's obstacle mask ----------------------
+//
+// Positions are metres relative to a reference point X0 = R up0 on the
+// sphere (float32 keeps millimetres across a city).  A point P's height
+// above the sphere is (2 R up0.P + |P|^2) / (|X0 + P| + R), evaluated
+// without cancellation; its column is the cell whose centre (cell, relative
+// to X0, all on the sphere) is nearest, found by walking from the last
+// column to nearer neighbours.  obf_march_mesh returns 0 (sky: above ztop),
+// 1 (the ground) or 2 (a solid cell); on a boundary column (a limited-area
+// mesh's edge) a falling ray reaches the ground and any other the sky.
+__device__ float obf_height(float px, float py, float pz, float ux, float uy,
+                            float uz, float radius) {
+    float up = __fadd_rn(__fadd_rn(__fmul_rn(ux, px), __fmul_rn(uy, py)), __fmul_rn(uz, pz));
+    float pp = __fadd_rn(__fadd_rn(__fmul_rn(px, px), __fmul_rn(py, py)), __fmul_rn(pz, pz));
+    float num = __fadd_rn(__fmul_rn(__fmul_rn(2.0f, radius), up), pp);
+    float guess = __fdiv_rn(num, __fmul_rn(2.0f, radius));
+    return __fdiv_rn(num, __fadd_rn(__fmul_rn(2.0f, radius), guess));
+}
+
+__device__ int obf_march_mesh(float ox, float oy, float oz, float dxr,
+                              float dyr, float dzr, int start, int ncells,
+                              int nlev, int max_edges, float ds, float ztop,
+                              int max_steps, float ux, float uy, float uz,
+                              float radius, const float *centre,
+                              const int *cells_on_cell,
+                              const int *n_edges_on_cell,
+                              const unsigned char *boundary,
+                              const unsigned char *solid, const float *zw) {
+    int c = start;
+    int k = 0;
+    float fall = __fadd_rn(__fadd_rn(__fmul_rn(ux, dxr), __fmul_rn(uy, dyr)), __fmul_rn(uz, dzr));
+    for (int s = 1; s <= max_steps; ++s) {
+        float t = __fmul_rn(ds, (float)s);
+        float px = __fadd_rn(ox, __fmul_rn(t, dxr));
+        float py = __fadd_rn(oy, __fmul_rn(t, dyr));
+        float pz = __fadd_rn(oz, __fmul_rn(t, dzr));
+        float h = obf_height(px, py, pz, ux, uy, uz, radius);
+        if (h < 0.0f) return 1;
+        if (h >= ztop) return 0;
+        // Walk to the nearest centre (a few neighbour hops per step).
+        for (int hop = 0; hop < 64; ++hop) {
+            float bx = __fsub_rn(px, centre[3 * c]);
+            float by = __fsub_rn(py, centre[3 * c + 1]);
+            float bz = __fsub_rn(pz, centre[3 * c + 2]);
+            float best = __fadd_rn(__fadd_rn(__fmul_rn(bx, bx), __fmul_rn(by, by)), __fmul_rn(bz, bz));
+            int next = c;
+            for (int e = 0; e < n_edges_on_cell[c]; ++e) {
+                int n = cells_on_cell[c * max_edges + e];
+                if (n < 0 || n >= ncells) continue;
+                float qx = __fsub_rn(px, centre[3 * n]);
+                float qy = __fsub_rn(py, centre[3 * n + 1]);
+                float qz = __fsub_rn(pz, centre[3 * n + 2]);
+                float d = __fadd_rn(__fadd_rn(__fmul_rn(qx, qx), __fmul_rn(qy, qy)), __fmul_rn(qz, qz));
+                if (d < best) { best = d; next = n; }
+            }
+            if (next == c) break;
+            c = next;
+        }
+        if (boundary[c]) return fall < 0.0f ? 1 : 0;
+        if (k > nlev - 1) k = nlev - 1;
+        while (k > 0 && h < zw[k * ncells + c]) --k;
+        while (k < nlev - 1 && h >= zw[(k + 1) * ncells + c]) ++k;
+        if (solid[k * ncells + c]) return 2;
+    }
+    return fall < 0.0f ? 1 : 0;
+}
+
+// One thread per (facet, direction): the cosine-weighted hemisphere about
+// the facet's normal n, first tangent t1 (frame: n then t1 per facet), in
+// rings (sin theta = sqrt((r + 1/2) / rings)) by equal azimuths (their
+// cosines and sines from the host, (a + 1/2) 2 pi / azimuths).
+extern "C" __global__ void obstacle_facet_rays_mesh(
+    int nface, int rings, int azimuths, int ncells, int nlev, int max_edges,
+    float ds, float ztop, int max_steps, float ux, float uy, float uz,
+    float radius, const float *origin, const float *frame,
+    const int *column, const float *centre, const int *cells_on_cell,
+    const int *n_edges_on_cell, const unsigned char *boundary,
+    const unsigned char *solid, const float *zw, const float *cos_phi,
+    const float *sin_phi, unsigned char *code) {
+    int ndir = rings * azimuths;
+    int t = blockDim.x * blockIdx.x + threadIdx.x;
+    if (t >= nface * ndir) return;
+    int f = t / ndir, d = t - f * ndir;
+    int r = d / azimuths, a = d - r * azimuths;
+    const float *fr = frame + 6 * f;
+    float nx = fr[0], ny = fr[1], nz = fr[2];
+    float t1x = fr[3], t1y = fr[4], t1z = fr[5];
+    float t2x = __fsub_rn(__fmul_rn(ny, t1z), __fmul_rn(nz, t1y));
+    float t2y = __fsub_rn(__fmul_rn(nz, t1x), __fmul_rn(nx, t1z));
+    float t2z = __fsub_rn(__fmul_rn(nx, t1y), __fmul_rn(ny, t1x));
+    float s2 = __fdiv_rn(__fadd_rn((float)r, 0.5f), (float)rings);
+    float st = __fsqrt_rn(s2), ct = __fsqrt_rn(__fsub_rn(1.0f, s2));
+    float cp = cos_phi[a], sp = sin_phi[a];
+    float dx = __fadd_rn(__fmul_rn(ct, nx), __fmul_rn(st, __fadd_rn(__fmul_rn(cp, t1x), __fmul_rn(sp, t2x))));
+    float dy = __fadd_rn(__fmul_rn(ct, ny), __fmul_rn(st, __fadd_rn(__fmul_rn(cp, t1y), __fmul_rn(sp, t2y))));
+    float dz = __fadd_rn(__fmul_rn(ct, nz), __fmul_rn(st, __fadd_rn(__fmul_rn(cp, t1z), __fmul_rn(sp, t2z))));
+    code[t] = (unsigned char)obf_march_mesh(
+        origin[3 * f], origin[3 * f + 1], origin[3 * f + 2], dx, dy, dz,
+        column[f], ncells, nlev, max_edges, ds, ztop, max_steps, ux, uy, uz,
+        radius, centre, cells_on_cell, n_edges_on_cell, boundary, solid, zw);
+}
+
+// The absorbed shortwave of every hex facet, as obstacle_facet_sun: sun
+// (ncolumn, 3) the unit vector towards the sun at each column and up
+// (ncolumn, 3) the column's local vertical, both in the mesh's frame.
+extern "C" __global__ void obstacle_facet_sun_mesh(
+    int nface, int ncells, int nlev, int max_edges, float ds, float ztop,
+    int max_steps, float ux, float uy, float uz, float radius,
+    const float *sun, const float *up, const float *origin,
+    const float *frame, const int *column, const float *albedo,
+    const float *f_sky, const float *f_ground, const float *dir_h,
+    const float *dif, const float *alb_g, const float *centre,
+    const int *cells_on_cell, const int *n_edges_on_cell,
+    const unsigned char *boundary, const unsigned char *solid,
+    const float *zw, float *q_sw, unsigned char *lit_out) {
+    int f = blockDim.x * blockIdx.x + threadIdx.x;
+    if (f >= nface) return;
+    int c = column[f];
+    float sx = sun[3 * c], sy = sun[3 * c + 1], sz = sun[3 * c + 2];
+    float cz = __fadd_rn(__fadd_rn(__fmul_rn(sx, up[3 * c]), __fmul_rn(sy, up[3 * c + 1])),
+                         __fmul_rn(sz, up[3 * c + 2]));
+    const float *fr = frame + 6 * f;
+    float cosi = __fadd_rn(__fadd_rn(__fmul_rn(sx, fr[0]), __fmul_rn(sy, fr[1])), __fmul_rn(sz, fr[2]));
+    int lit = 0;
+    if (cz > 0.0f && cosi > 0.0f)
+        lit = obf_march_mesh(origin[3 * f], origin[3 * f + 1], origin[3 * f + 2],
+                             sx, sy, sz, c, ncells, nlev, max_edges, ds, ztop,
+                             max_steps, ux, uy, uz, radius, centre,
+                             cells_on_cell, n_edges_on_cell, boundary, solid,
+                             zw) == 0;
+    float beam = 0.0f;
+    if (lit) beam = __fmul_rn(__fdiv_rn(dir_h[c], cz), cosi);
+    float sky = __fmul_rn(dif[c], f_sky[f]);
+    float ground = __fmul_rn(__fmul_rn(alb_g[c], __fadd_rn(dir_h[c], dif[c])), f_ground[f]);
+    q_sw[f] = __fmul_rn(__fsub_rn(1.0f, albedo[f]), __fadd_rn(__fadd_rn(beam, sky), ground));
+    if (lit_out) lit_out[f] = (unsigned char)lit;
+}

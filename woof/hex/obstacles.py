@@ -529,6 +529,11 @@ class HexHeat:
     #: the stage calls so far.
     stages: int = 3
     stage_calls: int = 0
+    #: The facets' ray geometry (woof.hex.facet_radiation.MeshRays) when
+    #: attached with the host mesh, and the physics seam's PhysicsDriver
+    #: the WOOF-physics route hands over every step (None: no radiation).
+    rays: object = None
+    physics: object = None
 
 
 @dataclass
@@ -608,7 +613,14 @@ class HexObstacles:
                     state.rho, zz, tend_rt, d["hflux"]))
             heat.stage_calls += 1
             if heat.stage_calls % heat.stages == 0:
-                obstacle_facets.step(heat.facets, dt, lw_on=False)
+                lw_on = False
+                if heat.rays is not None:
+                    # Shortwave at each radiation call, longwave every step
+                    # (woof.hex.facet_radiation).
+                    from . import facet_radiation
+                    lw_on = facet_radiation.update(_cupy(), heat.facets, heat.rays,
+                                                   heat.physics)
+                obstacle_facets.step(heat.facets, dt, lw_on=lw_on)
             heat.launches += 1
             return
         _heat_module().get_function("obstacle_heat_mesh")(
@@ -740,8 +752,14 @@ def refuse_driver(driver) -> None:
         raise ValueError("--obstacle-opt needs the v8.4.1+ dycore lane")
 
 
+def _cupy():
+    import cupy
+    return cupy
+
+
 def attach(driver, settings: ObstacleSettings, morph=None, *, ground_wall=False,
-           host_mesh: HostMesh | None = None, qv_index: int | None = None):
+           host_mesh: HostMesh | None = None, qv_index: int | None = None,
+           ray_mesh=None):
     """Build the faces and set ``driver.obstacles``; returns the receipt.
 
     ``morph`` defaults to ``settings.obstacle_file``.  A product with no
@@ -828,6 +846,14 @@ def attach(driver, settings: ObstacleSettings, morph=None, *, ground_wall=False,
             # RKSchedule.from_mpas builds three stages for either
             # config_time_integration_order (order 2: dt/2, dt/2, dt).
             driver.obstacles.heat.stages = 3
+            if ray_mesh is not None:
+                # The facets' rays over the mesh (shortwave, longwave, view
+                # factors; woof.hex.facet_radiation): the host mesh's centres.
+                from . import facet_radiation
+                solid = _solid_layers(mesh, morph, settings)[6]
+                driver.obstacles.heat.rays = facet_radiation.attach(
+                    cp, facets, heat_cells, ray_mesh, mesh, solid,
+                    n_real=mesh.n_product_cells)
             receipt["facets"] = facets.receipt
     return receipt
 
@@ -838,7 +864,12 @@ def checkpoint_facets(driver) -> dict | None:
     heat = getattr(getattr(driver, "obstacles", None), "heat", None)
     if heat is None or heat.facets is None:
         return None
-    return heat.facets.records()
+    records = heat.facets.records()
+    if heat.rays is not None:
+        # The shortwave held since the last radiation call (a resume holds
+        # it until the next call, as the unbroken run does).
+        records["q_sw"] = np.asarray(heat.facets.device["q_sw"].get())
+    return records
 
 
 def install_facets(driver, carried) -> None:
@@ -860,9 +891,13 @@ def install_facets(driver, carried) -> None:
             f"records, run {'with' if facets is not None else 'without'} facets)",
             declaration)
     try:
-        facets.install({name: np.asarray(value) for name, value in carried.items()})
+        facets.install({name: np.asarray(value) for name, value in carried.items()
+                        if name != "q_sw"})
     except RuntimeError as error:
         raise ConfigurationRefusal("obstacle_heat_opt", 2, str(error), declaration) from error
+    if heat.rays is not None and "q_sw" in carried:
+        import cupy as cp
+        facets.device["q_sw"] = cp.asarray(np.asarray(carried["q_sw"], np.float32))
 
 
 def _qv_index(driver) -> int:
