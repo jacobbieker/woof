@@ -273,3 +273,17 @@ def test_the_driver_sun_reads_the_split_once_per_period(numerics):
 @pytest.mark.parametrize("numerics", ["fast", "strict"])
 def test_sunlit_canyon_budget_closes(numerics):
     _child("_canyon_sun", numerics, "SUNCANYON")
+
+
+@requires_gpu
+@pytest.mark.gpu
+@pytest.mark.parametrize("numerics", ["fast", "strict"])
+def test_longwave_equilibrium_and_view_factors(numerics):
+    _child("_longwave", numerics, "LONGWAVE")
+
+
+@requires_gpu
+@pytest.mark.gpu
+@pytest.mark.parametrize("numerics", ["fast", "strict"])
+def test_canyon_under_sun_and_sky_closes(numerics):
+    _child("_canyon_radiation", numerics, "RADCANYON")
