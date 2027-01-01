@@ -3592,6 +3592,8 @@ class RunConfig:
     # column by exp(mu + xmag psi) from its own pattern seeded by ifs_spp_seed.  "" (default) is every earlier run.
     ifs_spp: str = _config_field(default="", kw_only=True)
     ifs_spp_seed: int = _config_field(default=0, kw_only=True)
+    # Every ifs_spp amplitude times this (the log-normal mean kept at 1): the spread knob the calibration sets.
+    ifs_spp_scale: float = _config_field(default=1.0, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -13311,6 +13313,9 @@ def validate_ifs_gwd_config(cfg) -> None:
         if "HSDT" in names and not value:
             raise ConfigurationRefused("ifs_spp = 'HSDT' perturbs the IFS orographic drag's subgrid standard "
                                        "deviation, which runs only with ifs_gwd = 1")
+    scale = getattr(cfg, "ifs_spp_scale", 1.0)
+    if isinstance(scale, bool) or not isinstance(scale, (int, float)) or not 0.0 <= float(scale) <= 4.0:
+        raise ConfigurationRefused(f"ifs_spp_scale must be a number from 0 to 4 (times the IFS amplitudes); got {scale!r}")
     seed = getattr(cfg, "ifs_spp_seed", 0)
     if type(seed) is not int or not 0 <= seed < (1 << 64):
         raise ConfigurationRefused(f"ifs_spp_seed must be an unsigned 64-bit integer; got {seed!r}")

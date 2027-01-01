@@ -41,6 +41,7 @@ class IfsGwdDrag:
     wms_step: float
     #: ifs_spp's HSDT (woof.ensemble.ifs_spp): (label, seed) until the first call builds the pattern.
     spp_hsdt: object = None
+    spp_scale: float = 1.0
     held_u: object = None
     held_v: object = None
     next_wms: float = field(default=-1.0)
@@ -94,7 +95,7 @@ def _perturbed_hstd_impl(self, ny, nx, dx, dt):
         d = float(np.max(np.asarray(cp.asnumpy(cp.asarray(dx)), np.float64)))
         self.spp_hsdt = ifs_spp.IfsSppPattern("HSDT", (ny, nx), dx=d, dy=d, dt=float(dt), seed=seed)
     psi = cp.asarray(self.spp_hsdt.advance(), dtype=cp.float64).reshape(-1)
-    return self.hstd * ifs_spp.factor("HSDT", psi, xp=cp)
+    return self.hstd * ifs_spp.factor("HSDT", psi, scale=self.spp_scale, xp=cp)
 
 
 IfsGwdDrag._perturbed_hstd = _perturbed_hstd_impl
@@ -140,7 +141,8 @@ def build_ifs_gwd(state, cfg, static, latitude) -> IfsGwdDrag:
                       sig=col(have["IFS_SIG"]), gelat=col(np.deg2rad(np.asarray(cp.asnumpy(cp.asarray(lat)),
                                                                               np.float64)).reshape(shape)),
                       levels=levels, nlev=nz, wms_step=ifs_gwd.wms_timestep(float(cfg.dt)),
-                      spp_hsdt=(int(getattr(cfg, "ifs_spp_seed", 0)) if "HSDT" in _spp_labels(cfg) else None))
+                      spp_hsdt=(int(getattr(cfg, "ifs_spp_seed", 0)) if "HSDT" in _spp_labels(cfg) else None),
+                      spp_scale=float(getattr(cfg, "ifs_spp_scale", 1.0)))
 
 
 def _spp_labels(cfg):
