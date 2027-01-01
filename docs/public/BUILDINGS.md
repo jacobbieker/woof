@@ -703,8 +703,8 @@ with the radiation driver's direct and diffuse split (SWDDIR, SWDDIF: the
 Ruiz-Arias split for Dudhia and GSFC, which the option turns on, or the
 scheme's own beam), `DNI = SWDDIR / cos(zenith)`, the ground albedo of
 the facet's column, and the sun of WRF's solar geometry (declination and
-hour angle, as the radiation driver computes COSZEN) at the domain's
-centre column, turned by the map rotation. `lit` is a ray marched towards
+hour angle, as the radiation driver computes COSZEN) at the facet's own
+column, turned by the column's map rotation. `lit` is a ray marched towards
 the sun over the solid mask (steps of a quarter of the smallest spacing):
 the facet is lit when the ray climbs above the tallest building without
 entering a solid cell. `F_sky` and `F_ground` are each facet's view factors
@@ -732,8 +732,19 @@ index) * 5 + slot` (slots x-, x+, y-, y+, roof), sorted by key, in the
 `facets/` namespace. The key names a face of the whole domain, not a rank's
 window, so records from any rank layout gather to the same bytes
 (`obstacle_facets.gather`). A resume installs them by key and refuses
-records of other faces. Obstacles still run resident only, so a two-rank
-facet run waits for multi-card obstacles.
+records of other faces.
+
+**Split grids** (`[devices] count > 1` slabs, streamed `[tiles]`): each
+window builds its facets with the domain's keys and marks the ones its
+interior owns. Their rays cross the whole domain: the window takes the
+domain's level heights from the domain geography (`setup/phb`, `setup/ht`)
+once and the domain's solid mask from the buildings product, so a window's
+facets see the shadows and sky the resident run's do. The sun is computed
+per column. A halo facet steps beside its owner and only heats halo air,
+which the exchange overwrites. A split checkpoint gathers the owned records
+by key into the resident file's `facets/` members and header. A split
+resume hands every window its faces, including the halo ones, from the same
+records.
 
 Exact mode refuses the option by name, because WRF has no resolved-building
 energy balance to match; correct mode runs it. The hex mesh refuses it by
@@ -775,6 +786,12 @@ one per facet.
   above, prescribed and from the driver's fields.
 - The canyon under sun and sky, with the shortwave and longwave above: the
   slabs' heat change matches their surface fluxes to 1e-4.
+- Split equals one card (`tests/test_obstacle_facets_split.py`, under a
+  prescribed sun and sky): two and four slabs in threads mode, two slabs in
+  sequential mode, and four streamed tiles through one buffer. Every
+  carrier word is the resident run's, and the windows' owned facet records
+  gather to the resident records' bytes. A split checkpoint written half
+  way and resumed on two slabs continues to the resident words.
 - With no buildings the run steps to the words of the run without
   obstacles. A checkpoint continues to the words of the unbroken run, the
   facet records included, and records split over two column windows (each
@@ -876,6 +893,54 @@ the heat the air gains (rtol 1e-5). Heat off, heat on with an empty
 product, and heat on with every surface at 0 K (none) step to the words of
 the momentum-only run, in fast, strict and wrf_exact numerics. A solid
 column gets one facade per neighbour per layer and one roof.
+
+**Facets** (`--obstacle-heat-opt 2`, with `--obstacle-indoor-temperature`,
+and optionally `--obstacle-wall-material` and `--obstacle-roof-material`)
+is the facet energy balance above on the hex mesh. Every surface of option
+1 becomes a facet with a skin and a four-layer slab (the WRF route's
+`obstacle_facet_step`), keyed `(k nCells + c) nslot + slot`. The
+temperatures option 1 holds are the slabs' start. The air side is the Louis
+law: neutral on facades over half `dcEdge`, with the cell's
+kinetic-energy wind, and `flux_flat` on roofs (`obstacle_facet_heat_mesh`,
+the same tendency as `obstacle_heat_mesh`). The dycore calls the heat every
+RK stage of each dynamics subcycle. After the subcycle's last stage the
+slabs step over the subcycle's step, with that stage's flux, so the air
+gains what the facets give up. Both routes (WOOF-physics and the MPAS
+suite) carry the facet records in their checkpoints (`obstacle_facets`,
+keyed by face) and restore them by key. A checkpoint with facets refuses a
+run without them, and the reverse. Exact mode refuses the option by name.
+On the WOOF-physics route the facets take the same shortwave and longwave
+as the WRF route's (`woof.hex.facet_radiation`):
+
+- Each facet gets a centre and a frame in the mesh's Cartesian frame, in
+  metres from a reference point on the sphere, so float32 keeps
+  millimetres. A facade sits at its edge's midpoint, facing from the solid
+  cell to the fluid one; a roof sits at its cell's centre, facing up.
+- A ray's column is the nearest cell centre, found by walking neighbours.
+  Its height is taken above the sphere, as `num / (sqrt(R^2 + num) + R)`,
+  exact at any radius.
+- View factors use the same 512 rays and are computed at attach. The sun
+  is WRF's solar geometry at each column, and SWDDIR, SWDDIF, ALBEDO, GLW,
+  TSK and EMISS come from the physics seam's `PhysicsDriver`, which a
+  `phase2_observers` hook hands over every step. The facets ask the driver
+  for the Ruiz-Arias split.
+- Checkpoints carry the shortwave held since the last radiation call
+  (`q_sw`).
+- The MPAS suite route's facets take no radiation: its radiation hands over
+  no direct/diffuse split. The partitioned executor refuses
+  `--obstacle-opt` as a whole.
+
+**Checks** (`tests/test_hex_facet_radiation.py`, CUDA and Metal, on the
+obstacle test sphere, R = 38 m):
+
+- Every view-factor ray and every sun ray the kernel marches reaches what
+  the same ray reaches when marched on the host in float64 with the exact
+  nearest cell. Two columns and three suns give agreement 1.0.
+- An isolated roof sees only sky.
+- The absorbed shortwave and the incoming longwave follow their formulas,
+  prescribed and from the seam driver's fields. The shortwave is held
+  within a radiation call.
+- Under sun and sky the slabs store what their surfaces take, to 7e-8.
 
 The hex canyon (`woof.verify.cases.hex_obstacles.run_canyon(heat=...)`,
 H/W = 1, 2.7 m cells, neutral) against the WRF route's, minutes 10 to 30.

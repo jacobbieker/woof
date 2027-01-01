@@ -8,15 +8,6 @@ except Exception:
     pytest.skip('no CUDA device',allow_module_level=True)
 pytestmark = pytest.mark.gpu
 
-def _cam_metal_refusal():
-    from woof.core.cam3 import metal_refusal
-    return metal_refusal()
-
-
-pytestmark = [*(pytestmark if isinstance(pytestmark, list) else [pytestmark]),
-              pytest.mark.skipif("_cam_metal_refusal() is not None",
-                                 reason="strict-numerics CAM radiation is refused on Metal by name (woof/core/cam3.py)")]
-
 def test_cam_held_radiation_and_carriers_resume_bitwise(tmp_path):
     from test_restart import _physics_state, _assert_restart_equal
     from woof.core.dycore import run_steps

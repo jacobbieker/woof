@@ -5013,7 +5013,7 @@
    },
    {
     "file": "woof/core/kernels/obstacle_facets.cu",
-    "sha256": "31ab445d2fe35668b7ef8a2561881372c5780547beb9e515580c2f14bbe163cc"
+    "sha256": "a171ed972aae53b5a1625d6075da60f3f513233f8a7dd3bb0add058c52782c66"
    },
    {
     "file": "woof/core/kernels/obstacle_heat.cu",
@@ -6491,7 +6491,7 @@
    },
    {
     "file": "woof/backend/translate/__init__.py",
-    "sha256": "50975efdd1777c15e744201b373d0b4453cbabacd4b8005a165aac2767332d33"
+    "sha256": "c267c4512464b6cbd7890995894a959812d425ee32bb21f8aecad35f5b5c0115"
    },
    {
     "file": "woof/chem_micm.py",
@@ -6703,7 +6703,7 @@
    },
    {
     "file": "woof/core/kernel_frame_recordings.py",
-    "sha256": "13f55570eb4f46e64932eb35b446a2be422d5236899ad1a6a3e34867b68b18b6"
+    "sha256": "e226f3342d784cc202eb672f90a10076ca10f67341be371d9ce277cc2fe4e55d"
    },
    {
     "file": "woof/core/kernels/__init__.py",
@@ -6867,7 +6867,7 @@
    },
    {
     "file": "woof/core/physics.py",
-    "sha256": "9226bc69780d03d3663571421143d3f4e5f07962124bd726dae9ed37ab2f9c68"
+    "sha256": "bc180475a80e8c51aa3108eeef57a428c2be082dd2faf800aed0e494db1afe1c"
    },
    {
     "file": "woof/core/physics_fast.py",
@@ -6875,7 +6875,7 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "c067440937907cbaee29198bb9a3d18d2d9156d6a1ccdcf77ab17739c30bde2c"
+    "sha256": "20f93b27a5b014935aff21cbab6d66e2be53107c274417b620d2b79114b6f95f"
    },
    {
     "file": "woof/core/refl.py",
@@ -7159,7 +7159,7 @@
    },
    {
     "file": "woof/ensemble/batch_physics.py",
-    "sha256": "a536369276bd9b2fbd8a4128f8e9673f9cf6fd83229ac729ab43428dc98e77f4"
+    "sha256": "7b476ca8066227e172f9452c6fdd84e4dc10072fbf6b1ebd7c0d333438900a77"
    },
    {
     "file": "woof/ensemble/batch_physics_init.py",
@@ -23847,7 +23847,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "73aae77008758a5f3ed1751954e91abd88e01e374fcd310faf9506cb72aefd95"
+   "source_sha256": "644f3b7cdcc7b24a9b39a754b52fd810486143e93a88e53bed60cd1afb7f58ee"
   },
   "kernels:obstacle_heat": {
    "assessment": "static_diagnostic_only",

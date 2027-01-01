@@ -241,6 +241,10 @@ tests/test_ensemble_recentered_gpu.py
 tests/test_ensemble_recenter_native_gpu.py
 tests/test_ensemble_stochastic.py
 tests/test_ensemble_stochastic_streaming_gpu.py
+tests/test_hex_facet_radiation.py
+tests/test_hex_obstacle_facets.py
+tests/test_obstacle_facets.py
+tests/test_obstacle_facets_split.py
 tests/test_spp_consumers_gpu.py
 tests/test_spp_wrf461_column_oracle_gpu.py
 tests/test_ruc_spp_gpu.py
@@ -2855,9 +2859,12 @@ tests/test_wrfchem_pnnl_activate_parity.py
 
 # Recorded rows (python -m tools.battery.record_gpu_shard): files with a device case that no shard ran.
 tests/test_binary32_words.py
+tests/test_box_perturbation.py
 tests/test_cam_rad_v842_tables.py
+tests/test_chem_cbmz_mosaic_chain_gpu.py
 tests/test_chem_ctrans_process_gpu.py
 tests/test_chem_ctrans_wrf481_parity.py
+tests/test_chem_wesely_cbmz_parity.py
 tests/test_chem_wesely_wrf481_clock.py
 tests/test_cr_trig64.py
 tests/test_cumulus_cell_dx_gpu.py
@@ -2891,6 +2898,8 @@ tests/test_hex_swint_v842.py
 tests/test_hex_undriven_species_boundary.py
 tests/test_hex_var_window.py
 tests/test_hex_wrf_hydro_r2.py
+tests/test_ifs_gwd_port.py
+tests/test_ifs_gwd_route.py
 tests/test_kernel_pack_other_nvrtc.py
 tests/test_kf_convective_snow_ratio.py
 tests/test_lts_interface_damping_gpu.py
@@ -2900,26 +2909,36 @@ tests/test_mpas_ocean_split_step_dry_parity.py
 tests/test_mpas_ocean_units_parity.py
 tests/test_names_of_3_0_19.py
 tests/test_nest_held.py
+tests/test_nest_loglaw.py
 tests/test_noah_soil_layers_gpu.py
 tests/test_noahmp_dvic_corrections.py
+tests/test_obstacle_diffusion.py
+tests/test_obstacle_facets.py
+tests/test_obstacle_facets_split.py
 tests/test_partial_nest_fall.py
 tests/test_partial_nest_memory.py
 tests/test_physics_cell_dx.py
 tests/test_physics_cell_dx_gpu.py
 tests/test_radtran_refusals.py
+tests/test_ranked_obstacles_gpu.py
+tests/test_rcon_warm_rime_twin.py
 tests/test_rda_4dvar_short_gpu.py
 tests/test_route_host_transfers_gpu.py
 tests/test_rrtmgp_fast_form.py
 tests/test_rtm_crtm_allsky.py
 tests/test_ruiz_arias_split.py
 tests/test_seaice_import_and_notice.py
+tests/test_shinhong480_bep_replay_gpu.py
 tests/test_shinhong_cell_dx_gpu.py
 tests/test_tempo_v305.py
 tests/test_torch_gate_words.py
 tests/test_var_cloud_cv.py
 tests/test_var_radar.py
 tests/test_windfarm_fitch_cells_480.py
+tests/test_wrfchem_pnnl_cbmz_parity.py
 tests/test_wrfchem_pnnl_mosaic_column_parity.py
+tests/test_wrfchem_pnnl_mosaic_driver_parity.py
+tests/test_wrfchem_pnnl_mosaic_mixactivate_parity.py
 tests/test_wrfchem_pnnl_mosaic_parity.py
 tests/test_wrfsolar_eps_tke_bounds.py
 

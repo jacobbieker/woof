@@ -2962,8 +2962,9 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 newline='\n')
         if resumed and (obstacles_carried is not None or getattr(dycore, 'obstacles', None) is not None):
             # A resume continues the run its carrier was sealed by: same obstacles (or none), same product bytes.
-            from ..obstacles import check_restart_identity
+            from ..obstacles import check_restart_identity, install_facets
             check_restart_identity(dycore, obstacles_carried)
+            install_facets(dycore, moving.carrier.get('obstacle_facets'))
         if fire_settings is not None:
             # --fire-patch (woof.hex.fire_patch): a regular fire grid under a region of cells, WRF's SFIRE on it,
             # coupled both ways in this resident dycore (the heat with the physics theta source, the water on the

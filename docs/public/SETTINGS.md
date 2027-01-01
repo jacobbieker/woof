@@ -340,7 +340,6 @@ out; `woof domain` and the physics profiles write values of their own.
 | `noahmp_melt_reset_esat` | true | Noah-MP over melting snow: `true` computes the saturation vapour pressure again at the reset ground temperature. `false` is WRF's arithmetic, which `mode = "exact"` uses. |
 | `mynn_boulac_down_sign` | true | MYNN boundary layer: `true` corrects the sign of the last step of the downward mixing length. `false` is WRF's arithmetic, which `mode = "exact"` uses. |
 | `pbl_boulac_down_sign` | true | BouLac and k-epsilon boundary layers: `true` corrects the same sign. `false` is WRF's arithmetic, which `mode = "exact"` uses. |
-| `shinhong_bep_rural_drag` | true | Shin-Hong under BEP/BEP+BEM: `true` removes the scheme's whole first-level drag so the rural drag is applied once (FQ44). `false` is WRF 4.8's arithmetic, which `mode = "exact"` uses. |
 | `mynn_column_mass` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `mynn_fill_heat_once` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `cumulus_dry_mass_coupling` | true | [CONFIGURATION.md](CONFIGURATION.md) |
@@ -417,6 +416,7 @@ out; `woof domain` and the physics profiles write values of their own.
 | `conv_tr_wetscav` | 1 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `conv_tr_aqchem` | 1 | [FORK.md](FORK.md) |
 | `dust_schme` | 2 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `n2o5_hetchem` | 0 | [chem-coupled-aerosol-roadmap.md](../chem-coupled-aerosol-roadmap.md) |
 | `tc_flux_curve` | "off" | [CONFIGURATION.md](CONFIGURATION.md) |
 | `tc_spray` | "off" | [CONFIGURATION.md](CONFIGURATION.md) |
 | `tc_spray_partition` | 1 | [CONFIGURATION.md](CONFIGURATION.md) |
@@ -996,9 +996,6 @@ out; `woof domain` and the physics profiles write values of their own.
 | `eclipse_dims_every_shortwave` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `kf_convective_snow_ratio` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `obstacle_diffusion_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
-| `obstacle_indoor_temperature` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
-| `obstacle_wall_material` | "" | [CONFIGURATION.md](CONFIGURATION.md) |
-| `obstacle_roof_material` | "" | [CONFIGURATION.md](CONFIGURATION.md) |
 | `nest_loglaw_fill` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `nest_loglaw_z0` | 0.1 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `box_perturbation` | "off" | [CONFIGURATION.md](CONFIGURATION.md) |
@@ -1013,3 +1010,8 @@ out; `woof domain` and the physics profiles write values of their own.
 | `box_perturbation_intensity` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `urban_scale_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `urban_scale_dx_m` | 500 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `shinhong_bep_rural_drag` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_indoor_temperature` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_wall_material` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_roof_material` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `ifs_gwd` | 0 | 1 adds the IFS orographic and non-orographic gravity-wave drag after the boundary layer (opt-in; not with `gwd_opt`). |

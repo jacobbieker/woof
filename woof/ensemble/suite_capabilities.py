@@ -148,7 +148,7 @@ def plan_suite(cfg, *, members=1, registry=None):
     selections = {
         "mp_physics": 8, "sf_surface_physics": 2, "bl_pbl_physics": 1,
         "sf_urban_physics": 0, "sf_surface_mosaic": 0,
-        "topo_wind": 0, "gwd_opt": 0, "slope_rad": 0, "topo_shading": 0,
+        "topo_wind": 0, "gwd_opt": 0, "ifs_gwd": 0, "slope_rad": 0, "topo_shading": 0,
         # WRF's swint_opt = 1 rewrites the surface shortwave from a carrier
         # the packed driver does not bank per member, and aer_opt = 3 needs
         # the aerosol-aware Thompson scheme the packed binding does not

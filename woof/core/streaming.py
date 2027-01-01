@@ -5326,13 +5326,8 @@ def attach(state, cfg, decision: StreamingDecision, *, tile_state_factory,
     # obstacle_opt (woof.core.obstacles) runs streamed: each tile builds its
     # faces from the domain's buildings product and boundary ring cropped to
     # its window (configure_window), and a buffer keeps each tile's lists.
-    if int(getattr(cfg, "obstacle_heat_opt", 0) or 0) == 2:
-        raise StreamingRefused(
-            f"grid_id = {int(getattr(cfg, 'grid_id', 0))} sets obstacle_heat_opt "
-            "= 2, whose facet temperatures are prognostic state held per face "
-            "(woof.core.obstacle_facets) that the tile store does not carry, so "
-            "it cannot run streamed yet.  Run this domain resident ([tiles] mode "
-            "= 'off'), or use obstacle_heat_opt = 0 or 1.")
+    # obstacle_heat_opt = 2 too: a buffer keeps each tile's facets, whose
+    # rays cross the domain (woof.core.obstacle_facets).
     for key, reads in (
             ("cloud_shadow_3d", "the ray to the sun crosses up to a hundred "
              "kilometres of neighbouring columns at a low sun"),

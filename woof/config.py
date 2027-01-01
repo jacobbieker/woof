@@ -3582,6 +3582,11 @@ class RunConfig:
     obstacle_indoor_temperature: float = _config_field(default=0.0, kw_only=True)
     obstacle_wall_material: str = _config_field(default="", kw_only=True)
     obstacle_roof_material: str = _config_field(default="", kw_only=True)
+    # The IFS gravity-wave drag (OpenIFS CY48R1.1; woof.core.ifs_gwd), WRF route, opt-in: 1 runs the Lott-Miller
+    # subgrid-orography scheme (GWDRAG, its coefficients applied implicitly after the PBL scheme) and the
+    # Warner-McIntyre-Scinocca non-orographic scheme (GWDRAG_WMS, at its own step, tendencies held between calls)
+    # from the IFS subgrid-orography statics (woof.static.ifs_sso).  0 (default) is every earlier run.
+    ifs_gwd: int = _config_field(default=0, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -10316,6 +10321,13 @@ OBSTACLE_HEAT_RUN_DEFAULTS = {
 
 #: The obstacle diffusion closure key at its default (appended last, off).
 OBSTACLE_DIFFUSION_RUN_DEFAULTS = {"obstacle_diffusion_opt": 0}
+#: The LES-nest box perturbation keys at their defaults (off).
+BOX_PERTURBATION_RUN_DEFAULTS = {
+    "box_perturbation": "off", "box_perturbation_seed": 0,
+    "box_perturbation_faces": "all", "box_perturbation_layers": (3,),
+    "box_perturbation_offset": (), "box_perturbation_box_cells": (),
+    "box_perturbation_depth": 0.0, "box_perturbation_richardson": 0.042,
+    "box_perturbation_theta_ref": 300.0, "box_perturbation_intensity": 0.0}
 #: The one-map urban scale keys at their defaults (appended last, off).
 URBAN_SCALE_RUN_DEFAULTS = {"urban_scale_opt": 0, "urban_scale_dx_m": 500.0}
 
@@ -10481,7 +10493,11 @@ def _validate_obstacle_facets(cfg) -> None:
         raise ConfigurationRefused(
             f"obstacle_heat_opt = 2 needs obstacle_indoor_temperature in "
             f"[{low:g}, {high:g}] K, got {indoor!r}")
-    if _correct_mode.resolution_of(cfg).mode == _correct_mode.PHYSICS_MODE_EXACT:
+    exact = getattr(cfg, "facet_exact_mode", None)
+    if exact is None:
+        exact = (_correct_mode.resolution_of(cfg).mode
+                 == _correct_mode.PHYSICS_MODE_EXACT)
+    if exact:
         raise ConfigurationRefused(
             "obstacle_heat_opt = 2 (the facet energy balance on resolved "
             "obstacles) is woof's own physics with no WRF reference, so exact "
@@ -11423,6 +11439,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             "clock moves, so a nonzero cudt would apply them over an "
             "interval the run did not take.")
     validate_bmj_rad_feedback_config(cfg)
+    validate_ifs_gwd_config(cfg)
     if getattr(cfg, "kim_tofd", False) and not float(cfg.tofd_factor) > 0.0:
         raise ConfigurationRefused(
             "tofd_factor must be positive with kim_tofd on: the form-drag "
@@ -13267,3 +13284,16 @@ RUC_OPTION_IDENTITY_EVIDENCE: dict[str, tuple[object, str]] = {
 def soil_ingest_precondition(cfg) -> str | None:
     """None: every land scheme starts from every source (Pleim-Xiu since 3.1)."""
     return None
+
+
+def validate_ifs_gwd_config(cfg) -> None:
+    """``ifs_gwd`` (woof.core.ifs_gwd): 0 or 1, and never beside a WRF orographic drag (gwd_opt), which would drag the
+    same subgrid orography twice."""
+    value = int(getattr(cfg, "ifs_gwd", 0) or 0)
+    if value not in (0, 1):
+        raise ConfigurationRefused(f"ifs_gwd must be 0 (off) or 1 (the IFS orographic and non-orographic drag); "
+                                   f"got {value}")
+    if value and int(getattr(cfg, "gwd_opt", 0) or 0):
+        raise ConfigurationRefused(
+            f"ifs_gwd = 1 with gwd_opt = {int(cfg.gwd_opt)}: both drag the subgrid orography, so the run would apply "
+            "it twice; set gwd_opt = 0 with the IFS drag, or ifs_gwd = 0")

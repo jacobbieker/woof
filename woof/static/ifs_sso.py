@@ -110,3 +110,44 @@ def sso_for_boxes(geog, lat, lon, dx):
         for k in out:
             out[k][i] = f[k][0]
     return out
+
+
+def build_ifs_sso_fields(grid, geog_root) -> dict[str, np.ndarray]:
+    """``IFS_HSTD``, ``IFS_GAMMA``, ``IFS_THETA`` and ``IFS_SIG`` (ny, nx) on a projected WRF grid's mass points:
+    every 30-arc-second terrain sample is assigned to the grid box it falls in (the grid's own ``latlon_to_ij``),
+    its east and north gradients from the 30" neighbours, and :func:`sso_from_samples` forms the four fields.
+    Water and missing samples are left out.  A domain spanning more than 180 degrees of longitude is refused."""
+    ds = _dataset(geog_root)
+    lat, lon = grid.latlon_mass()
+    lat = np.asarray(lat, np.float64)
+    lon = np.asarray(lon, np.float64)
+    ny, nx = lat.shape
+    # half a box of margin round the outer mass points
+    pad_lat = np.rad2deg(float(grid.dx) / RA)
+    lon_c = np.mod(lon - lon[ny // 2, nx // 2] + 180.0, 360.0) - 180.0 + lon[ny // 2, nx // 2]
+    if float(lon_c.max() - lon_c.min()) > 180.0:
+        raise ValueError("ifs_gwd: the IFS subgrid-orography statics are built for domains spanning at most 180 "
+                         "degrees of longitude; this one spans more")
+    pad_lon = pad_lat / max(float(np.cos(np.deg2rad(np.abs(lat).max()))), 1e-3)
+    x0, y0 = ds.latlon_to_xy(lat.min() - pad_lat, lon_c.min() - pad_lon)
+    x1, y1 = ds.latlon_to_xy(lat.max() + pad_lat, lon_c.max() + pad_lon)
+    ya, yb = sorted((float(y0), float(y1)))
+    i0, j0 = int(np.floor(float(x0))) - 1, int(np.floor(ya)) - 1
+    ncols = int(round((float(lon_c.max() - lon_c.min()) + 2 * pad_lon) / ds.index.dx)) + 3
+    win = ds.read_window(i0, i0 + ncols, j0, int(np.ceil(yb)) + 1)
+    h = win.values()
+    ys = np.arange(win.y0, win.y0 + h.shape[0], dtype=np.float64)
+    xs = np.arange(win.x0, win.x0 + h.shape[1], dtype=np.float64)
+    rows_lat, _ = ds.xy_to_latlon(np.full(ys.shape, xs[0]), ys)
+    _, cols_lon = ds.xy_to_latlon(xs, np.full(xs.shape, ys[0]))
+    hx, hy = latlon_gradients(h, rows_lat, ds.index.dy, ds.index.dx)
+    glat = np.broadcast_to(rows_lat[:, None], h.shape)
+    glon = np.broadcast_to(cols_lon[None, :], h.shape)
+    gi, gj = grid.latlon_to_ij(glat.ravel(), glon.ravel())
+    ci = np.rint(np.asarray(gi, np.float64)).astype(np.int64) - 1
+    cj = np.rint(np.asarray(gj, np.float64)).astype(np.int64) - 1
+    inside = (ci >= 0) & (ci < nx) & (cj >= 0) & (cj < ny)
+    cell = np.where(inside, cj * nx + ci, -1)
+    f = sso_from_samples(h, hx, hy, cell, ny * nx)
+    return {"IFS_HSTD": f["hstd"].reshape(ny, nx), "IFS_GAMMA": f["gamma"].reshape(ny, nx),
+            "IFS_THETA": f["theta"].reshape(ny, nx), "IFS_SIG": f["sig"].reshape(ny, nx)}

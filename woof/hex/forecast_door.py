@@ -3899,7 +3899,9 @@ def _resolve_w_damping(arguments) -> float | None:
 _OBSTACLE_KEYS = ("obstacle_solid_fraction", "obstacle_relax_factor", "obstacle_drag_coefficient",
                   "obstacle_wall_z0")
 #: The opt-in heat exchange (woof.hex.obstacles HEAT, the WRF route's obstacle_heat_opt).
-_OBSTACLE_HEAT_KEYS = ("obstacle_heat_opt", "obstacle_wall_temperature", "obstacle_roof_temperature")
+_OBSTACLE_HEAT_KEYS = ("obstacle_heat_opt", "obstacle_wall_temperature", "obstacle_roof_temperature",
+                       # obstacle_heat_opt = 2, the facet energy balance (woof.core.obstacle_facets)
+                       "obstacle_indoor_temperature", "obstacle_wall_material", "obstacle_roof_material")
 
 
 def _resolve_fire_patch(arguments):
@@ -3964,7 +3966,8 @@ def _resolve_obstacles(arguments, collected: list[str] | None = None) -> dict | 
     try:
         settings = ObstacleSettings(obstacle_file=str(Path(path).resolve()),
                                     **{key: float(value) for key, value in given.items() if value is not None},
-                                    **{key: (int(value) if key == "obstacle_heat_opt" else float(value))
+                                    **{key: (int(value) if key == "obstacle_heat_opt"
+                                             else str(value) if key.endswith("_material") else float(value))
                                        for key, value in heat.items() if value is not None})
     except ValueError as error:
         raise _refuse(str(error)) from error
@@ -8689,15 +8692,24 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
                       ("obstacle_wall_z0", "wall roughness length in metres (default 0.01)")):
         parser.add_argument(f"--{key.replace('_', '-')}", type=float, default=None, metavar="X",
                             help=f"{text}; read only with --obstacle-opt 1")
-    parser.add_argument("--obstacle-heat-opt", type=int, default=None, choices=(0, 1), metavar="N",
+    parser.add_argument("--obstacle-heat-opt", type=int, default=None, choices=(0, 1, 2), metavar="N",
                         help="1: the obstacles' facades and roofs, held at --obstacle-wall-temperature and "
                              "--obstacle-roof-temperature, exchange sensible heat with the air (WRF BEP+BEM "
-                             "flux_wall / flux_flat, as the WRF route's obstacle_heat_opt); needs --obstacle-opt 1; "
-                             "default off")
+                             "flux_wall / flux_flat, as the WRF route's obstacle_heat_opt); 2: the facet energy "
+                             "balance, each surface a slab with a live temperature starting there (correct mode; "
+                             "exact mode refuses it); needs --obstacle-opt 1; default off")
     for key, text in (("obstacle_wall_temperature", "facade temperature in K (150-400)"),
                       ("obstacle_roof_temperature", "roof temperature in K (150-400)")):
         parser.add_argument(f"--{key.replace('_', '-')}", type=float, default=None, metavar="K",
-                            help=f"{text}; read only with --obstacle-heat-opt 1")
+                            help=f"{text}; read only with --obstacle-heat-opt 1 or 2")
+    parser.add_argument("--obstacle-indoor-temperature", type=float, default=None, metavar="K",
+                        help="indoor air temperature behind every facet in K (150-400); read only with "
+                             "--obstacle-heat-opt 2")
+    for key, text in (("obstacle_wall_material", "facades' material"),
+                      ("obstacle_roof_material", "roofs' material")):
+        parser.add_argument(f"--{key.replace('_', '-')}", default=None, metavar="NAME",
+                            choices=("concrete", "brick", "stone", "asphalt", "wood"),
+                            help=f"the {text} (default concrete); read only with --obstacle-heat-opt 2")
     parser.add_argument("--inflow-perturbation", action="store_true",
                         help="WRF's inflow perturbation on a regional mesh: cell-blocked theta increments "
                              "(Eckert amplitude, PBL depth, 100 s holds) on the inflow faces' relaxation-zone "
