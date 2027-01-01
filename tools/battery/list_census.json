@@ -1707,7 +1707,7 @@
    "environment": {
     "GPUWM_NO_LOCAL_GPU": "1"
    },
-   "collected_total": 84220,
+   "collected_total": 84222,
    "files": {
     "tests/test_rrtmg_fast_sw_own_kernels.py": 4,
     "tests/test_fast_defaults_scope.py": 14,
@@ -4730,7 +4730,8 @@
     "tests/test_chem_gas_profile_cbmz_parity.py": 4,
     "tests/test_ifs_sso.py": 7,
     "tests/test_obstacles_split.py": 6,
-    "tests/test_ifs_spp_table.py": 2
+    "tests/test_ifs_spp_table.py": 2,
+    "tests/test_ifs_spp_members.py": 2
    }
   },
   "always": {

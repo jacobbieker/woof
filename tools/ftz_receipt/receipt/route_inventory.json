@@ -10,11 +10,11 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 1111,
+  "site_count": 1113,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 86,
-    "cupy.RawKernel": 179,
-    "cupy.RawModule": 546,
+    "cupy.RawKernel": 180,
+    "cupy.RawModule": 547,
     "cupy.ReductionKernel": 26,
     "cupy.cuda.compiler.compile_using_nvrtc": 274
   },
@@ -35,8 +35,8 @@
     },
     "tests": {
       "cupy.ElementwiseKernel": 9,
-      "cupy.RawKernel": 82,
-      "cupy.RawModule": 164,
+      "cupy.RawKernel": 83,
+      "cupy.RawModule": 165,
       "cupy.ReductionKernel": 10,
       "cupy.cuda.compiler.compile_using_nvrtc": 39
     },
@@ -4433,6 +4433,24 @@
       "call_sha256": "2c71496e06fd405d6a473dcdabfd7db06dcc0ad15445a42e1178927378a33e6b"
     },
     {
+      "site": "tests/test_metal_private_array_initializer.py::test_cam_overlap_regions_of_ice_above_liquid_cloud#0",
+      "file": "tests/test_metal_private_array_initializer.py",
+      "qualname": "test_cam_overlap_regions_of_ice_above_liquid_cloud",
+      "ordinal": 0,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_cam_overlap_regions_of_ice_above_liquid_cloud",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_HARNESS % _cldovrlap(), \"overlap\")(",
+      "call_sha256": "1c86794cbc6dd739905231189a41a06a52805f5c7c7b547d09265fae6f5017f4"
+    },
+    {
       "site": "tests/test_metal_r2_translation.py::_run#0",
       "file": "tests/test_metal_r2_translation.py",
       "qualname": "_run",
@@ -5073,6 +5091,24 @@
       "options_are_literal": false,
       "text": "module = cp.RawModule(code=_POINTER_GLOBAL)",
       "call_sha256": "9adf714e744f6788cc29869981dc0c9ac5f494cc934712146e7bd08b1067050c"
+    },
+    {
+      "site": "tests/test_metal_translation_gaps.py::test_nested_ternary_with_namespace_calls_runs#0",
+      "file": "tests/test_metal_translation_gaps.py",
+      "qualname": "test_nested_ternary_with_namespace_calls_runs",
+      "ordinal": 0,
+      "surface": "tests",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "test_nested_ternary_with_namespace_calls_runs",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "module = cp.RawModule(code=_NESTED_TERNARY, options=options)",
+      "call_sha256": "e64a1e06ce49e1eaff1056815ee2caef29f1a651b9f7181872181f943f2b305b"
     },
     {
       "site": "tests/test_metal_translation_gaps.py::test_pointer_table_cast_from_a_buffer_of_address_words#0",
@@ -12933,7 +12969,7 @@
       "options": null,
       "options_element_expressions": null,
       "options_are_literal": false,
-      "text": "return cp.RawModule(code=source, options=MODULE_OPTIONS)",
+      "text": "module = cp.RawModule(code=source, options=MODULE_OPTIONS)",
       "call_sha256": "1efc05e40d50531c4fd750ebfc283716dbc293ab8c02c3c5b129cdc6841cf74a"
     },
     {

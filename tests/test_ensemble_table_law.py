@@ -61,6 +61,10 @@ ALLOWED_WORDS = {
         "hexadecimal (a seed or digest spelled in hex: seed_hex, "
         "parent_dt_fp32_hex) that is also an alias of the hex-global row "
         "(2.9.2). Here the word names the number base, not the row."),
+    "ifs": (
+        "the ECMWF IFS physics woof ports from OpenIFS (ifs_gwd gravity-wave drag, ifs_spp stochastic "
+        "parameter perturbations): RunConfig keys and scheme names, not the ifs archive row; no "
+        "comparison tests it."),
 }
 
 #: Identifiers defined outside the ensemble line whose historical name

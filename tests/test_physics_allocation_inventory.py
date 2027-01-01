@@ -293,6 +293,10 @@ _PHYSICS_ALLOCATION_INVENTORY = {
     # chem_megan likewise: its tables, its input file's planes (read once at
     # init) and its row-pointer table are cp.asarray uploads.
     'woof/core/chem_megan.py': {},
+    # obstacle_diffusion_opt: the closed-face index lists and the solid mask
+    # are cp.asarray uploads of host arrays built once per domain (upload());
+    # the flux workspaces it indexes belong to the caller.
+    'woof/core/obstacle_diffusion.py': {},
     'woof/core/chem_driver.py': {
         '_masses': 2,
         '_context': 1,

@@ -135,9 +135,12 @@ class RunConfig:
                 object.__setattr__(self, "wind_farm_table", self.wind_farms)
         # The PWP reference profiles (development branch) arrive as lists
         # from TOML, the namelist importer and callers; store tuples so the
-        # frozen configuration stays hashable.
+        # frozen configuration stays hashable.  The LES nest box-perturbation
+        # layers, offsets and box size arrive the same way.
         for name in ("ocean_z", "ocean_t", "ocean_s", "press_levels", "z_levels",
-                     "radtran_wavelengths", "radtran_umu", "radtran_phi"):
+                     "radtran_wavelengths", "radtran_umu", "radtran_phi",
+                     "box_perturbation_layers", "box_perturbation_offset",
+                     "box_perturbation_box_cells"):
             value = getattr(self, name)
             if isinstance(value, list):
                 object.__setattr__(self, name, tuple(value))

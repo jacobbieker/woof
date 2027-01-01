@@ -185,6 +185,7 @@ _PROVIDERS: dict[str, tuple[str, ...]] = {
     "libcupti": ("nvidia-cuda-cupti",),
     "cuda_crt_headers": ("nvidia-cuda-crt",),
     "setuptools": ("setuptools",),
+    "build": ("build",),
     "xdist": ("pytest-xdist",),
     # tests/test_no_undefined_names.py locates the linter through the
     # wheel's own module (ruff.__main__.find_ruff_bin).
@@ -305,6 +306,12 @@ _CONSTRAINTS: dict[str, tuple[str, str]] = {
 #: the named file still contains the named import, so deleting the consumer
 #: still trips the gate.
 _GENERATED_SOURCE_CONSUMERS: dict[str, tuple[str, str, str]] = {
+    "build": (
+        "tests/test_mpas_seam_doc_is_packaged.py",
+        'pytest.importorskip(\n        "build"',
+        "the PyPA build frontend ([dev] extra): the packaged-seam-doc test builds the wheel with "
+        "`python -m build` and reaches it through pytest.importorskip, which no import statement names.",
+    ),
     "woof_rda": (
         "woof/components.py",
         '"rda": ("woof_rda", "woof_rda.cli", "main",',

@@ -67,7 +67,10 @@ def test_shared_loader_is_pinned_after_qualified_port_merges():
     # and face-route units; reading: the sync's pb CUDA and Metal gates.
     # Re-pinned for the opt-in MEGAN biogenics unit (chem_megan): a new header binding and no-FMA option entry
     # only; no existing unit's source or options move (tests/test_kernel_loader_inert.py).
-    assert hashlib.sha256((root / "woof/core/kernels/__init__.py").read_bytes()).hexdigest() == "d7a1f11ec98ba37dff78c9b0e7a85e79cc55bdba9570440bebbe703e0394505a"
+    # Re-pinned for three opt-ins: d86e71a24b (obstacle_diffusion unit, composes smag2d.cu, diffusion options),
+    # 2a72207adb (obstacle_facets unit, composes obstacle_heat.cu) and 89e9debd9d (Lin's LIN_WETSCAV text variant,
+    # applied only under its define), and 3df378c96d (Lin's exact-mode signed-zero clamps); no other unit's source or options move.
+    assert hashlib.sha256((root / "woof/core/kernels/__init__.py").read_bytes()).hexdigest() == "63ca884bcee35cd24fa5ba3a00a82e9f5381e543cc7934856a8833c2fb863bf3"
 
 
 def test_fast_transcendentals_leave_the_strict_replay_image_unchanged(monkeypatch):
